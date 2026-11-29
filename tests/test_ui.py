@@ -150,5 +150,34 @@ class ThemeTests(unittest.TestCase):
             root.destroy()
 
 
+class BenchHelpersTests(unittest.TestCase):
+    def test_size_ladder_goes_up_and_back_within_bounds(self):
+        from mkga.ui.bench import size_ladder
+        ladder = size_ladder(100, 80, 500, 400, 4)
+        self.assertEqual(ladder[0], (100, 80))
+        self.assertEqual(ladder[4], (500, 400))
+        self.assertEqual(ladder[-1], (100, 80))
+        self.assertEqual(len(ladder), 9)
+        self.assertTrue(all(100 <= w <= 500 and 80 <= h <= 400 for w, h in ladder))
+
+    def test_summarize_reports_median_p95_and_max(self):
+        from mkga.ui.bench import summarize
+        res = summarize([float(x) for x in range(1, 101)])
+        self.assertEqual(res["steps"], 100)
+        self.assertEqual(res["max_ms"], 100.0)
+        self.assertGreaterEqual(res["p95_ms"], 95.0)
+        self.assertAlmostEqual(res["median_ms"], 50.5)
+
+    def test_bench_mode_is_off_without_env(self):
+        import os
+        from mkga.ui import bench
+        old = os.environ.pop(bench.ENV_FLAG, None)
+        try:
+            self.assertFalse(bench.enabled())
+        finally:
+            if old is not None:
+                os.environ[bench.ENV_FLAG] = old
+
+
 if __name__ == "__main__":
     unittest.main()

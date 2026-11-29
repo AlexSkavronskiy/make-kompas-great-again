@@ -217,7 +217,29 @@ class WindowBase:
 
         self.run_in_background(failed_probe, "Проверка КОМПАСа")
 
+    def fit_min_size(self) -> None:
+        """Минимальный размер окна не меньше того, что нужно содержимому (иначе карточки обрезаются при уменьшении).
+
+        Только растёт: меняющееся содержимое (например длинная расшифровка чертежа) не должно прыгать размером окна
+        туда-сюда. Не больше 95% ширины и 92% высоты экрана. Если окно уже меньше нужного, оно увеличивается.
+        """
+        root = self.root
+        root.update_idletasks()
+        need_w = min(root.winfo_reqwidth(), int(root.winfo_screenwidth() * 0.95))
+        need_h = min(root.winfo_reqheight(), int(root.winfo_screenheight() * 0.92))
+        cur_w, cur_h = root.minsize()
+        min_w, min_h = max(cur_w, need_w), max(cur_h, need_h)
+        if (min_w, min_h) != (cur_w, cur_h):
+            root.minsize(min_w, min_h)
+        if root.winfo_width() > 1 and (root.winfo_width() < min_w or root.winfo_height() < min_h):
+            root.geometry(f"{max(root.winfo_width(), min_w)}x{max(root.winfo_height(), min_h)}")
+
     def mainloop(self) -> None:
+        from . import bench
+        self.fit_min_size()
+        if bench.enabled():                      # служебный режим: замер перерисовки (tools/bench_resize.py)
+            bench.run_instead_of_mainloop(self)
+            return
         self.root.mainloop()
 
     def wait_idle(self, timeout: float = 5.0) -> None:
