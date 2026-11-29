@@ -19,6 +19,8 @@ import math
 from dataclasses import dataclass
 from typing import Callable, Mapping, Sequence
 
+from . import profile_section as _ps
+
 Point = tuple[float, float]
 TAN30 = math.tan(math.radians(30.0))
 
@@ -919,6 +921,28 @@ def _union_build(part, dims, length):
     _revolve_profile(part, [(0.0, -l + ts), (t, -l + ts), (t, -l - 1.0), (0.0, -l - 1.0)], cut=True)
 
 
+# --- алюминиевый профиль с T-пазами (сечение и длина) -------------------------------------------------------
+# Деталь: сечение (mkga_components/profile_section.py) выдавливается на длину по оси Z; сечение лежит в плоскости XOY
+# симметрично относительно начала координат. Объём = площадь сечения (точная формула) * длина.
+def _tslot_check(dims: Mapping[str, float], length: float | None) -> None:
+    try:
+        _ps.check(dims)
+    except _ps.SectionError as e:
+        raise ShapeError(str(e)) from e
+    if length is not None and not length > 0:
+        raise ShapeError(f"длина профиля должна быть больше нуля, получено {length}")
+
+
+def _tslot_volume(dims: Mapping[str, float], length: float | None) -> float:
+    return _ps.section(dims).area() * float(length)
+
+
+def _tslot_build(part, dims: Mapping[str, float], length: float | None) -> None:
+    with part.sketch("XOY") as sk:
+        _ps.draw(sk, _ps.section(dims))
+    part.extrude(sk, float(length))
+
+
 SHAPES: dict[str, Shape] = {
     "cap_screw": Shape("cap_screw", "Винт с цилиндрической головкой и шестигранным углублением",
                        ("d", "P", "dk", "k", "s", "t"), True, "external",
@@ -963,4 +987,6 @@ SHAPES: dict[str, Shape] = {
                            ("tube", "db", "l", "ts"), False, "", _union_check, _union_volume, _union_build),
     "nut_hex": Shape("nut_hex", "Шестигранная гайка", ("d", "P", "s", "m", "dw"), False, "internal",
                      _nut_check, _nut_volume, _nut_build, volume_tol=3e-2, verify=_nut_verify),
+    "tslot_profile": Shape("tslot_profile", "Алюминиевый профиль с T-пазами (сечение и длина)",
+                           _ps.REQUIRED, True, "", _tslot_check, _tslot_volume, _tslot_build),
 }

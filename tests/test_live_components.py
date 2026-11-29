@@ -47,10 +47,11 @@ class LiveComponentsTests(unittest.TestCase):
         self.assertEqual(self.k.app7.Documents.Count, self.count)     # тест не оставил документов
 
     # --- помощники -------------------------------------------------------------------------------
-    def create(self, std_id, size, length=None, strength=None):
+    def create(self, std_id, size, length=None, strength=None, variant=None, custom=False):
         from mkga_components.builder import Request, create_part
         std = self.catalog.standards[std_id]
-        return create_part(self.ctx, Request(std, size, length, self.folder, strength, open_after=False))
+        return create_part(self.ctx, Request(std, size, length, self.folder, strength, variant, open_after=False,
+                                             allow_custom=custom))
 
     def reopen(self, path):
         """Открыть сохранённый файл скрытым, вернуть (документ, свойства)."""
@@ -309,6 +310,70 @@ class LiveComponentsTests(unittest.TestCase):
         self.assertEqual(male.path.name, "Фитинг (push-in) - Ø6 G1⁄8.m3d")
         self.check_saved(male, threads=1)
         self.assertEqual(self.sections_in_assembly(male.path), [30])             # «Прочие изделия»
+
+    # --- алюминиевый профиль с T-пазами ----------------------------------------------------------------
+    def test_tslot_profiles_build_with_exact_volume_material_and_colour(self):
+        """Все сечения всех серий: объём сверяется с расчётом (внутри create_part), материал алюминий, цвет покрытия читается из файла."""
+        from mkga.core import com_iface
+        n = 0
+        for std_id in sorted(s for s in self.catalog.standards if s.startswith("profile-")):
+            std = self.catalog.standards[std_id]
+            for size in std.sizes:
+                variant = std.variant_names[n % len(std.variant_names)]      # покрытия чередуются, чтобы проверить все
+                n += 1
+                r = self.create(std_id, size, 1000, variant=variant)
+                self.assertAlmostEqual(r.volume_mm3, r.expected_mm3, delta=r.expected_mm3 * 1e-6, msg=f"{std_id} {size}")
+                self.assertIn(variant, r.path.name)
+                doc, _props = self.reopen(r.path)
+                try:
+                    mass_g = doc.TopPart.Mass
+                    self.assertAlmostEqual(mass_g, r.expected_mm3 * 2.7e-3, delta=r.expected_mm3 * 2.7e-3 * 1e-6)
+                    expected = std.variant(variant).color
+                    bgr = expected[0] | (expected[1] << 8) | (expected[2] << 16)
+                    self.assertEqual(int(com_iface.get(doc.TopPart, "IColorParam7", "Color")), bgr, f"цвет {variant}")
+                finally:
+                    doc.Close(0)
+        self.assertGreaterEqual(n, 64)
+
+    def test_all_three_coatings_of_one_profile(self):
+        from mkga.core import com_iface
+        std = self.catalog.standards["profile-20"]
+        seen = set()
+        for variant in std.variant_names:
+            r = self.create("profile-20", "20х20", 500, variant=variant)
+            doc, _props = self.reopen(r.path)
+            try:
+                seen.add(int(com_iface.get(doc.TopPart, "IColorParam7", "Color")))
+            finally:
+                doc.Close(0)
+        self.assertEqual(len(seen), 3)
+
+    def test_tslot_profile_free_length_limits(self):
+        for length in (10, 137.5, 6000):
+            r = self.create("profile-20", "20х20", length)
+            self.assertAlmostEqual(r.volume_mm3, r.expected_mm3, delta=r.expected_mm3 * 1e-6)
+        from mkga_components.builder import BuildError
+        for bad in (5, 6001):
+            with self.assertRaises(BuildError):
+                self.create("profile-20", "20х20", bad)
+
+    # --- свои диаметры и длины, новые длины и диаметры в таблицах ----------------------------------------------
+    def test_custom_diameter_and_length_build_with_exact_volume(self):
+        """Не из таблицы: размеры условные, но геометрия строится и объём совпадает с расчётом (проверка внутри create_part)."""
+        cases = (("din-912", "M7", 27), ("din-912", "M9", 35), ("iso-7380-1", "M5", 7), ("din-7991", "M5.5", 20),
+                 ("din-933", "M7", 33), ("din-934", "M7", None), ("din-125-a", "M7", None), ("iso-2338", "Ø7", 22),
+                 ("din-913", "M7", 11), ("din-84", "M7", 15), ("din-985", "M7", None))
+        for std_id, size, length in cases:
+            r = self.create(std_id, size, length, custom=True)
+            self.assertAlmostEqual(r.volume_mm3, r.expected_mm3, delta=r.expected_mm3 * 3e-2 if std_id in (
+                "din-933", "din-934", "din-985", "iso-7380-1") else r.expected_mm3 * 1e-6, msg=f"{std_id} {size} x {length}")
+
+    def test_new_short_and_long_lengths_and_large_diameters_from_the_tables(self):
+        for std_id, size, length in (("iso-7380-1", "M5", 6), ("iso-7380-1", "M3", 5), ("iso-7380-1", "M6", 100),
+                                     ("din-912", "M5", 8), ("din-912", "M42", 60), ("din-912", "M64", 90), ("din-912", "M36", 300)):
+            r = self.create(std_id, size, length)
+            self.assertAlmostEqual(r.volume_mm3, r.expected_mm3, delta=r.expected_mm3 * 3e-2 if std_id == "iso-7380-1" else
+                                   r.expected_mm3 * 1e-6, msg=f"{std_id} {size} x {length}")
 
     def test_every_catalog_standard_builds_with_one_sample_size(self):
         """По одному типоразмеру из каждого стандарта каталога: страховка от опечаток в таблицах."""

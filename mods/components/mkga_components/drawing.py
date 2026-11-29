@@ -13,6 +13,8 @@ import math
 from dataclasses import dataclass
 from typing import Mapping
 
+from . import profile_section as _ps
+
 # виды линий
 OUTLINE, THIN, CENTER, HIDDEN, DIM = "outline", "thin", "center", "hidden", "dim"
 
@@ -31,6 +33,16 @@ class Circle:
     cx: float
     cy: float
     r: float
+    kind: str = OUTLINE
+
+
+@dataclass(frozen=True)
+class Poly:
+    """Замкнутый многоугольник: заливка цветом `fill` (None: без заливки); hole: полость, заливается цветом фона."""
+
+    points: tuple
+    fill: str | None = None
+    hole: bool = False
     kind: str = OUTLINE
 
 
@@ -670,12 +682,42 @@ def draw_fitting_union(dims: Mapping[str, float], length: float | None = None) -
     return _finish(prims, [side, topv], (("Вид сбоку", "слева"), ("Вид с торца", "справа")))
 
 
+def draw_tslot_profile(dims: Mapping[str, float], length: float | None, fill: str | None = None) -> Drawing:
+    """Сечение алюминиевого профиля с размерами (длина профиля указана в расшифровке, а не на чертеже)."""
+    sec = _ps.section(dims)
+    p, nx, ny = dims["p"], int(dims["nx"]), int(dims["ny"])
+    w, h = nx * p, ny * p
+    gap = 0.16 * max(w, h)
+    text = gap * 0.28
+    prims: list = [Poly(tuple(_ps.path_points(sec.outer, 24)), fill or "#C4C7CB")]
+    for v in sec.voids:
+        if isinstance(v, _ps.Circle):
+            pts = [(v.cx + v.r * math.cos(t * math.pi / 36), v.cy + v.r * math.sin(t * math.pi / 36)) for t in range(72)]
+        else:
+            pts = _ps.path_points(v, 24)
+        prims.append(Poly(tuple(pts), None, True, THIN))
+    _center_h(prims, -w / 2 - gap * 0.5, w / 2 + gap * 0.5, 0.0)
+    _center_v(prims, 0.0, -h / 2 - gap * 0.5, h / 2 + gap * 0.5)
+    dim_h(prims, -w / 2, w / 2, h / 2, h / 2 + gap, f"{num(w)}", text)
+    dim_v(prims, -h / 2, h / 2, w / 2, w / 2 + gap, f"{num(h)}", text)
+    sw, depth = dims["sw"], dims["D"]
+    sm = int(dims.get("sm", 15))                       # у профилей R и T пазы не на всех сторонах: размеры только у сторон с пазом
+    if sm & 1:
+        dim_h(prims, -sw / 2, sw / 2, -h / 2, -h / 2 - gap, f"sw {num(sw)}", text)
+    if sm == 15:
+        dim_v(prims, h / 2 - depth, h / 2, -w / 2, -w / 2 - gap, f"D {num(depth)}", text)
+    elif sm & 1:
+        dim_v(prims, -h / 2, -h / 2 + depth, -w / 2, -w / 2 - gap, f"D {num(depth)}", text)
+    region = (-w / 2 - gap * 2.6, -h / 2 - gap * 1.9, w / 2 + gap * 2.6, h / 2 + gap * 1.9)
+    return _finish(prims, [region], (("Сечение профиля", f"{num(w)} х {num(h)}"),))
+
+
 DRAWERS = {"cap_screw": draw_cap_screw, "csk_screw": draw_csk_screw, "button_screw": draw_button_screw, "flange_button_screw": draw_flange_screw,
            "washer_flat": draw_washer, "washer_spring": draw_spring_washer, "nut_hex": draw_nut_hex,
            "hex_bolt": draw_hex_bolt, "nut_nyloc": draw_nut_nyloc, "set_screw": draw_set_screw, "pin_dowel": draw_pin,
            "cyl_slot_screw": draw_cyl_slot_screw, "csk_slot_screw": draw_csk_slot_screw, "nut_square": draw_nut_square,
            "insert_knurled": draw_insert, "standoff_hex": draw_standoff, "t_nut": draw_t_nut,
-           "fitting_male": draw_fitting_male, "fitting_union": draw_fitting_union}
+           "fitting_male": draw_fitting_male, "fitting_union": draw_fitting_union, "tslot_profile": draw_tslot_profile}
 
 # расшифровка букв размеров для подсказки в окне (буква, что это, ключ в таблице)
 LEGENDS: dict[str, list[tuple[str, str, str]]] = {
@@ -723,13 +765,21 @@ LEGENDS: dict[str, list[tuple[str, str, str]]] = {
                   ("m", "высота шестигранника", "m"), ("h", "полная высота", "h"), ("dw", "диаметр буртика и фаски", "dw")],
     "nut_hex": [("d", "диаметр резьбы", "d"), ("P", "шаг резьбы", "P"), ("s", "размер под ключ", "s"),
                 ("m", "высота гайки", "m"), ("dw", "начало фаски (диаметр)", "dw")],
+    "tslot_profile": [("p", "шаг пазов (серия)", "p"), ("sw", "ширина горловины паза", "sw"), ("D", "глубина паза", "D"),
+                      ("cw", "ширина полости паза", "cw"), ("rc", "радиус наружных углов", "rc"), ("L", "длина профиля", "")],
 }
 
 
-def draw(shape_id: str, dims: Mapping[str, float], length: float | None) -> Drawing:
+def draw(shape_id: str, dims: Mapping[str, float], length: float | None, fill: str | None = None) -> Drawing:
+    """Чертёж формы. fill: цвет заливки (#RRGGBB) для форм с сечением (профиль), у остальных не используется."""
     if shape_id not in DRAWERS:
         raise KeyError(f"для формы {shape_id} нет чертежа")
+    if shape_id in FILLABLE:
+        return DRAWERS[shape_id](dims, length, fill=fill)
     return DRAWERS[shape_id](dims, length)
+
+
+FILLABLE = {"tslot_profile"}
 
 
 def legend(shape_id: str, dims: Mapping[str, float], length: float | None) -> list[tuple[str, str, str]]:
@@ -764,6 +814,11 @@ def to_svg(drawing: Drawing, width_px: int = 760) -> str:
             d = f' stroke-dasharray="{dash}"' if dash else ""
             out.append(f'<line x1="{sx(pr.x1):.1f}" y1="{sy(pr.y1):.1f}" x2="{sx(pr.x2):.1f}" y2="{sy(pr.y2):.1f}" '
                        f'stroke="{color}" stroke-width="{wd * 1.5}"{d}/>')
+        elif isinstance(pr, Poly):
+            color, wd, dash = _SVG_STYLE[pr.kind]
+            pts = " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in pr.points)
+            fill = "white" if pr.hole else (pr.fill or "none")
+            out.append(f'<polygon points="{pts}" fill="{fill}" stroke="{color}" stroke-width="{wd * 1.5}"/>')
         elif isinstance(pr, Circle):
             color, wd, dash = _SVG_STYLE[pr.kind]
             out.append(f'<circle cx="{sx(pr.cx):.1f}" cy="{sy(pr.cy):.1f}" r="{pr.r * scale:.1f}" fill="none" '
@@ -803,6 +858,10 @@ def render_tk(canvas, drawing: Drawing, palette, font, width: int, height: int, 
             color, wd, dash = style[pr.kind]
             kw = {"dash": dash} if dash else {}
             canvas.create_line(sx(pr.x1), sy(pr.y1), sx(pr.x2), sy(pr.y2), fill=color, width=wd, **kw)
+        elif isinstance(pr, Poly):
+            color, wd, _ = style[pr.kind]
+            coords = [c for x, y in pr.points for c in (sx(x), sy(y))]
+            canvas.create_polygon(coords, fill=palette.surface if pr.hole else (pr.fill or ""), outline=color, width=wd)
         elif isinstance(pr, Circle):
             color, wd, _ = style[pr.kind]
             r = pr.r * scale

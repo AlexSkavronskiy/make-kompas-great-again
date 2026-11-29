@@ -591,6 +591,46 @@ class WindowTests(unittest.TestCase):
             self.win.root.update()
             time.sleep(0.01)
 
+    def test_min_size_always_fits_the_content_for_every_standard(self):
+        # Регресс: минимум окна был меньше содержимого, при уменьшении карточки обрезались («Наименование», расшифровка).
+        w = self.win
+        screen_w, screen_h = w.root.winfo_screenwidth(), w.root.winfo_screenheight()
+        for std_id in sorted(w.catalog.standards):
+            w._select_standard(std_id)
+            self.pump(3)
+            w.root.update_idletasks()
+            min_w, min_h = w.root.minsize()
+            self.assertGreaterEqual(min_w, min(w.root.winfo_reqwidth(), int(screen_w * 0.95)), std_id)
+            self.assertGreaterEqual(min_h, min(w.root.winfo_reqheight(), int(screen_h * 0.92)), std_id)
+            self.assertGreaterEqual(w.root.winfo_width(), min_w, std_id)
+            self.assertGreaterEqual(w.root.winfo_height(), min_h, std_id)
+
+    def test_profile_window_has_coating_choice_free_length_and_names(self):
+        w = self.win
+        w._select_standard("din-912")
+        w.length_var.set("25")
+        w._select_standard("profile-20")
+        self.pump(3)
+        self.assertEqual(w.length_var.get(), "1000")                           # длина по умолчанию, а не от прежней детали
+        self.assertEqual(str(w.length_box.cget("state")), "normal")             # длину можно ввести самому
+        self.assertIn("от 10 до 6000", w.length_hint_var.get())
+        self.assertEqual(list(w.class_box.cget("values")), ["без покрытия", "серебристый", "чёрный"])
+        self.assertEqual(w.class_var.get(), "без покрытия")
+        self.assertEqual(w.class_label.cget("text"), "Покрытие")
+        w.class_var.set("чёрный")
+        w._params_changed()
+        self.assertTrue(w.file_var.get().endswith("1000 - чёрный"), w.file_var.get())
+        w.length_var.set("12000")
+        w._params_changed()
+        self.assertIn("введите число", w.length_hint_var.get())               # недопустимая длина видна до нажатия кнопки
+        req = w._request()
+        self.assertEqual(req.variant, "чёрный")
+        w._select_standard("din-912")                                           # обычный стандарт: прежнее поведение
+        self.assertEqual(str(w.length_box.cget("state")), "normal")             # в обычных стандартах длину тоже можно ввести (с предупреждением)
+        self.assertEqual(str(w.size_box.cget("state")), "normal")
+        self.assertEqual(w.class_label.cget("text"), "Класс прочности")
+        self.assertEqual(w.length_hint_var.get(), "")
+
     def test_tree_lists_categories_and_standards_and_a_standard_is_preselected(self):
         w = self.win
         labels = [w.tree.item(i, "text") for i in w.tree.get_children()]
@@ -783,7 +823,7 @@ class ModuleEntryTests(unittest.TestCase):
                 module.run(ctx)
         (_, catalog_arg), kwargs = run_app.call_args
         self.assertIn("din-912", catalog_arg.standards)
-        self.assertEqual(kwargs["version"], "0.5.0")
+        self.assertEqual(kwargs["version"], "0.7.0")
         self.assertEqual(kwargs["user_dir"], Path(ctx.data_dir) / "standards")
 
 

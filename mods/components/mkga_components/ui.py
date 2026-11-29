@@ -49,6 +49,7 @@ class ComponentsWindow(WindowBase):
         self.size_var = tk.StringVar()
         self.length_var = tk.StringVar()
         self.class_var = tk.StringVar(value=NO_CLASS)
+        self.length_hint_var = tk.StringVar()
         self.folder_var = tk.StringVar(value=s.get("folder", str(default_folder())))
         self.open_var = tk.BooleanVar(value=bool(s.get("open_after", True)))
         self.file_var = tk.StringVar()
@@ -138,13 +139,18 @@ class ComponentsWindow(WindowBase):
 
         self.size_label, self.size_box = self._combo(card, 3, 0, "Типоразмер", self.size_var)
         self.length_label, self.length_box = self._combo(card, 3, 1, "Длина, мм", self.length_var)
-        self.class_label, self.class_box = self._combo(card, 5, 0, "Класс прочности", self.class_var, span=2)
+        self.length_hint = ttk.Label(card, textvariable=self.length_hint_var, style="Card.Small.Muted.TLabel",
+                                     wraplength=wrap, justify="left")
+        self.length_hint.grid(row=5, column=0, columnspan=2, sticky="w", pady=(t.px(2), 0))
+        self.class_label, self.class_box = self._combo(card, 6, 0, "Класс прочности", self.class_var, span=2)
         self.size_box.bind("<<ComboboxSelected>>", lambda e: self._on_size_changed())
+        self.size_box.bind("<KeyRelease>", lambda e: self._on_size_changed())
         self.length_box.bind("<<ComboboxSelected>>", lambda e: self._params_changed())
+        self.length_box.bind("<KeyRelease>", lambda e: self._params_changed())
         self.class_box.bind("<<ComboboxSelected>>", lambda e: self._params_changed())
 
         self.std_verified = ttk.Label(card, style="Card.TLabel", wraplength=wrap, justify="left")
-        self.std_verified.grid(row=7, column=0, columnspan=2, sticky="w", pady=(t.pad, 0))
+        self.std_verified.grid(row=8, column=0, columnspan=2, sticky="w", pady=(t.pad, 0))
         info = ttk.Button(head_buttons, text="Источник…", style="Card.Ghost.TButton", command=self._show_source)
         info.pack(side="left")
         names = ttk.Button(head_buttons, text="Свои имена…", style="Card.Ghost.TButton", command=self._edit_names)
@@ -275,37 +281,84 @@ class ComponentsWindow(WindowBase):
         old = self.size_var.get().replace(",", ".")
         pick = old if old in labels else ("M8" if "M8" in labels else labels[0])
         self.size_var.set(size_display(pick))
-        classes = [NO_CLASS, *std.classes]
-        self.class_box.configure(values=classes)
-        self.class_var.set(NO_CLASS)
+        if std.length_free:                 # деталь «в размер»: при смене стандарта длина по умолчанию, а не от прежней детали
+            self.length_var.set("")
+        if std.variants:                    # обязательный выбор исполнения (например покрытие профиля), первый по умолчанию
+            self.class_label.configure(text=std.variant_label)
+            self.class_box.configure(values=std.variant_names)
+            old_variant = self.class_var.get()
+            self.class_var.set(old_variant if old_variant in std.variant_names else std.variant_names[0])
+        else:
+            self.class_label.configure(text="Класс прочности")
+            self.class_box.configure(values=[NO_CLASS, *std.classes])
+            self.class_var.set(NO_CLASS)
         for widget in (self.class_label, self.class_box):
-            widget.grid() if std.classes else widget.grid_remove()
+            widget.grid() if (std.classes or std.variants) else widget.grid_remove()
+        self.size_box.configure(state="normal" if std.supports_custom_diameter else "readonly")
+        self.length_box.configure(state="normal" if (std.length_free or std.has_length) else "readonly")
         for widget in (self.length_label, self.length_box):
             widget.grid() if std.has_length else widget.grid_remove()
         self._on_size_changed()
+        self.fit_min_size()        # у разных стандартов разная высота расшифровки: окно не должно обрезать карточки
 
     def _current_size(self) -> str | None:
-        text = self.size_var.get().replace(",", ".")
-        return text if self.std and text in self.std.sizes else None
+        return self.std.accepts_size(self.size_var.get()) if self.std else None
 
     def _params_changed(self) -> None:
         """Сменили длину или класс: имена снова считаются по стандарту (правка вручную относилась к прежней детали)."""
         self._manual_file = self._manual_title = False
+        self._update_length_hint()
         self._refresh_preview()
 
     def _on_size_changed(self) -> None:
         self._manual_file = self._manual_title = False
         std, size = self.std, self._current_size()
         if not std or not size:
+            if std:
+                self._update_length_hint()          # введён размер, который нельзя рассчитать: сказать об этом
             return
         if std.has_length:
             lengths = std.lengths_for(size)
             self.length_box.configure(values=[fmt_number(x) for x in lengths])
             keep = self.length_var.get()
-            if keep not in [fmt_number(x) for x in lengths]:
+            rng = std.length_range(size)
+            if rng is not None:                 # свободная длина: сохраняем введённую, пока она в пределах
+                keep_ok = self._length() is not None and rng[0] <= self._length() <= rng[1]
+                if not keep_ok:
+                    default = std.length_default if std.length_default and rng[0] <= std.length_default <= rng[1] else None
+                    self.length_var.set(fmt_number(default if default else (lengths[0] if lengths else rng[0])))
+            elif keep not in [fmt_number(x) for x in lengths]:
                 preferred = [x for x in lengths if x >= 3 * std.dims(size).get("d", 0)]
                 self.length_var.set(fmt_number((preferred or lengths)[0]))
+        self._update_length_hint()
         self._refresh_preview()
+
+    def _update_length_hint(self) -> None:
+        """Подсказка под длиной: пределы для деталей «в размер»; предупреждение, если размер не из таблицы стандарта."""
+        std, size = self.std, self._current_size()
+        if not std or not size:
+            self.length_hint_var.set("Типоразмер не из таблицы и не может быть рассчитан: введите, например, M7" if std and std.supports_custom_diameter else "")
+            self.length_hint.configure(foreground=self.theme.palette.error if std and std.supports_custom_diameter else self.theme.palette.muted)
+            return
+        value = self._length()
+        rng = std.length_range(size)
+        if rng is not None:
+            ok = value is not None and rng[0] <= value <= rng[1]
+            self.length_hint_var.set(f"Любая длина от {fmt_number(rng[0])} до {fmt_number(rng[1])} мм"
+                                     + ("" if ok else "  ·  введите число в этих пределах"))
+            self.length_hint.configure(foreground=self.theme.palette.muted if ok else self.theme.palette.error)
+            return
+        warnings = []
+        if std.is_custom_size(size):
+            warnings.append(f"диаметр {size_display(size)} не из таблицы, размеры условные")
+        if std.has_length and value is not None and not std.length_ok(size, value):
+            warnings.append(f"длины {fmt_number(value)} мм нет в ряду стандарта")
+        if warnings:
+            self.length_hint_var.set("Возможно, не стандартный размер, проверьте: " + "; ".join(warnings))
+            self.length_hint.configure(foreground=self.theme.palette.error)
+        else:
+            self.length_hint_var.set("")
+            self.length_hint.configure(foreground=self.theme.palette.muted)
 
     def _length(self) -> float | None:
         text = self.length_var.get().replace(",", ".")
@@ -317,6 +370,9 @@ class ComponentsWindow(WindowBase):
     def _strength(self) -> str | None:
         value = self.class_var.get()
         return None if value in ("", NO_CLASS) or not (self.std and self.std.classes) else value
+
+    def _variant(self) -> str | None:
+        return self.class_var.get() if self.std and self.std.variants else None
 
     def _show_source(self) -> None:
         std = self.std
@@ -336,7 +392,7 @@ class ComponentsWindow(WindowBase):
         length = self._length()
         self._fill_dims(std, size, length)
         try:
-            names = std.names(size, length, self._strength())
+            names = std.names(size, length, self._strength(), self._variant())
         except KeyError:
             return
         self._file_auto, self._title_auto = names.file_stem, names.title
@@ -395,7 +451,9 @@ class ComponentsWindow(WindowBase):
         if w < 50 or h < 50:
             return
         try:
-            d = drawing.draw(std.shape, std.dims(size), self._length())
+            variant = std.variant(self._variant())
+            fill = "#%02X%02X%02X" % variant.color if variant is not None and variant.color else None
+            d = drawing.draw(std.shape, std.dims(size), self._length(), fill=fill)
         except KeyError:
             self.canvas.delete("all")
             self.canvas.create_text(w / 2, h / 2, text="Для этой формы чертежа пока нет", fill=self.theme.palette.muted,
@@ -418,7 +476,8 @@ class ComponentsWindow(WindowBase):
         std, size = self.std, self._current_size()
         if std is None or size is None:
             raise BuildError("выберите стандарт и типоразмер")
-        return Request(std, size, self._length(), Path(self.folder_var.get().strip()), self._strength(),
+        return Request(std, size, self._length(), Path(self.folder_var.get().strip()), self._strength(), self._variant(),
+                       allow_custom=True,
                        open_after=bool(self.open_var.get()), overwrite=overwrite,
                        file_stem=self.file_var.get() if self._manual_file else None,
                        title=self.title_var.get() if self._manual_title else None)
@@ -432,6 +491,11 @@ class ComponentsWindow(WindowBase):
         except BuildError as e:
             self.log(f"Ошибка: {e}", tag="error")
             return
+        if p.nonstandard:
+            text = ("Это возможно не стандартный размер, проверьте его:\n\n• " + "\n• ".join(p.nonstandard)
+                    + "\n\nДеталь будет создана с этими размерами. Продолжить?")
+            if not messagebox.askokcancel("Нестандартный размер", text, parent=self.root, icon="warning"):
+                return
         if p.exists:
             if not messagebox.askyesno("Файл уже есть",
                                        f"Файл «{p.path.name}» уже существует.\n\nЗаменить его? Старый вариант сохранится "

@@ -218,6 +218,8 @@ class FakePart7:
         self.Name, self.Marking = "", ""
         self.Material, self.Density = "Сталь 10 ГОСТ 1050-2013", 7.856
         self.fake_mass_g = 0.0
+        self.fake_color = 9474192            # цвет по умолчанию как у новой детали на v24
+        self.advanced_color: tuple | None = None
         self.material_accepted = True
         self.fake_cylinder_radii: list[float] | None = None   # радиусы цилиндрических граней; None: вывести из эскизов
         self.fake_cylinder_edges: dict[float, list] = {}   # точки торцевых кромок по радиусу (по умолчанию y = 0 и y = -1000)
@@ -232,6 +234,13 @@ class FakePart7:
             if self.fake_cylinder_radii is not None:
                 return tuple(FakeFace(r, self.fake_cylinder_edges.get(r)) for r in self.fake_cylinder_radii)
             return tuple(self._auto_faces())
+        if iface == "IColorParam7":
+            if (kind, member) == ("call", "SetAdvancedColor"):
+                self.advanced_color = tuple(args)
+                self.fake_color = int(args[0])
+                return True
+            if (kind, member) == ("get", "Color"):
+                return self.fake_color
         raise NotImplementedError(f"фейк: {iface}.{member}")
 
     def _auto_faces(self) -> list[FakeFace]:

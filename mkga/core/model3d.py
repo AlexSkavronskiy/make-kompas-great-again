@@ -337,6 +337,28 @@ class Part:
         self.add_spec_object(section)
         self.set_spec_section_property(section)
 
+    # --- цвет ---------------------------------------------------------------------------------------------
+    def set_color(self, rgb: tuple[int, int, int] | int, *, specularity: float = 0.8, shininess: float = 0.8,
+                  ambient: float = 0.5, diffuse: float = 0.6, transparency: float = 1.0, emission: float = 0.5) -> None:
+        """Цвет детали (всех её граней): rgb это (r, g, b) 0..255 или число КОМПАС (0x00BBGGRR).
+
+        Проверено на v24 через IColorParam7 верхней детали (QueryInterface, как у граней): `SetAdvancedColor`
+        возвращает True, `Color` читается обратно. Значения по умолчанию совпадают с тем, что КОМПАС ставит новой детали
+        (ambient 0,5, diffuse 0,6, specularity 0,8, shininess 0,8, transparency 1 = непрозрачная, emission 0,5).
+        Матовая поверхность: малый specularity (например 0,1) и малый shininess.
+        """
+        value = rgb if isinstance(rgb, int) else (rgb[0] | (rgb[1] << 8) | (rgb[2] << 16))
+        with com_errors("цвет детали"):
+            ok = com_iface.call(self.top, "IColorParam7", "SetAdvancedColor", value, ambient, diffuse, specularity,
+                                shininess, transparency, emission)
+        if ok is False:
+            raise ModelError("КОМПАС не принял цвет детали")
+
+    def color(self) -> int:
+        """Текущий цвет детали (число КОМПАС 0x00BBGGRR)."""
+        with com_errors("чтение цвета детали"):
+            return int(com_iface.get(self.top, "IColorParam7", "Color"))
+
     # --- грани и резьба ---------------------------------------------------------------------------------
     def faces(self) -> list:
         """Все грани детали (IFace). Проверено на v24."""

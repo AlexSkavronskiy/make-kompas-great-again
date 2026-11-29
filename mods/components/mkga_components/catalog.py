@@ -18,6 +18,19 @@
       "sizes": {"M8": {"d": 8, "P": 1.25, "dk": 13, ..., "lmin": 12, "lmax": 120}, ...}
     }
 
+Необязательные поля для деталей, которые заказывают «в размер» (например профиль, режется на нужную длину):
+
+      "length_free": {"min": 10, "max": 6000, "default": 1000, "presets": [100, 500, 1000]}
+          любая длина от min до max (мм); presets это подсказки в списке; ряд «lengths» тогда не нужен
+      "variants": {"label": "Покрытие", "values": [{"name": "серебристый", "color": "#C8CBCF", "specularity": 0.1}, ...]}
+          обязательный выбор из списка (первый по умолчанию); добавляется в имя, цвет красит деталь в КОМПАС
+      "material": {"name": "AlMgSi 6060 T6", "density": 2.7}
+          материал детали (плотность в г/см3); без него остаётся материал КОМПАС по умолчанию (сталь)
+      "file_template": "{kind_name} {size} - {length}[ - {variant}]"
+      "title_template": "{full_name} {size}, длина {length} мм[, {variant}]"
+          свои шаблоны имён (поля: kind_name, number, full_name, size, length, variant); текст в [квадратных скобках]
+          пропадает, если одно из полей внутри пустое
+
 Размеры строки таблицы: все числа в мм; `lmin`/`lmax` ограничивают ряд длин для этого типоразмера.
 """
 
@@ -32,6 +45,26 @@ from typing import Mapping
 from . import shapes
 
 SECTION_NAMES = {"standard": "Стандартные изделия", "other": "Прочие изделия"}
+
+# Шаг крупной метрической резьбы по ISO 261 (d, P): для своего диаметра, которого нет в таблице стандарта.
+COARSE_PITCH = [(1, 0.25), (1.2, 0.25), (1.4, 0.3), (1.6, 0.35), (1.8, 0.35), (2, 0.4), (2.2, 0.45), (2.5, 0.45), (3, 0.5),
+                (3.5, 0.6), (4, 0.7), (5, 0.8), (6, 1.0), (7, 1.0), (8, 1.25), (10, 1.5), (12, 1.75), (14, 2.0), (16, 2.0),
+                (18, 2.5), (20, 2.5), (22, 2.5), (24, 3.0), (27, 3.0), (30, 3.5), (33, 3.5), (36, 4.0), (39, 4.0), (42, 4.5),
+                (45, 4.5), (48, 5.0), (52, 5.0), (56, 5.5), (60, 5.5), (64, 6.0)]
+# Формы, у которых есть диаметр, и ключ диаметра в таблице: для них можно задать свой диаметр (размеры условные).
+CUSTOM_DIAMETER_KEY = {"cap_screw": "d", "csk_screw": "d", "button_screw": "d", "flange_button_screw": "d", "hex_bolt": "d",
+                       "set_screw": "d", "cyl_slot_screw": "d", "csk_slot_screw": "d", "nut_hex": "d", "nut_nyloc": "d",
+                       "nut_square": "d", "washer_flat": "d1", "washer_spring": "d1", "pin_dowel": "d"}
+CUSTOM_DIAMETER_SPAN = (0.5, 2.0)     # свой диаметр: от 0,5 наименьшего до 2 наибольшего диаметра таблицы
+
+
+def coarse_pitch(d: float) -> float:
+    """Шаг крупной метрической резьбы для диаметра d (по ближайшему меньшему диаметру ряда ISO 261)."""
+    pitch = COARSE_PITCH[0][1]
+    for dd, pp in COARSE_PITCH:
+        if dd <= d + 1e-9:
+            pitch = pp
+    return pitch
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
 _BAD_FILENAME_CHARS = re.compile(r'[\\/:*?"<>|]')
 
@@ -51,6 +84,29 @@ def safe_filename(text: str) -> str:
     """Имя файла: без символов, запрещённых в Windows, и без хвостовых точек и пробелов."""
     text = text.replace("/", "⁄")      # дробь G1/8 в имени файла: «⁄» (U+2044) выглядит как косая черта и разрешена в Windows
     return _BAD_FILENAME_CHARS.sub("_", text).strip(" .")
+
+
+@dataclass(frozen=True)
+class Variant:
+    """Вариант исполнения (например покрытие профиля): имя в имени детали и цвет."""
+
+    name: str
+    color: tuple[int, int, int] | None = None
+    specularity: float = 0.8
+    shininess: float = 0.8
+
+
+_OPTIONAL_GROUP = re.compile(r"\[([^\[\]]*)\]")
+
+
+def render_template(template: str, **fields: str) -> str:
+    """Подставить поля в шаблон имени; группа в [квадратных скобках] пропадает, если в ней есть пустое поле."""
+    def group(m: re.Match) -> str:
+        names = re.findall(r"\{(\w+)\}", m.group(1))
+        return m.group(1) if all(fields.get(n) for n in names) else ""
+
+    text = _OPTIONAL_GROUP.sub(group, template)
+    return re.sub(r"\{(\w+)\}", lambda m: fields.get(m.group(1), ""), text)
 
 
 @dataclass(frozen=True)
@@ -79,6 +135,13 @@ class Standard:
     path: Path | None = field(default=None, compare=False)
     # Исходные (number, kind_name, full_name), если пользователь переименовал стандарт у себя; иначе None.
     defaults: tuple[str, str, str] | None = field(default=None, compare=False)
+    length_free: tuple[float, float] | None = None          # (min, max): любая длина в этих пределах
+    length_default: float | None = None
+    variants: tuple[Variant, ...] = ()
+    variant_label: str = "Исполнение"
+    file_template: str = ""
+    title_template: str = ""
+    material: tuple[str, float] | None = None
 
     @property
     def is_renamed(self) -> bool:
@@ -102,19 +165,156 @@ class Standard:
 
     def dims(self, size: str) -> dict[str, float]:
         """Размеры типоразмера для формы (без служебных lmin/lmax)."""
-        if size not in self.sizes:
+        if size in self.sizes:
+            return {k: v for k, v in self.sizes[size].items() if k not in ("lmin", "lmax")}
+        label = self.accepts_size(size)
+        if label is None:
             raise KeyError(f"типоразмера {size} нет в {self.number}")
-        return {k: v for k, v in self.sizes[size].items() if k not in ("lmin", "lmax")}
+        if label in self.sizes:
+            return self.dims(label)
+        return self.interpolated_dims(self.parse_diameter(label))
+
+    # --- свои диаметры (размеры условные) --------------------------------------------------------------------
+    @property
+    def diameter_key(self) -> str | None:
+        return CUSTOM_DIAMETER_KEY.get(self.shape)
+
+    @property
+    def supports_custom_diameter(self) -> bool:
+        """Можно ли ввести свой диаметр: у формы есть диаметр, таблица не из резьб с мелким шагом (в метках нет «x»)."""
+        return (self.diameter_key is not None and len(self.sizes) >= 2
+                and not any("x" in k.lower() or "х" in k.lower() for k in self.sizes))
+
+    def _label_prefix(self) -> str:
+        m = re.match(r"^\D*", next(iter(self.sizes)))
+        return m.group(0) if m else ""
+
+    def parse_diameter(self, text: str) -> float | None:
+        """«M7», «7», «Ø6,5» -> число; иначе None."""
+        m = re.match(r"^\s*[^\d\s]*\s*(\d+(?:[.,]\d+)?)\s*$", str(text))
+        return float(m.group(1).replace(",", ".")) if m else None
+
+    def _row_diameters(self) -> list[tuple[float, str]]:
+        key = self.diameter_key
+        return sorted((float(row[key]), label) for label, row in self.sizes.items() if key in row)
+
+    def accepts_size(self, text: str) -> str | None:
+        """Приводит введённый размер к метке: из таблицы или, если можно, своей («M7»). None: размер недопустим."""
+        raw = str(text).strip()
+        if not raw:
+            return None
+        norm = raw.replace(",", ".")
+        if norm in self.sizes:
+            return norm
+        if not self.supports_custom_diameter:
+            return None
+        d = self.parse_diameter(raw)
+        diameters = self._row_diameters()
+        if d is None or not diameters:
+            return None
+        for dd, label in diameters:
+            if abs(dd - d) < 1e-9:
+                return label
+        lo, hi = diameters[0][0] * CUSTOM_DIAMETER_SPAN[0], diameters[-1][0] * CUSTOM_DIAMETER_SPAN[1]
+        if not lo <= d <= hi:
+            return None
+        return f"{self._label_prefix()}{d:g}"
+
+    def is_custom_size(self, size: str) -> bool:
+        return size not in self.sizes
+
+    def _row_for(self, size: str) -> Mapping[str, float]:
+        """Строка таблицы для типоразмера; для своего диаметра строка ближайшего по диаметру (пределы длин)."""
+        if size in self.sizes:
+            return self.sizes[size]
+        d = self.parse_diameter(size)
+        diameters = self._row_diameters()
+        if d is None or not diameters:
+            raise KeyError(size)
+        return self.sizes[min(diameters, key=lambda x: abs(x[0] - d))[1]]
+
+    def interpolated_dims(self, d: float) -> dict[str, float]:
+        """Размеры для своего диаметра: линейно между соседними типоразмерами (за краями по двум крайним), шаг по ISO 261."""
+        key = self.diameter_key
+        rows = self._row_diameters()
+        if key is None or len(rows) < 2:
+            raise KeyError("свой диаметр не поддерживается")
+        lower = [r for r in rows if r[0] <= d]
+        upper = [r for r in rows if r[0] >= d]
+        if lower and upper:
+            (d0, l0), (d1, l1) = lower[-1], upper[0]
+            if d0 == d1:
+                return self.dims(l0)
+        elif upper:                                     # меньше наименьшего: по двум наименьшим
+            (d0, l0), (d1, l1) = rows[0], rows[1]
+        else:                                           # больше наибольшего: по двум наибольшим
+            (d0, l0), (d1, l1) = rows[-2], rows[-1]
+        r0, r1 = self.dims(l0), self.dims(l1)
+        t = (d - d0) / (d1 - d0)
+        out: dict[str, float] = {}
+        for k in r0:
+            if k not in r1:
+                continue
+            v = r0[k] + t * (r1[k] - r0[k])
+            if v <= 0:                                  # экстраполяция ушла в минус: пропорционально ближайшему размеру
+                near = r0 if abs(d - d0) <= abs(d - d1) else r1
+                v = near[k] * d / (d0 if near is r0 else d1)
+            out[k] = round(v, 3)
+        out[key] = d
+        if "P" in out:
+            out["P"] = coarse_pitch(d)
+        return out
 
     def lengths_for(self, size: str) -> list[float]:
         """Допустимые длины для типоразмера: ряд стандарта в пределах lmin..lmax строки."""
         if not self.has_length:
             return []
-        row = self.sizes[size]
+        row = self._row_for(size)
         lo, hi = row.get("lmin", float("-inf")), row.get("lmax", float("inf"))
+        if self.length_free is not None:
+            lo, hi = max(lo, self.length_free[0]), min(hi, self.length_free[1])
         return [l for l in self.lengths if lo <= l <= hi]
 
-    def names(self, size: str, length: float | None = None, strength: str | None = None) -> Names:
+    def length_ok(self, size: str, length: float) -> bool:
+        """Допустима ли длина: из ряда стандарта или (для деталей «в размер») любая в пределах length_free."""
+        rng = self.length_range(size)
+        if rng is not None:
+            return rng[0] <= length <= rng[1]
+        return length in self.lengths_for(size)
+
+    def custom_length_cap(self) -> float:
+        """Наибольшая длина, которую можно ввести вручную (в таблице стандарта её может не быть)."""
+        return max(1000.0, 1.5 * max(self.lengths, default=0.0))
+
+    def length_range(self, size: str) -> tuple[float, float] | None:
+        """Пределы свободной длины для типоразмера (None: длины только из ряда)."""
+        if self.length_free is None:
+            return None
+        row = self._row_for(size)
+        return (max(row.get("lmin", float("-inf")), self.length_free[0]),
+                min(row.get("lmax", float("inf")), self.length_free[1]))
+
+    @property
+    def variant_names(self) -> list[str]:
+        return [v.name for v in self.variants]
+
+    def variant(self, name: str | None) -> Variant | None:
+        for v in self.variants:
+            if v.name == name:
+                return v
+        return None
+
+    def names(self, size: str, length: float | None = None, strength: str | None = None,
+              variant: str | None = None) -> Names:
+        if self.file_template or self.title_template:
+            fields = dict(kind_name=self.kind_name, number=self.number, full_name=self.full_name,
+                          size=size_display(size), length=fmt_number(length) if length is not None else "",
+                          variant=variant or strength or "")
+            file_t = self.file_template or "{kind_name} {number} - {size}[ x {length}][ - {variant}]"
+            title_t = self.title_template or "{full_name} {number} - {size}[ x {length}][ - {variant}]"
+            return Names(safe_filename(render_template(file_t, **fields)), render_template(title_t, **fields))
+        if variant:
+            strength = variant
         tail = f" - {size_display(size)}"
         if length is not None:
             tail += f" x {fmt_number(length)}"
@@ -170,7 +370,30 @@ def validate(data: object) -> list[str]:
         errors.append("«sizes»: нужна непустая таблица типоразмеров")
         return errors
     lengths = data.get("lengths", [])
-    if shape is not None and shape.has_length:
+    free = data.get("length_free")
+    free_range: tuple[float, float] | None = None
+    if free is not None:
+        ok_free = (isinstance(free, dict)
+                   and all(isinstance(free.get(k), (int, float)) and not isinstance(free.get(k), bool) for k in ("min", "max"))
+                   and 0 < free["min"] < free["max"])
+        if not ok_free:
+            errors.append("«length_free»: нужны числа min и max, 0 < min < max")
+        else:
+            free_range = (float(free["min"]), float(free["max"]))
+            presets = free.get("presets", [])
+            if (not isinstance(presets, list) or list(presets) != sorted(set(presets))
+                    or not all(isinstance(x, (int, float)) and free["min"] <= x <= free["max"] for x in presets)):
+                errors.append("«length_free.presets»: длины по возрастанию без повторов, в пределах min..max")
+    if "variants" in data:
+        errors += _validate_variants(data["variants"])
+    mat = data.get("material")
+    if mat is not None and not (isinstance(mat, dict) and isinstance(mat.get("name"), str) and mat["name"].strip()
+                                and isinstance(mat.get("density"), (int, float)) and 0.1 <= mat["density"] <= 25):
+        errors.append("«material»: нужен объект {\"name\": ..., \"density\": г/см3}")
+    for key in ("file_template", "title_template"):
+        if key in data and not isinstance(data[key], str):
+            errors.append(f"«{key}»: должна быть строка")
+    if shape is not None and shape.has_length and free_range is None:
         if not lengths or not all(isinstance(x, (int, float)) and x > 0 for x in lengths):
             errors.append("«lengths»: нужен ряд положительных длин")
         elif list(lengths) != sorted(set(lengths)):
@@ -186,7 +409,13 @@ def validate(data: object) -> list[str]:
         if shape is None:
             continue
         probe = None
-        if shape.has_length:
+        if shape.has_length and free_range is not None:
+            lo, hi = max(row.get("lmin", 0), free_range[0]), min(row.get("lmax", 1e9), free_range[1])
+            if lo > hi:
+                errors.append(f"«{label}»: пределы lmin..lmax не пересекаются с length_free")
+                continue
+            probe = lo
+        elif shape.has_length:
             ok = [l for l in lengths if row.get("lmin", 0) <= l <= row.get("lmax", 1e9)]
             if not ok:
                 errors.append(f"«{label}»: в пределах lmin..lmax нет ни одной длины из «lengths»")
@@ -200,14 +429,57 @@ def validate(data: object) -> list[str]:
     return errors
 
 
+_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def _validate_variants(v: object) -> list[str]:
+    if not isinstance(v, dict) or not isinstance(v.get("values"), list) or not v["values"]:
+        return ["«variants»: нужен объект {\"label\": ..., \"values\": [{\"name\": ...}, ...]}"]
+    errors = []
+    names = []
+    for i, item in enumerate(v["values"], 1):
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip():
+            errors.append(f"«variants.values[{i}]»: нужно непустое имя")
+            continue
+        names.append(item["name"])
+        if "color" in item and not (isinstance(item["color"], str) and _COLOR_RE.match(item["color"])):
+            errors.append(f"«variants.values[{i}].color»: цвет вида #RRGGBB")
+        for k in ("specularity", "shininess"):
+            if k in item and not (isinstance(item[k], (int, float)) and 0 <= item[k] <= 1):
+                errors.append(f"«variants.values[{i}].{k}»: число от 0 до 1")
+    if len(set(names)) != len(names):
+        errors.append("«variants»: имена вариантов не должны повторяться")
+    return errors
+
+
+def _parse_variants(v: dict | None) -> tuple[str, tuple[Variant, ...]]:
+    if not v:
+        return "Исполнение", ()
+    out = []
+    for item in v["values"]:
+        color = None
+        if item.get("color"):
+            h = item["color"].lstrip("#")
+            color = (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+        out.append(Variant(item["name"], color, float(item.get("specularity", 0.8)), float(item.get("shininess", 0.8))))
+    return str(v.get("label", "Исполнение")), tuple(out)
+
+
 def _from_data(data: dict, origin: str, path: Path | None) -> Standard:
+    free = data.get("length_free")
+    label, variants = _parse_variants(data.get("variants"))
     return Standard(
         id=data["id"], category=data["category"], number=data["number"], kind_name=data["kind_name"],
         full_name=data["full_name"], section=data["section"], shape=data["shape"],
         sizes={k: dict(v) for k, v in data["sizes"].items()},
-        lengths=tuple(data.get("lengths", ())), classes=tuple(data.get("classes", ())),
+        lengths=tuple(data.get("lengths") or (free.get("presets", ()) if free else ())), classes=tuple(data.get("classes", ())),
         aliases=tuple(data.get("aliases", ())), source=data["source"], verified=bool(data.get("verified", False)),
-        notes=data.get("notes", ""), origin=origin, path=path)
+        notes=data.get("notes", ""), origin=origin, path=path,
+        length_free=(float(free["min"]), float(free["max"])) if free else None,
+        length_default=float(free["default"]) if free and "default" in free else None,
+        variants=variants, variant_label=label, file_template=data.get("file_template", ""),
+        title_template=data.get("title_template", ""),
+        material=(str(data["material"]["name"]), float(data["material"]["density"])) if data.get("material") else None)
 
 
 def load_standard_file(path: Path, origin: str = "builtin") -> Standard:
