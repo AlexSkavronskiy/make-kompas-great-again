@@ -40,6 +40,8 @@ class ComponentsWindow(WindowBase):
         self.version = version
         self.std: Standard | None = None
         self._tree_ids: dict[str, str] = {}
+        self._saved_open: set[str] = set()      # какие группы дерева раскрыты пользователем (по умолчанию все свёрнуты)
+        self._built_with_search = False
         self._redraw_job: str | None = None
         self.register("created", self._on_created)
         self.register("open_path", self._open_path)
@@ -151,11 +153,13 @@ class ComponentsWindow(WindowBase):
 
         self.std_verified = ttk.Label(card, style="Card.TLabel", wraplength=wrap, justify="left")
         self.std_verified.grid(row=8, column=0, columnspan=2, sticky="w", pady=(t.pad, 0))
+        self.fav_btn = ttk.Button(head_buttons, text="☆ В избранное", style="Card.Ghost.TButton", command=self._toggle_favorite)
+        self.fav_btn.pack(side="left", padx=(0, t.px(4)))
         info = ttk.Button(head_buttons, text="Источник…", style="Card.Ghost.TButton", command=self._show_source)
         info.pack(side="left")
         names = ttk.Button(head_buttons, text="Свои имена…", style="Card.Ghost.TButton", command=self._edit_names)
         names.pack(side="left", padx=(t.px(4), 0))
-        self._buttons += [info, names]
+        self._buttons += [self.fav_btn, info, names]
         card.rowconfigure(9, weight=1)
         return card
 
@@ -230,27 +234,86 @@ class ComponentsWindow(WindowBase):
         return card
 
     # --- дерево ------------------------------------------------------------------------------------------------
+    # --- избранное ------------------------------------------------------------------------------------------------
+    def favorites(self) -> list[str]:
+        """Id избранных стандартов (в порядке добавления), без тех, которых уже нет в каталоге."""
+        raw = self.ctx.settings.get("favorites", [])
+        return [i for i in raw if isinstance(i, str) and i in self.catalog.standards] if isinstance(raw, list) else []
+
+    def _toggle_favorite(self) -> None:
+        if self.std is None:
+            return
+        favs = self.favorites()
+        if self.std.id in favs:
+            favs.remove(self.std.id)
+        else:
+            favs.append(self.std.id)
+        self.ctx.settings.set("favorites", favs)
+        self._update_fav_button()
+        self._fill_tree()                     # раскрытые группы остаются раскрытыми
+
+    def _update_fav_button(self) -> None:
+        if self.std is None:
+            return
+        on = self.std.id in self.favorites()
+        self.fav_btn.configure(text="★ В избранном" if on else "☆ В избранное")
+
+    # --- дерево ---------------------------------------------------------------------------------------------------
+    def _open_groups(self) -> set[str]:
+        return {self._group_key(i) for i in self.tree.get_children() if self.tree.item(i, "open")}
+
+    def _group_key(self, iid: str) -> str:
+        for tag in self.tree.item(iid, "tags"):
+            if str(tag).startswith("g:"):
+                return str(tag)[2:]
+        return ""
+
     def _fill_tree(self) -> None:
+        """Дерево: сверху «Избранное» (копии избранных стандартов), затем папки. Все группы свёрнуты, раскрыты только те, что
+        открыл пользователь; при поиске раскрываются все, где есть совпадения."""
+        if self.tree.get_children() and not self._built_with_search:
+            self._saved_open = self._open_groups()
         self.tree.delete(*self.tree.get_children())
         self._tree_ids.clear()
-        found = {s.id for s in self.catalog.search(self.search_var.get())}
+        query = self.search_var.get().strip()
+        self._built_with_search = bool(query)
+        found = {s.id for s in self.catalog.search(query)}
+
+        def add_standard(parent: str, s) -> None:
+            mark = "  ★" if s.origin == "user" else ""
+            iid = self.tree.insert(parent, "end", text=f"{s.number}  ·  {s.kind_name}{mark}")
+            self._tree_ids[iid] = s.id
+
+        def is_open(key: str) -> bool:
+            return bool(query) or key in self._saved_open
+
+        favs = [self.catalog.standards[i] for i in self.favorites() if i in found]
+        if favs:
+            node = self.tree.insert("", "end", text=f"★ Избранное  ({len(favs)})", open=is_open("fav"), tags=("g:fav",))
+            for s in favs:
+                add_standard(node, s)
         for cid, cname in self.catalog.categories:
             standards = [s for s in self.catalog.in_category(cid) if s.id in found]
             if not standards:
                 continue
-            node = self.tree.insert("", "end", text=f"{cname}  ({len(standards)})", open=True)
+            node = self.tree.insert("", "end", text=f"{cname}  ({len(standards)})", open=is_open(cid), tags=(f"g:{cid}",))
             for s in standards:
-                mark = "  ★" if s.origin == "user" else ""
-                iid = self.tree.insert(node, "end", text=f"{s.number}  ·  {s.kind_name}{mark}")
-                self._tree_ids[iid] = s.id
+                add_standard(node, s)
         if self.std is not None:
-            self._focus_tree(self.std.id)
+            self._focus_tree(self.std.id, reveal=bool(query))
 
-    def _focus_tree(self, std_id: str) -> None:
+    def _focus_tree(self, std_id: str, reveal: bool = True) -> None:
+        """Выделить стандарт в дереве. Если уже выделена его копия (в избранном или в папке), остаётся она."""
+        sel = self.tree.selection()
+        if sel and self._tree_ids.get(sel[0]) == std_id:
+            if reveal:
+                self.tree.see(sel[0])
+            return
         for iid, sid in self._tree_ids.items():
             if sid == std_id:
                 self.tree.selection_set(iid)
-                self.tree.see(iid)
+                if reveal:
+                    self.tree.see(iid)
                 return
 
     def _on_tree_select(self, _event=None) -> None:
@@ -263,7 +326,8 @@ class ComponentsWindow(WindowBase):
         std = self.catalog.standards[std_id]
         self.std = std
         self.ctx.settings.set("last_standard", std_id)
-        self._focus_tree(std_id)
+        self._focus_tree(std_id, reveal=False)      # группы остаются свёрнутыми: раскрывает их только пользователь или поиск
+        self._update_fav_button()
         self.std_title.configure(text=f"{std.full_name} {std.number}")
         aliases = ("Аналоги: " + "; ".join(std.aliases)) if std.aliases else ""
         if std.is_renamed:

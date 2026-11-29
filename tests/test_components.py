@@ -605,6 +605,58 @@ class WindowTests(unittest.TestCase):
             self.assertGreaterEqual(w.root.winfo_width(), min_w, std_id)
             self.assertGreaterEqual(w.root.winfo_height(), min_h, std_id)
 
+    def test_groups_are_collapsed_on_open_and_favourites_are_duplicated_on_top(self):
+        w = self.win
+        top = w.tree.get_children()
+        self.assertTrue(top)
+        self.assertTrue(all(not w.tree.item(i, "open") for i in top))                 # все группы свёрнуты
+        self.assertFalse(any("Избранное" in w.tree.item(i, "text") for i in top))      # пока избранных нет, группы нет
+        std_id = w.std.id
+        w._toggle_favorite()
+        top = w.tree.get_children()
+        self.assertTrue(w.tree.item(top[0], "text").startswith("★ Избранное  (1)"))    # сверху отдельным списком
+        fav_items = w.tree.get_children(top[0])
+        self.assertEqual([w._tree_ids[i] for i in fav_items], [std_id])
+        self.assertEqual(len([1 for sid in w._tree_ids.values() if sid == std_id]), 2)   # и в своей группе тоже
+        self.assertEqual(w.ctx.settings.get("favorites"), [std_id])
+        self.assertIn("В избранном", w.fav_btn.cget("text"))
+        self.assertTrue(all(not w.tree.item(i, "open") for i in w.tree.get_children()))  # после изменения тоже свёрнуто
+        w._toggle_favorite()                                                             # повторное нажатие убирает
+        self.assertFalse(any("Избранное" in w.tree.item(i, "text") for i in w.tree.get_children()))
+        self.assertEqual(w.ctx.settings.get("favorites"), [])
+        self.assertIn("В избранное", w.fav_btn.cget("text"))
+
+    def test_favourites_keep_order_survive_unknown_ids_and_open_groups_stay_open(self):
+        w = self.win
+        ids = sorted(w.catalog.standards)[:3]
+        w.ctx.settings.set("favorites", [ids[2], "нет-такого", ids[0]])
+        w._fill_tree()
+        top = w.tree.get_children()
+        favs = [w._tree_ids[i] for i in w.tree.get_children(top[0])]
+        self.assertEqual(favs, [ids[2], ids[0]])                                       # порядок добавления, лишнее отброшено
+        group = top[1]
+        key = w._group_key(group)
+        w.tree.item(group, open=True)                                                  # пользователь раскрыл папку
+        w._toggle_favorite()                                                           # перестроение дерева
+        reopened = [w._group_key(i) for i in w.tree.get_children() if w.tree.item(i, "open")]
+        self.assertEqual(reopened, [key])                                              # раскрытой осталась только она
+
+    def test_search_opens_matching_groups_and_clearing_it_collapses_again(self):
+        w = self.win
+        w.search_var.set("912")
+        self.pump(3)
+        top = w.tree.get_children()
+        self.assertTrue(top and all(w.tree.item(i, "open") for i in top))              # результаты поиска видны сразу
+        w.search_var.set("")
+        self.pump(3)
+        self.assertTrue(all(not w.tree.item(i, "open") for i in w.tree.get_children()))
+
+    def test_selected_standard_is_not_revealed_automatically(self):
+        w = self.win
+        self.assertIsNotNone(w.std)
+        self.assertTrue(all(not w.tree.item(i, "open") for i in w.tree.get_children()))   # выбранный стандарт спрятан в свёрнутой группе
+        self.assertTrue(w.tree.selection())                                                # но выделен: параметры показаны
+
     def test_profile_window_has_coating_choice_free_length_and_names(self):
         w = self.win
         w._select_standard("din-912")
@@ -823,7 +875,7 @@ class ModuleEntryTests(unittest.TestCase):
                 module.run(ctx)
         (_, catalog_arg), kwargs = run_app.call_args
         self.assertIn("din-912", catalog_arg.standards)
-        self.assertEqual(kwargs["version"], "0.7.0")
+        self.assertEqual(kwargs["version"], "0.8.0")
         self.assertEqual(kwargs["user_dir"], Path(ctx.data_dir) / "standards")
 
 
