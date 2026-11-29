@@ -779,13 +779,94 @@ def draw_tslot_profile(dims: Mapping[str, float], length: float | None, fill: st
     return _finish(prims, [region], (("Сечение профиля", f"{num(w)} х {num(h)}"),))
 
 
+def draw_angle_profile(dims: Mapping[str, float], length: float | None = None, fill: str | None = None) -> Drawing:
+    """Сечение алюминиевого уголка с размерами (длина указана в расшифровке)."""
+    a, b, t = dims["a"], dims["b"], dims["t"]
+    gap = 0.2 * max(a, b)
+    text = gap * 0.25
+    prims: list = [Poly(((0, 0), (a, 0), (a, t), (t, t), (t, b), (0, b)), fill or "#C4C7CB")]
+    dim_h(prims, 0.0, a, 0.0, -gap, f"a {num(a)}", text)
+    dim_v(prims, 0.0, b, 0.0, -gap, f"b {num(b)}", text)
+    dim_h(prims, a - t, a, t, t + gap * 0.9, f"t {num(t)}", text)
+    region = (-gap * 2.2, -gap * 1.9, a + gap * 1.2, b + gap * 0.6)
+    return _finish(prims, [region], (("Сечение уголка", f"{num(a)} х {num(b)} х {num(t)}"),))
+
+
+def draw_plate_poly(dims: Mapping[str, float], length: float | None = None) -> Drawing:
+    """Пластина-соединитель в плане: контур, отверстия, габаритные размеры."""
+    from .shapes import _plate_section, _indexed_points
+
+    sec = _plate_section(dims)
+    pts = _ps.path_points(sec.outer, 12)
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    w, h = x1 - x0, y1 - y0
+    gap = 0.14 * max(w, h)
+    text = gap * 0.3
+    prims: list = [Poly(tuple(pts), "#C4C7CB")]
+    for hx, hy in _indexed_points(dims, "h"):
+        prims.append(Circle(hx, hy, dims["hd"] / 2.0))
+    dim_h(prims, x0, x1, y1, y1 + gap, f"{num(w)}", text)
+    dim_v(prims, y0, y1, x1, x1 + gap, f"{num(h)}", text)
+    region = (x0 - gap * 0.6, y0 - gap * 0.6, x1 + gap * 2.0, y1 + gap * 1.6)
+    return _finish(prims, [region], (("Вид сверху", f"толщина {num(dims['t'])}, отверстия Ø{num(dims['hd'])}"),))
+
+
+def draw_angle_bracket(dims: Mapping[str, float], length: float | None = None) -> Drawing:
+    from .shapes import _bracket_section, _bracket_holes
+
+    w, a, b, t = dims["w"], dims["a"], dims["b"], dims["t"]
+    hd = dims["hd"]
+    xs, ya, yb = _bracket_holes(dims)
+    gap = 0.16 * max(a, b, w)
+    text = gap * 0.28
+    prims: list = [Poly(tuple(_ps.path_points(_bracket_section(dims).outer, 14)), "#C4C7CB")]
+    dim_h(prims, 0.0, a, 0.0, -gap, f"a {num(a)}", text)
+    dim_v(prims, 0.0, b, 0.0, -gap, f"b {num(b)}", text)
+    dim_h(prims, a - t, a, t, t + gap * 0.9, f"t {num(t)}", text)
+    side = (-gap * 2.2, -gap * 1.9, a + gap * 1.2, b + gap * 1.2)
+    # вид на полку a: ширина w по вертикали, отверстия на расстояниях ya от наружного угла
+    ox = side[2] + gap * 2.0
+    cy = b / 2.0
+    prims += _rect(ox, cy - w / 2.0, ox + a, cy + w / 2.0)
+    for x in ya:
+        for z in xs:
+            prims.append(Circle(ox + x, cy + z, hd / 2.0))
+    dim_v(prims, cy - w / 2.0, cy + w / 2.0, ox + a, ox + a + gap, f"w {num(w)}", text)
+    plan = (ox - gap * 0.4, cy - w / 2.0 - gap * 0.6, ox + a + gap * 2.4, cy + w / 2.0 + gap * 0.6)
+    return _finish(prims, [side, plan], (("Вид сбоку", "слева"), ("Вид на полку a", "справа")))
+
+
+def draw_leveling_foot(dims: Mapping[str, float], length: float | None = None) -> Drawing:
+    from .shapes import _foot_points
+
+    d, big_f, big_l = dims["d"], dims["F"], dims["L"]
+    pts = _foot_points(dims)
+    gap = 0.14 * max(big_f, big_l)
+    text = gap * 0.28
+    prims: list = [Poly(tuple([(x, y) for x, y in pts[1:-1]] + [(-x, y) for x, y in reversed(pts[1:-1])]), "#C4C7CB")]
+    _center_v(prims, 0.0, gap * 0.4, -big_l - gap * 0.4)
+    dim_h(prims, -big_f / 2.0, big_f / 2.0, -big_l, -big_l - gap, f"F {num(big_f)}", text)
+    dim_v(prims, -big_l, 0.0, big_f / 2.0, big_f / 2.0 + gap, f"L {num(big_l)}", text)
+    dim_h(prims, -d / 2.0, d / 2.0, 0.0, gap, f"M{num(d)}", text)
+    side = (-big_f / 2.0 - gap * 0.6, -big_l - gap * 1.8, big_f / 2.0 + gap * 3.0, gap * 1.8)
+    cx = side[2] + gap * 0.8 + big_f / 2.0
+    cy = -big_l / 2.0
+    prims += [Circle(cx, cy, big_f / 2.0), Circle(cx, cy, dims["dn"] / 2.0, THIN), Circle(cx, cy, d / 2.0)]
+    _center_h(prims, cx - big_f / 2.0 - gap * 0.4, cx + big_f / 2.0 + gap * 0.4, cy)
+    _center_v(prims, cx, cy - big_f / 2.0 - gap * 0.4, cy + big_f / 2.0 + gap * 0.4)
+    top = (cx - big_f / 2.0 - gap * 0.6, cy - big_f / 2.0 - gap * 0.6, cx + big_f / 2.0 + gap * 0.6, cy + big_f / 2.0 + gap * 0.6)
+    return _finish(prims, [side, top], (("Вид сбоку", "слева"), ("Вид сверху", "справа")))
+
+
 DRAWERS = {"cap_screw": draw_cap_screw, "csk_screw": draw_csk_screw, "button_screw": draw_button_screw, "flange_button_screw": draw_flange_screw,
            "washer_flat": draw_washer, "washer_spring": draw_spring_washer, "nut_hex": draw_nut_hex,
            "hex_bolt": draw_hex_bolt, "nut_nyloc": draw_nut_nyloc, "set_screw": draw_set_screw, "pin_dowel": draw_pin,
            "cyl_slot_screw": draw_cyl_slot_screw, "csk_slot_screw": draw_csk_slot_screw, "nut_square": draw_nut_square,
            "insert_knurled": draw_insert, "standoff_hex": draw_standoff, "t_nut": draw_t_nut,
            "romb_nut": draw_romb_nut, "plate_nut2": draw_plate_nut2, "t_bolt": draw_t_bolt,
-           "fitting_male": draw_fitting_male, "fitting_union": draw_fitting_union, "tslot_profile": draw_tslot_profile}
+           "angle_profile": draw_angle_profile, "plate_poly": draw_plate_poly, "angle_bracket": draw_angle_bracket,
+           "leveling_foot": draw_leveling_foot, "fitting_male": draw_fitting_male, "fitting_union": draw_fitting_union, "tslot_profile": draw_tslot_profile}
 
 # расшифровка букв размеров для подсказки в окне (буква, что это, ключ в таблице)
 LEGENDS: dict[str, list[tuple[str, str, str]]] = {
@@ -839,6 +920,13 @@ LEGENDS: dict[str, list[tuple[str, str, str]]] = {
                    ("s", "шаг отверстий", "s"), ("h", "толщина", "h")],
     "t_bolt": [("d", "резьба", "d"), ("P", "шаг резьбы", "P"), ("hl", "длина головки", "hl"), ("hw", "ширина головки", "hw"),
                ("hh", "высота головки", "hh"), ("L", "длина стержня", "")],
+    "angle_profile": [("a", "полка a", "a"), ("b", "полка b", "b"), ("t", "толщина", "t"), ("L", "длина", "")],
+    "plate_poly": [("t", "толщина", "t"), ("hd", "диаметр отверстий", "hd"), ("rc", "радиус скругления углов", "rc")],
+    "angle_bracket": [("w", "ширина", "w"), ("a", "полка a", "a"), ("b", "полка b", "b"), ("t", "толщина листа", "t"),
+                      ("ri", "внутренний радиус изгиба", "ri"), ("hd", "диаметр отверстий", "hd"), ("hp", "шаг отверстий", "hp"),
+                      ("h0", "первое отверстие от угла", "h0")],
+    "leveling_foot": [("d", "резьба", "d"), ("P", "шаг резьбы", "P"), ("F", "диаметр основания", "F"), ("L", "длина стержня", "L"),
+                      ("hp", "высота диска", "hp"), ("hc", "высота конуса", "hc"), ("dn", "диаметр шейки", "dn")],
     "tslot_profile": [("p", "шаг пазов (серия)", "p"), ("sw", "ширина горловины паза", "sw"), ("D", "глубина паза", "D"),
                       ("cw", "ширина полости паза", "cw"), ("rc", "радиус наружных углов", "rc"), ("L", "длина профиля", "")],
 }
@@ -853,7 +941,7 @@ def draw(shape_id: str, dims: Mapping[str, float], length: float | None, fill: s
     return DRAWERS[shape_id](dims, length)
 
 
-FILLABLE = {"tslot_profile"}
+FILLABLE = {"tslot_profile", "angle_profile"}
 
 
 def legend(shape_id: str, dims: Mapping[str, float], length: float | None) -> list[tuple[str, str, str]]:

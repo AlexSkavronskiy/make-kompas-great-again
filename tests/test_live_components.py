@@ -396,6 +396,28 @@ class LiveComponentsTests(unittest.TestCase):
                     doc.Close(0)
         self.assertGreaterEqual(n, 28)
 
+    def test_frame_parts_build_with_exact_volume_and_colour(self):
+        """Алюминиевый уголок, пластины-соединители, крепёжные уголки и регулируемые опоры: объём по расчёту (до 1e-6), цвет."""
+        from mkga.core import com_iface
+        n = 0
+        for std_id in ("angle-alu", "plate-g", "plate-t", "plate-x", "plate-straight", "plate-u", "bracket-sheet-20", "leveling-foot"):
+            std = self.catalog.standards[std_id]
+            for size in std.size_labels:
+                variant = std.variant_names[n % len(std.variant_names)] if std.variant_names else None
+                n += 1
+                length = 1000 if std.has_length else None
+                r = self.create(std_id, size, length, variant=variant)
+                self.assertAlmostEqual(r.volume_mm3, r.expected_mm3, delta=r.expected_mm3 * 1e-6, msg=f"{std_id} {size}")
+                if variant:
+                    doc, _props = self.reopen(r.path)
+                    try:
+                        expected = std.variant(variant).color
+                        bgr = expected[0] | (expected[1] << 8) | (expected[2] << 16)
+                        self.assertEqual(int(com_iface.get(doc.TopPart, "IColorParam7", "Color")), bgr, f"{std_id} {size} цвет")
+                    finally:
+                        doc.Close(0)
+        self.assertGreaterEqual(n, 70)
+
     def test_slot_hardware_names_follow_the_users_scheme(self):
         r = self.create("tnut-slot", "M5 паз 6")
         self.assertEqual(r.path.name, "Т-гайка M5 паз 6.m3d")

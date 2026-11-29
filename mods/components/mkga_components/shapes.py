@@ -1028,6 +1028,195 @@ def _tbolt_build(part, dims, length):
     part.thread(d / 2.0)
 
 
+# --- уголок алюминиевый (L-профиль), пластина-соединитель, крепёжный уголок, регулируемая опора -----------------
+# Уголок: сечение L с полками a и b и толщиной t (острые кромки: скругления кромок производителя не моделируются), длина length.
+def _angle_section(dims):
+    a, b, t = dims["a"], dims["b"], dims["t"]
+    return _ps.Section(_ps.round_polygon([(0, 0), (a, 0), (a, t), (t, t), (t, b), (0, b)], [0, 0, 0, 0, 0, 0]), ())
+
+
+def _angle_check(dims, length):
+    _need(dims, ("a", "b", "t"), "уголок")
+    _positive(dims, ("a", "b", "t"))
+    if dims["t"] >= min(dims["a"], dims["b"]):
+        raise ShapeError("толщина уголка должна быть меньше полки")
+    if length is not None and not length > 0:
+        raise ShapeError(f"длина уголка должна быть больше нуля, получено {length}")
+
+
+def _angle_volume(dims, length):
+    return dims["t"] * (dims["a"] + dims["b"] - dims["t"]) * float(length)
+
+
+def _angle_build(part, dims, length):
+    with part.sketch("XOY") as sk:
+        _ps.draw(sk, _angle_section(dims))
+    part.extrude(sk, float(length))
+
+
+# Плоская пластина-соединитель с произвольным контуром и отверстиями. Контур: вершины p1x, p1y, p2x, p2y, ... (по порядку обхода),
+# скругление вершины p{i}r (если нет, то rc, по умолчанию 0); отверстия: h1x, h1y, ... одного диаметра hd; толщина t.
+def _indexed_points(dims, prefix):
+    pts, i = [], 1
+    while f"{prefix}{i}x" in dims and f"{prefix}{i}y" in dims:
+        pts.append((float(dims[f"{prefix}{i}x"]), float(dims[f"{prefix}{i}y"])))
+        i += 1
+    return pts
+
+
+def _point_segment_distance(p, a, b):
+    ax, ay, bx, by = a[0], a[1], b[0], b[1]
+    dx, dy = bx - ax, by - ay
+    k = 0.0 if dx == dy == 0 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(p[0] - ax - k * dx, p[1] - ay - k * dy)
+
+
+def _inside_polygon(p, poly):
+    inside = False
+    for i in range(len(poly)):
+        (x1, y1), (x2, y2) = poly[i], poly[(i + 1) % len(poly)]
+        if (y1 > p[1]) != (y2 > p[1]) and p[0] < (x2 - x1) * (p[1] - y1) / (y2 - y1) + x1:
+            inside = not inside
+    return inside
+
+
+def _plate_outline(dims):
+    pts = _indexed_points(dims, "p")
+    rc = float(dims.get("rc", 0.0))
+    return pts, [float(dims.get(f"p{i + 1}r", rc)) for i in range(len(pts))]
+
+
+def _plate_section(dims):
+    pts, radii = _plate_outline(dims)
+    holes = tuple(_ps.Circle(x, y, dims["hd"] / 2.0) for x, y in _indexed_points(dims, "h"))
+    return _ps.Section(_ps.round_polygon(pts, radii), holes)
+
+
+def _plate_check(dims, length):
+    _need(dims, ("t", "hd"), "пластина")
+    _positive(dims, ("t", "hd"))
+    pts, radii = _plate_outline(dims)
+    if len(pts) < 3:
+        raise ShapeError("контур пластины: нужно не меньше трёх вершин (p1x, p1y, p2x, p2y, p3x, p3y)")
+    holes = _indexed_points(dims, "h")
+    if not holes:
+        raise ShapeError("в пластине нет отверстий (h1x, h1y)")
+    try:
+        sec = _plate_section(dims)
+    except _ps.SectionError as exc:
+        raise ShapeError(f"контур пластины: {exc}") from None
+    if sec.area() <= 0:
+        raise ShapeError("контур пластины вырожден")
+    r = dims["hd"] / 2.0
+    for k, hole in enumerate(holes, 1):
+        if not _inside_polygon(hole, pts):
+            raise ShapeError(f"отверстие {k} вне контура пластины")
+        if min(_point_segment_distance(hole, pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))) < r + 0.3:
+            raise ShapeError(f"отверстие {k} слишком близко к краю пластины")
+        for j in range(k, len(holes)):
+            if math.dist(hole, holes[j]) < 2 * r + 0.3:
+                raise ShapeError(f"отверстия {k} и {j + 1} пересекаются")
+
+
+def _plate_volume(dims, length):
+    return _plate_section(dims).area() * dims["t"]
+
+
+def _plate_build(part, dims, length):
+    with part.sketch("XOZ") as sk:
+        _ps.draw(sk, _plate_section(dims))
+    part.extrude(sk, dims["t"], direction="middle")
+
+
+# Крепёжный уголок из листа: две полки a (по X) и b (по Y) шириной w, толщина t, внутренний радиус изгиба ri, отверстия hd
+# сеткой с шагом hp (первое на расстоянии h0 от наружного угла): nx по ширине, na на полке a, nb на полке b.
+def _bracket_section(dims):
+    a, b, t, ri = dims["a"], dims["b"], dims["t"], dims.get("ri", 0.0)
+    return _ps.Section(_ps.round_polygon([(0, 0), (a, 0), (a, t), (t, t), (t, b), (0, b)], [ri + t, 0, 0, ri, 0, 0]), ())
+
+
+def _bracket_holes(dims):
+    nx, na, nb = int(dims["nx"]), int(dims["na"]), int(dims["nb"])
+    p, h0 = dims["hp"], dims["h0"]
+    xs = [(k - (nx - 1) / 2.0) * p for k in range(nx)]
+    return xs, [h0 + k * p for k in range(na)], [h0 + k * p for k in range(nb)]
+
+
+def _bracket_check(dims, length):
+    _need(dims, ("w", "a", "b", "t", "hd", "hp", "h0", "nx", "na", "nb"), "крепёжный уголок")
+    _positive(dims, ("w", "a", "b", "t", "hd", "hp", "h0"))
+    ri = dims.get("ri", 0.0)
+    if ri < 0 or dims["t"] >= min(dims["a"], dims["b"]):
+        raise ShapeError("толщина должна быть меньше полки, радиус изгиба неотрицателен")
+    for key in ("nx", "na", "nb"):
+        if dims[key] < 0 or dims[key] != int(dims[key]):
+            raise ShapeError(f"{key}: число отверстий должно быть целым и неотрицательным")
+    if dims["nx"] * (dims["na"] + dims["nb"]) == 0:
+        raise ShapeError("в уголке нет отверстий")
+    xs, ya, yb = _bracket_holes(dims)
+    r = dims["hd"] / 2.0
+    if xs and (max(xs) + r > dims["w"] / 2.0 - 0.3):
+        raise ShapeError("отверстия выходят за ширину уголка")
+    if (ya and max(ya) + r > dims["a"] - 0.3) or (yb and max(yb) + r > dims["b"] - 0.3):
+        raise ShapeError("отверстия выходят за полку уголка")
+    if (ya and min(ya) - r < dims["t"] + ri + 0.3) or (yb and min(yb) - r < dims["t"] + ri + 0.3):
+        raise ShapeError("отверстие заходит на изгиб")
+    if dims["nx"] > 1 and dims["hp"] < 2 * r + 0.3:
+        raise ShapeError("отверстия пересекаются")
+
+
+def _bracket_volume(dims, length):
+    holes = int(dims["nx"]) * (int(dims["na"]) + int(dims["nb"]))
+    return _bracket_section(dims).area() * dims["w"] - holes * math.pi * (dims["hd"] / 2.0) ** 2 * dims["t"]
+
+
+def _bracket_build(part, dims, length):
+    with part.sketch("XOY") as sk:
+        _ps.draw(sk, _bracket_section(dims))
+    part.extrude(sk, dims["w"], direction="middle")
+    xs, ya, yb = _bracket_holes(dims)
+    r = dims["hd"] / 2.0
+    if ya:                                                    # отверстия на полке a (ось Y): эскиз на плоскости XOZ
+        with part.sketch("XOZ") as holes:
+            for x in ya:
+                for z in xs:
+                    holes.circle(x, z, r)
+        part.cut_extrude(holes, direction="both")
+    if yb:                                                    # на полке b (ось X): эскиз на плоскости YOZ
+        with part.sketch("YOZ") as holes:
+            for y in yb:
+                for z in xs:
+                    holes.circle(z, -y, r)               # проверено: на плоскости YOZ эскиз это (z, -y)
+        part.cut_extrude(holes, direction="both")
+
+
+# Регулируемая опора: резьбовой стержень d x L (L от дна опоры до верхнего торца), основание-диск F высотой hp с конической
+# шейкой высотой hc до диаметра dn (форма условная, шарнир и гайка не моделируются).
+def _foot_points(dims, length=None):
+    d, big_f, hp, hc, dn, big_l = dims["d"], dims["F"], dims["hp"], dims["hc"], dims["dn"], dims["L"]
+    top = -(big_l - hp - hc)
+    return [(0.0, 0.0), (d / 2.0, 0.0), (d / 2.0, top), (dn / 2.0, top), (big_f / 2.0, -(big_l - hp)),
+            (big_f / 2.0, -big_l), (0.0, -big_l)]
+
+
+def _foot_check(dims, length):
+    _need(dims, ("d", "P", "F", "hp", "hc", "dn", "L"), "регулируемая опора")
+    _positive(dims, ("d", "P", "F", "hp", "hc", "dn", "L"))
+    if not (dims["d"] < dims["dn"] <= dims["F"]):
+        raise ShapeError("диаметры должны идти по возрастанию: резьба < шейка <= основание")
+    if dims["hp"] + dims["hc"] >= dims["L"]:
+        raise ShapeError("основание выше стержня: L должна быть больше hp + hc")
+
+
+def _foot_volume(dims, length):
+    return revolved_volume(_foot_points(dims))
+
+
+def _foot_build(part, dims, length):
+    _revolve_profile(part, _foot_points(dims))
+    part.thread(dims["d"] / 2.0)
+
+
 SHAPES: dict[str, Shape] = {
     "cap_screw": Shape("cap_screw", "Винт с цилиндрической головкой и шестигранным углублением",
                        ("d", "P", "dk", "k", "s", "t"), True, "external",
@@ -1078,6 +1267,15 @@ SHAPES: dict[str, Shape] = {
                         ("d", "P", "l", "w", "h", "s"), False, "internal", _plate2_check, _plate2_volume, _plate2_build),
     "t_bolt": Shape("t_bolt", "T-болт (молоток): головка-брусок и стержень с резьбой", ("d", "P", "hl", "hw", "hh"), True,
                     "external", _tbolt_check, _tbolt_volume, _tbolt_build),
+    "angle_profile": Shape("angle_profile", "Алюминиевый уголок (L-профиль) заданной длины", ("a", "b", "t"), True, "",
+                           _angle_check, _angle_volume, _angle_build),
+    "plate_poly": Shape("plate_poly", "Плоская пластина-соединитель: контур по вершинам и отверстия", ("t", "hd"), False, "",
+                        _plate_check, _plate_volume, _plate_build),
+    "angle_bracket": Shape("angle_bracket", "Крепёжный уголок из листа с отверстиями на полках",
+                           ("w", "a", "b", "t", "hd", "hp", "h0", "nx", "na", "nb"), False, "", _bracket_check,
+                           _bracket_volume, _bracket_build),
+    "leveling_foot": Shape("leveling_foot", "Регулируемая опора: основание-диск и резьбовой стержень",
+                           ("d", "P", "F", "hp", "hc", "dn", "L"), False, "external", _foot_check, _foot_volume, _foot_build),
     "tslot_profile": Shape("tslot_profile", "Алюминиевый профиль с T-пазами (сечение и длина)",
                            _ps.REQUIRED, True, "", _tslot_check, _tslot_volume, _tslot_build),
 }
