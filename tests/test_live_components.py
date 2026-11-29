@@ -375,6 +375,35 @@ class LiveComponentsTests(unittest.TestCase):
             self.assertAlmostEqual(r.volume_mm3, r.expected_mm3, delta=r.expected_mm3 * 3e-2 if std_id == "iso-7380-1" else
                                    r.expected_mm3 * 1e-6, msg=f"{std_id} {size} x {length}")
 
+    def test_slot_hardware_builds_with_exact_volume_and_coating_colour(self):
+        """Т-гайки, ромб-гайки, сухари, плоские двойные гайки и Т-болты для T-пазов: объём по расчёту, цвет покрытия, имя."""
+        from mkga.core import com_iface
+        n = 0
+        for std_id in ("tnut-slot", "romb-nut", "romb-sukhar", "plate-nut2", "t-bolt"):
+            std = self.catalog.standards[std_id]
+            for size in std.sizes:
+                variant = std.variant_names[n % len(std.variant_names)]
+                n += 1
+                length = std.lengths_for(size)[0] if std.has_length else None
+                r = self.create(std_id, size, length, variant=variant)
+                self.assertAlmostEqual(r.volume_mm3, r.expected_mm3, delta=r.expected_mm3 * 1e-6, msg=f"{std_id} {size}")
+                doc, _props = self.reopen(r.path)
+                try:
+                    expected = std.variant(variant).color
+                    bgr = expected[0] | (expected[1] << 8) | (expected[2] << 16)
+                    self.assertEqual(int(com_iface.get(doc.TopPart, "IColorParam7", "Color")), bgr, f"{std_id} {size} цвет")
+                finally:
+                    doc.Close(0)
+        self.assertGreaterEqual(n, 28)
+
+    def test_slot_hardware_names_follow_the_users_scheme(self):
+        r = self.create("tnut-slot", "M5 паз 6")
+        self.assertEqual(r.path.name, "Т-гайка M5 паз 6.m3d")
+        r = self.create("t-bolt", "M8 паз 10", 25)
+        self.assertEqual(r.path.name, "Т-болт M8x25 паз 10.m3d")
+        r = self.create("tnut-slot", "M5 паз 6", variant="никель")
+        self.assertEqual(r.path.name, "Т-гайка M5 паз 6 - никель.m3d")
+
     def test_every_catalog_standard_builds_with_one_sample_size(self):
         """По одному типоразмеру из каждого стандарта каталога: страховка от опечаток в таблицах."""
         for std in self.catalog.standards.values():

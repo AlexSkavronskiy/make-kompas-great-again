@@ -943,6 +943,91 @@ def _tslot_build(part, dims: Mapping[str, float], length: float | None) -> None:
     part.extrude(sk, float(length))
 
 
+# --- гайки и болты для T-пазов профиля: ромб-гайка (сухарь), плоская двойная гайка, T-болт ------------------------
+# Ромб-гайка и ромб-сухарь: призма-параллелограмм с резьбовым отверстием по центру. l это сторона вдоль оси X, w ширина,
+# sh сдвиг верхней стороны относительно нижней вдоль X (габарит по X равен l + sh), h толщина.
+def _romb_check(dims, length):
+    _need(dims, ("d", "P", "l", "w", "h", "sh"), "ромб-гайка")
+    _positive(dims, ("d", "P", "l", "w", "h"))
+    if dims["sh"] < 0:
+        raise ShapeError("сдвиг sh не может быть отрицательным")
+    if internal_minor_diameter(dims["d"], dims["P"]) >= min(dims["l"], dims["w"]):
+        raise ShapeError("отверстие не помещается в гайку")
+
+
+def _romb_volume(dims, length):
+    bore = internal_minor_diameter(dims["d"], dims["P"])
+    return (dims["l"] * dims["w"] - math.pi * (bore / 2.0) ** 2) * dims["h"]
+
+
+def _romb_build(part, dims, length):
+    l, w, h, sh = dims["l"], dims["w"], dims["h"], dims["sh"]
+    bore = internal_minor_diameter(dims["d"], dims["P"])
+    off = (l + sh) / 2.0
+    with part.sketch("XOZ") as sk:
+        sk.polyline([(-off, -w / 2.0), (-off + l, -w / 2.0), (off, w / 2.0), (off - l, w / 2.0)])
+    part.extrude(sk, h, direction="middle")
+    with part.sketch("XOZ") as hole:
+        hole.circle(0, 0, bore / 2.0)
+    part.cut_extrude(hole, direction="both")
+    part.thread(bore / 2.0)
+
+
+# Плоская двойная гайка: пластина l x w x h со скруглёнными углами (rc) и двумя резьбовыми отверстиями с шагом s.
+def _plate2_check(dims, length):
+    _need(dims, ("d", "P", "l", "w", "h", "s"), "плоская двойная гайка")
+    _positive(dims, ("d", "P", "l", "w", "h", "s"))
+    bore = internal_minor_diameter(dims["d"], dims["P"])
+    rc = dims.get("rc", 0.0)
+    if bore >= dims["w"] or dims["s"] / 2.0 + bore / 2.0 >= dims["l"] / 2.0:
+        raise ShapeError("отверстия не помещаются в пластину")
+    if rc < 0 or rc * 2 >= dims["w"]:
+        raise ShapeError("радиус скругления углов слишком велик")
+
+
+def _plate2_section(dims):
+    l, w = dims["l"], dims["w"]
+    rc = dims.get("rc", 0.0)
+    bore = internal_minor_diameter(dims["d"], dims["P"])
+    outer = _ps.round_polygon([(-l / 2, -w / 2), (l / 2, -w / 2), (l / 2, w / 2), (-l / 2, w / 2)], [rc] * 4)
+    holes = (_ps.Circle(-dims["s"] / 2.0, 0.0, bore / 2.0), _ps.Circle(dims["s"] / 2.0, 0.0, bore / 2.0))
+    return _ps.Section(outer, holes)
+
+
+def _plate2_volume(dims, length):
+    return _plate2_section(dims).area() * dims["h"]
+
+
+def _plate2_build(part, dims, length):
+    with part.sketch("XOZ") as sk:
+        _ps.draw(sk, _plate2_section(dims))
+    part.extrude(sk, dims["h"], direction="middle")
+    part.thread_all(internal_minor_diameter(dims["d"], dims["P"]) / 2.0)
+
+
+# T-болт (молоток): головка-брусок hl x hw x hh и стержень диаметром d длиной L (length) с резьбой на всю длину.
+def _tbolt_check(dims, length):
+    _need(dims, ("d", "P", "hl", "hw", "hh"), "T-болт")
+    _positive(dims, ("d", "P", "hl", "hw", "hh"))
+    if dims["d"] > min(dims["hl"], dims["hw"]) + 1e-9:
+        raise ShapeError("диаметр стержня больше головки")
+    if length is not None and not length > 0:
+        raise ShapeError(f"длина болта должна быть больше нуля, получено {length}")
+
+
+def _tbolt_volume(dims, length):
+    return dims["hl"] * dims["hw"] * dims["hh"] + math.pi * (dims["d"] / 2.0) ** 2 * float(length)
+
+
+def _tbolt_build(part, dims, length):
+    hh, d, big_l = dims["hh"], dims["d"], float(length)
+    with part.sketch("XOZ") as sk:
+        sk.rect(-dims["hl"] / 2.0, -dims["hw"] / 2.0, dims["hl"], dims["hw"])
+    part.extrude(sk, hh, direction="middle")
+    _revolve_profile(part, [(0.0, -hh / 2.0), (d / 2.0, -hh / 2.0), (d / 2.0, -hh / 2.0 - big_l), (0.0, -hh / 2.0 - big_l)])
+    part.thread(d / 2.0)
+
+
 SHAPES: dict[str, Shape] = {
     "cap_screw": Shape("cap_screw", "Винт с цилиндрической головкой и шестигранным углублением",
                        ("d", "P", "dk", "k", "s", "t"), True, "external",
@@ -987,6 +1072,12 @@ SHAPES: dict[str, Shape] = {
                            ("tube", "db", "l", "ts"), False, "", _union_check, _union_volume, _union_build),
     "nut_hex": Shape("nut_hex", "Шестигранная гайка", ("d", "P", "s", "m", "dw"), False, "internal",
                      _nut_check, _nut_volume, _nut_build, volume_tol=3e-2, verify=_nut_verify),
+    "romb_nut": Shape("romb_nut", "Ромб-гайка или ромб-сухарь (призма-параллелограмм с резьбовым отверстием)",
+                      ("d", "P", "l", "w", "h", "sh"), False, "internal", _romb_check, _romb_volume, _romb_build),
+    "plate_nut2": Shape("plate_nut2", "Плоская двойная гайка (пластина с двумя резьбовыми отверстиями)",
+                        ("d", "P", "l", "w", "h", "s"), False, "internal", _plate2_check, _plate2_volume, _plate2_build),
+    "t_bolt": Shape("t_bolt", "T-болт (молоток): головка-брусок и стержень с резьбой", ("d", "P", "hl", "hw", "hh"), True,
+                    "external", _tbolt_check, _tbolt_volume, _tbolt_build),
     "tslot_profile": Shape("tslot_profile", "Алюминиевый профиль с T-пазами (сечение и длина)",
                            _ps.REQUIRED, True, "", _tslot_check, _tslot_volume, _tslot_build),
 }

@@ -26,6 +26,8 @@
           обязательный выбор из списка (первый по умолчанию); добавляется в имя, цвет красит деталь в КОМПАС
       "material": {"name": "AlMgSi 6060 T6", "density": 2.7}
           материал детали (плотность в г/см3); без него остаётся материал КОМПАС по умолчанию (сталь)
+      "hide_default_variant": true
+          первый вариант в имя детали не пишется (имя «Т-гайка M5 паз 6», а для остальных «... - никель»)
       "file_template": "{kind_name} {size} - {length}[ - {variant}]"
       "title_template": "{full_name} {size}, длина {length} мм[, {variant}]"
           свои шаблоны имён (поля: kind_name, number, full_name, size, length, variant); текст в [квадратных скобках]
@@ -142,6 +144,7 @@ class Standard:
     file_template: str = ""
     title_template: str = ""
     material: tuple[str, float] | None = None
+    hide_default_variant: bool = False        # первый вариант (например «цинк») в имя детали не пишется
 
     @property
     def is_renamed(self) -> bool:
@@ -307,9 +310,13 @@ class Standard:
     def names(self, size: str, length: float | None = None, strength: str | None = None,
               variant: str | None = None) -> Names:
         if self.file_template or self.title_template:
+            if self.hide_default_variant and variant and self.variants and variant == self.variants[0].name:
+                variant = None
+            size_text = size_display(size)
             fields = dict(kind_name=self.kind_name, number=self.number, full_name=self.full_name,
-                          size=size_display(size), length=fmt_number(length) if length is not None else "",
-                          variant=variant or strength or "")
+                          size=size_text, size_a=size_text.split(" ", 1)[0],
+                          size_b=size_text.split(" ", 1)[1] if " " in size_text else "",
+                          length=fmt_number(length) if length is not None else "", variant=variant or strength or "")
             file_t = self.file_template or "{kind_name} {number} - {size}[ x {length}][ - {variant}]"
             title_t = self.title_template or "{full_name} {number} - {size}[ x {length}][ - {variant}]"
             return Names(safe_filename(render_template(file_t, **fields)), render_template(title_t, **fields))
@@ -479,7 +486,8 @@ def _from_data(data: dict, origin: str, path: Path | None) -> Standard:
         length_default=float(free["default"]) if free and "default" in free else None,
         variants=variants, variant_label=label, file_template=data.get("file_template", ""),
         title_template=data.get("title_template", ""),
-        material=(str(data["material"]["name"]), float(data["material"]["density"])) if data.get("material") else None)
+        material=(str(data["material"]["name"]), float(data["material"]["density"])) if data.get("material") else None,
+        hide_default_variant=bool(data.get("hide_default_variant", False)))
 
 
 def load_standard_file(path: Path, origin: str = "builtin") -> Standard:

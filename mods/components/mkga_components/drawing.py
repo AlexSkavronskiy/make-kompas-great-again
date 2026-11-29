@@ -631,6 +631,73 @@ def draw_t_nut(dims: Mapping[str, float], length: float | None = None) -> Drawin
     return _finish(prims, [side, top], (("Вид сбоку", "слева"), ("Вид сверху", "справа")))
 
 
+def draw_romb_nut(dims: Mapping[str, float], length: float | None = None) -> Drawing:
+    d, p, l, w, h, sh = (dims[x] for x in ("d", "P", "l", "w", "h", "sh"))
+    bore = d - 1.082532 * p
+    total = l + sh
+    gap = 0.2 * max(total, w)
+    text = 0.04 * max(total, w) + 0.3
+    prims: list = []
+    off = total / 2
+    top = [(-off, -w / 2), (-off + l, -w / 2), (off, w / 2), (off - l, w / 2)]
+    prims += _poly(top) + [Circle(0.0, 0.0, bore / 2), Circle(0.0, 0.0, d / 2, THIN)]
+    _center_h(prims, -off - gap * 0.4, off + gap * 0.4, 0.0)
+    _center_v(prims, 0.0, -w / 2 - gap * 0.4, w / 2 + gap * 0.4)
+    dim_h(prims, -off, off, w / 2, w / 2 + gap, f"{num(total)}", text)
+    dim_v(prims, -w / 2, w / 2, off, off + gap, f"w {num(w)}", text)
+    plan = (-off - gap * 0.6, -w / 2 - gap * 0.6, off + gap * 2.4, w / 2 + gap * 1.8)
+    cy = plan[1] - gap * 1.6 - h / 2
+    prims += _rect(-off, cy - h / 2, off, cy + h / 2)
+    dim_v(prims, cy - h / 2, cy + h / 2, off, off + gap, f"h {num(h)}", text)
+    side = (-off - gap * 0.6, cy - h / 2 - gap * 0.6, off + gap * 2.4, cy + h / 2 + gap * 0.6)
+    return _finish(prims, [plan, side], (("Вид сверху", "вверху"), ("Вид сбоку", "внизу")))
+
+
+def draw_plate_nut2(dims: Mapping[str, float], length: float | None = None) -> Drawing:
+    d, p, l, w, h, s = (dims[x] for x in ("d", "P", "l", "w", "h", "s"))
+    bore = d - 1.082532 * p
+    gap = 0.2 * max(l, w * 2)
+    text = 0.03 * max(l, w * 2) + 0.3
+    prims: list = []
+    prims += _rect(-l / 2, -w / 2, l / 2, w / 2)
+    for sx in (-s / 2, s / 2):
+        prims += [Circle(sx, 0.0, bore / 2), Circle(sx, 0.0, d / 2, THIN)]
+        _center_v(prims, sx, -w / 2 - gap * 0.3, w / 2 + gap * 0.3)
+    _center_h(prims, -l / 2 - gap * 0.3, l / 2 + gap * 0.3, 0.0)
+    dim_h(prims, -l / 2, l / 2, w / 2, w / 2 + gap, f"l {num(l)}", text)
+    dim_h(prims, -s / 2, s / 2, -w / 2, -w / 2 - gap, f"s {num(s)}", text)
+    dim_v(prims, -w / 2, w / 2, l / 2, l / 2 + gap, f"w {num(w)}", text)
+    plan = (-l / 2 - gap * 0.5, -w / 2 - gap * 1.8, l / 2 + gap * 2.4, w / 2 + gap * 1.8)
+    cy = plan[1] - gap * 1.0 - h / 2
+    prims += _rect(-l / 2, cy - h / 2, l / 2, cy + h / 2)
+    dim_v(prims, cy - h / 2, cy + h / 2, l / 2, l / 2 + gap, f"h {num(h)}", text)
+    side = (-l / 2 - gap * 0.5, cy - h / 2 - gap * 0.6, l / 2 + gap * 2.4, cy + h / 2 + gap * 0.6)
+    return _finish(prims, [plan, side], (("Вид сверху", "вверху"), ("Вид сбоку", "внизу")))
+
+
+def draw_t_bolt(dims: Mapping[str, float], length: float | None = None) -> Drawing:
+    d, hl, hw, hh = (dims[x] for x in ("d", "hl", "hw", "hh"))
+    big_l = float(length or 20.0)
+    total = hh + big_l
+    gap = 0.12 * max(total, hl)
+    text = 0.03 * max(total, hl) + 0.3
+    prims: list = []
+    prims += _rect(-hl / 2, -hh, hl / 2, 0.0)                                   # головка
+    prims += _rect(-d / 2, -hh - big_l, d / 2, -hh)                              # стержень
+    _center_v(prims, 0.0, gap * 0.4, -total - gap * 0.4)
+    dim_h(prims, -hl / 2, hl / 2, 0.0, gap, f"hl {num(hl)}", text)
+    dim_v(prims, -hh, 0.0, hl / 2, hl / 2 + gap, f"hh {num(hh)}", text)
+    dim_v(prims, -total, -hh, d / 2, hl / 2 + gap * 1.6, f"L {num(big_l)}", text)
+    side = (-hl / 2 - gap * 0.5, -total - gap * 0.6, hl / 2 + gap * 3.2, gap * 1.8)
+    cx = side[2] + gap + hl / 2
+    cy = -hh / 2
+    prims += _rect(cx - hl / 2, cy - hw / 2, cx + hl / 2, cy + hw / 2) + [Circle(cx, cy, d / 2, THIN)]
+    _center_h(prims, cx - hl / 2 - gap * 0.4, cx + hl / 2 + gap * 0.4, cy)
+    dim_v(prims, cy - hw / 2, cy + hw / 2, cx + hl / 2, cx + hl / 2 + gap, f"hw {num(hw)}", text)
+    top = (cx - hl / 2 - gap * 0.5, cy - hw / 2 - gap * 0.6, cx + hl / 2 + gap * 2.4, cy + hw / 2 + gap * 0.6)
+    return _finish(prims, [side, top], (("Вид сбоку", "слева"), ("Вид на головку", "справа")))
+
+
 def draw_fitting_male(dims: Mapping[str, float], length: float | None = None) -> Drawing:
     """Штуцер push-in: резьба внизу, шестигранник, корпус и гнездо под трубку вверху."""
     dt, a, s_, hh, db, l, tube, ts = (dims[x] for x in ("dt", "a", "s", "hh", "db", "l", "tube", "ts"))
@@ -717,6 +784,7 @@ DRAWERS = {"cap_screw": draw_cap_screw, "csk_screw": draw_csk_screw, "button_scr
            "hex_bolt": draw_hex_bolt, "nut_nyloc": draw_nut_nyloc, "set_screw": draw_set_screw, "pin_dowel": draw_pin,
            "cyl_slot_screw": draw_cyl_slot_screw, "csk_slot_screw": draw_csk_slot_screw, "nut_square": draw_nut_square,
            "insert_knurled": draw_insert, "standoff_hex": draw_standoff, "t_nut": draw_t_nut,
+           "romb_nut": draw_romb_nut, "plate_nut2": draw_plate_nut2, "t_bolt": draw_t_bolt,
            "fitting_male": draw_fitting_male, "fitting_union": draw_fitting_union, "tslot_profile": draw_tslot_profile}
 
 # расшифровка букв размеров для подсказки в окне (буква, что это, ключ в таблице)
@@ -765,6 +833,12 @@ LEGENDS: dict[str, list[tuple[str, str, str]]] = {
                   ("m", "высота шестигранника", "m"), ("h", "полная высота", "h"), ("dw", "диаметр буртика и фаски", "dw")],
     "nut_hex": [("d", "диаметр резьбы", "d"), ("P", "шаг резьбы", "P"), ("s", "размер под ключ", "s"),
                 ("m", "высота гайки", "m"), ("dw", "начало фаски (диаметр)", "dw")],
+    "romb_nut": [("d", "резьба", "d"), ("P", "шаг резьбы", "P"), ("l", "сторона вдоль длины", "l"), ("w", "ширина", "w"),
+                 ("sh", "сдвиг сторон", "sh"), ("h", "толщина", "h")],
+    "plate_nut2": [("d", "резьба", "d"), ("P", "шаг резьбы", "P"), ("l", "длина", "l"), ("w", "ширина", "w"),
+                   ("s", "шаг отверстий", "s"), ("h", "толщина", "h")],
+    "t_bolt": [("d", "резьба", "d"), ("P", "шаг резьбы", "P"), ("hl", "длина головки", "hl"), ("hw", "ширина головки", "hw"),
+               ("hh", "высота головки", "hh"), ("L", "длина стержня", "")],
     "tslot_profile": [("p", "шаг пазов (серия)", "p"), ("sw", "ширина горловины паза", "sw"), ("D", "глубина паза", "D"),
                       ("cw", "ширина полости паза", "cw"), ("rc", "радиус наружных углов", "rc"), ("L", "длина профиля", "")],
 }
