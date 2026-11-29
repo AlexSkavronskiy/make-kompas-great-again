@@ -859,13 +859,57 @@ def draw_leveling_foot(dims: Mapping[str, float], length: float | None = None) -
     return _finish(prims, [side, top], (("Вид сбоку", "слева"), ("Вид сверху", "справа")))
 
 
+def draw_pulley(dims: Mapping[str, float], length: float | None = None) -> Drawing:
+    """Шкив: разрез по оси слева (контур и размеры) и вид с торца справа."""
+    from .shapes import _pulley_points, _pulley_total
+
+    big_d = max(dims["fd"], dims["od"], dims.get("hd", 0.0))
+    total = _pulley_total(dims)
+    gap = 0.16 * max(big_d, total)
+    text = gap * 0.28
+    pts = _pulley_points(dims)
+    right = [(x, y) for x, y in pts]
+    prims: list = [Poly(tuple(right), "#C4C7CB"), Poly(tuple((-x, y) for x, y in right), "#C4C7CB")]
+    _center_v(prims, 0.0, gap * 0.4, -total - gap * 0.4)
+    dim_h(prims, -dims["od"] / 2.0, dims["od"] / 2.0, -total, -total - gap, f"Ø{num(dims['od'])}", text)
+    dim_v(prims, -total, 0.0, big_d / 2.0, big_d / 2.0 + gap, f"{num(total)}", text)
+    dim_h(prims, -dims["bore"] / 2.0, dims["bore"] / 2.0, 0.0, gap, f"Ø{num(dims['bore'])}", text)
+    side = (-big_d / 2.0 - gap * 0.6, -total - gap * 1.8, big_d / 2.0 + gap * 2.6, gap * 1.8)
+    cx = side[2] + gap * 0.8 + big_d / 2.0
+    cy = -total / 2.0
+    prims += [Circle(cx, cy, big_d / 2.0), Circle(cx, cy, dims["od"] / 2.0, THIN), Circle(cx, cy, dims["bore"] / 2.0)]
+    _center_h(prims, cx - big_d / 2.0 - gap * 0.4, cx + big_d / 2.0 + gap * 0.4, cy)
+    _center_v(prims, cx, cy - big_d / 2.0 - gap * 0.4, cy + big_d / 2.0 + gap * 0.4)
+    top = (cx - big_d / 2.0 - gap * 0.6, cy - big_d / 2.0 - gap * 0.6, cx + big_d / 2.0 + gap * 0.6, cy + big_d / 2.0 + gap * 0.6)
+    return _finish(prims, [side, top], (("Разрез", "слева"), ("Вид с торца", "справа")))
+
+
+def draw_lead_screw(dims: Mapping[str, float], length: float | None = None) -> Drawing:
+    """Трапецеидальный винт: вид сбоку; длинный винт рисуется укороченным с линией обрыва (размер L настоящий)."""
+    d = dims["d"]
+    big_l = float(length or 100.0)
+    shown = min(big_l, 12.0 * d)
+    gap = 0.9 * d
+    text = 0.3 * d
+    prims: list = []
+    prims += _rect(0.0, -d / 2.0, shown, d / 2.0)
+    if shown < big_l:                                           # линия обрыва: зигзаг в двух местах
+        x = shown * 0.55
+        prims += [Line(x - 0.3 * d, d / 2.0, x, -0.2 * d, THIN), Line(x, -0.2 * d, x + 0.3 * d, d / 2.0 - d, THIN)]
+    _center_h(prims, -gap * 0.4, shown + gap * 0.4, 0.0)
+    dim_h(prims, 0.0, shown, d / 2.0, d / 2.0 + gap, f"L {num(big_l)}", text)
+    dim_v(prims, -d / 2.0, d / 2.0, shown, shown + gap, f"Tr{num(d)}", text)
+    region = (-gap * 0.6, -d / 2.0 - gap * 0.6, shown + gap * 3.0, d / 2.0 + gap * 1.8)
+    return _finish(prims, [region], (("Вид сбоку", "шаг резьбы P " + num(dims["P"])),))
+
+
 DRAWERS = {"cap_screw": draw_cap_screw, "csk_screw": draw_csk_screw, "button_screw": draw_button_screw, "flange_button_screw": draw_flange_screw,
            "washer_flat": draw_washer, "washer_spring": draw_spring_washer, "nut_hex": draw_nut_hex,
            "hex_bolt": draw_hex_bolt, "nut_nyloc": draw_nut_nyloc, "set_screw": draw_set_screw, "pin_dowel": draw_pin,
            "cyl_slot_screw": draw_cyl_slot_screw, "csk_slot_screw": draw_csk_slot_screw, "nut_square": draw_nut_square,
            "insert_knurled": draw_insert, "standoff_hex": draw_standoff, "t_nut": draw_t_nut,
            "romb_nut": draw_romb_nut, "plate_nut2": draw_plate_nut2, "t_bolt": draw_t_bolt,
-           "angle_profile": draw_angle_profile, "plate_poly": draw_plate_poly, "angle_bracket": draw_angle_bracket,
+           "pulley": draw_pulley, "lead_screw": draw_lead_screw, "angle_profile": draw_angle_profile, "plate_poly": draw_plate_poly, "angle_bracket": draw_angle_bracket,
            "leveling_foot": draw_leveling_foot, "fitting_male": draw_fitting_male, "fitting_union": draw_fitting_union, "tslot_profile": draw_tslot_profile}
 
 # расшифровка букв размеров для подсказки в окне (буква, что это, ключ в таблице)
@@ -927,6 +971,10 @@ LEGENDS: dict[str, list[tuple[str, str, str]]] = {
                       ("h0", "первое отверстие от угла", "h0")],
     "leveling_foot": [("d", "резьба", "d"), ("P", "шаг резьбы", "P"), ("F", "диаметр основания", "F"), ("L", "длина стержня", "L"),
                       ("hp", "высота диска", "hp"), ("hc", "высота конуса", "hc"), ("dn", "диаметр шейки", "dn")],
+    "pulley": [("bore", "диаметр отверстия", "bore"), ("od", "диаметр вершин зубьев", "od"), ("tw", "ширина зубьев", "tw"),
+               ("fd", "диаметр бортов", "fd"), ("ft1", "толщина борта у ступицы", "ft1"), ("ft2", "толщина дальнего борта", "ft2"),
+               ("hd", "диаметр ступицы", "hd"), ("hl", "длина ступицы", "hl")],
+    "lead_screw": [("d", "наружный диаметр", "d"), ("P", "шаг резьбы", "P"), ("L", "длина", "")],
     "tslot_profile": [("p", "шаг пазов (серия)", "p"), ("sw", "ширина горловины паза", "sw"), ("D", "глубина паза", "D"),
                       ("cw", "ширина полости паза", "cw"), ("rc", "радиус наружных углов", "rc"), ("L", "длина профиля", "")],
 }

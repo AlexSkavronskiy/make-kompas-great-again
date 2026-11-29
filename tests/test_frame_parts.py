@@ -1,5 +1,5 @@
-"""Тесты уголка, пластин-соединителей, крепёжных уголков и регулируемых опор (формы angle_profile, plate_poly, angle_bracket,
-leveling_foot): проверка размеров, объём, таблицы, имена, чертежи. КОМПАС не нужен.
+"""Тесты уголка, пластин-соединителей, крепёжных уголков, регулируемых опор, шкивов и трапецеидальных винтов (формы angle_profile,
+plate_poly, angle_bracket, leveling_foot, pulley, lead_screw): проверка размеров, объём, таблицы, имена, чертежи. КОМПАС не нужен.
 
 Живая проверка построения: tests/test_live_components.py (test_frame_parts_*).
 """
@@ -16,7 +16,7 @@ from mkga_components import drawing, shapes  # noqa: E402
 from mkga_components.catalog import load_catalog  # noqa: E402
 
 CAT = load_catalog(MOD / "data")
-IDS = ("angle-alu", "plate-g", "plate-t", "plate-x", "plate-straight", "plate-u", "bracket-sheet-20", "leveling-foot")
+IDS = ("angle-alu", "plate-g", "plate-t", "plate-x", "plate-straight", "plate-u", "bracket-sheet-20", "leveling-foot", "pulley-gt2", "lead-screw")
 
 PLATE = dict(t=2.0, hd=5.2, p1x=0, p1y=0, p2x=40, p2y=0, p3x=40, p3y=20, p4x=0, p4y=20, h1x=10, h1y=10, h2x=30, h2y=10)
 BRACKET = dict(w=37, a=18.5, b=18.5, t=2.5, ri=2.0, hd=5.1, hp=20, h0=10, nx=2, na=1, nb=1)
@@ -131,6 +131,34 @@ class FootTests(unittest.TestCase):
             with self.subTest(change=change):
                 with self.assertRaises(shapes.ShapeError):
                     self.sh.check({**FOOT, **change}, None)
+
+
+class PulleyAndScrewTests(unittest.TestCase):
+    def test_pulley_volume_by_hand(self):
+        d = dict(bore=5, od=12.0, tw=7.0, fd=16.0, ft1=0.0, ft2=1.0, hd=16.0, hl=8.0)
+        shapes.SHAPES["pulley"].check(d, None)
+        area = lambda dia: math.pi * (dia / 2) ** 2
+        expected = (area(16) * 8 + area(12) * 7 + area(16) * 1) - area(5) * 16
+        self.assertAlmostEqual(shapes.SHAPES["pulley"].volume(d, None), expected, places=6)
+
+    def test_pulley_errors(self):
+        d = dict(bore=5, od=12.0, tw=7.0, fd=16.0, ft1=0.0, ft2=1.0, hd=16.0, hl=8.0)
+        for change in ({"bore": 11.5}, {"fd": 10.0}, {"tw": 0}, {"hl": -1}):
+            with self.subTest(change=change):
+                with self.assertRaises(shapes.ShapeError):
+                    shapes.SHAPES["pulley"].check({**d, **change}, None)
+
+    def test_lead_screw(self):
+        sh = shapes.SHAPES["lead_screw"]
+        self.assertAlmostEqual(sh.volume(dict(d=8, P=2), 220), math.pi * 16 * 220)
+        with self.assertRaises(shapes.ShapeError):
+            sh.check(dict(d=8, P=5), 100)
+        with self.assertRaises(shapes.ShapeError):
+            sh.check(dict(d=8, P=2), 0)
+
+    def test_names(self):
+        self.assertEqual(CAT.standards["pulley-gt2"].names("20T вал 5").file_stem, "Шкив GT2 20T вал 5")
+        self.assertEqual(CAT.standards["lead-screw"].names("Tr8x8(P2)", 220).file_stem, "Винт трапецеидальный Tr8x8(P2) - 220")
 
 
 if __name__ == "__main__":

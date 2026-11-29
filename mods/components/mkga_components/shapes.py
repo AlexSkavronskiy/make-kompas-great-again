@@ -1217,6 +1217,76 @@ def _foot_build(part, dims, length):
     part.thread(dims["d"] / 2.0)
 
 
+# --- шкив зубчатый (GT2 и др.) и трапецеидальный винт -----------------------------------------------------------
+# Шкив: тело вращения по оси OY. Участки сверху вниз: ступица (диаметр hd, длина hl), борт (fd, ft1), зубья (od, tw), борт (fd, ft2);
+# участок нулевой длины пропускается. Зубья упрощены гладким цилиндром диаметра вершин зубьев od. Отверстие диаметром bore насквозь.
+def _pulley_points(dims):
+    segments = [(dims.get("hd", 0.0), dims.get("hl", 0.0)), (dims["fd"], dims.get("ft1", 0.0)), (dims["od"], dims["tw"]),
+                (dims["fd"], dims.get("ft2", 0.0))]
+    pts: list[Point] = [(dims["bore"] / 2.0, 0.0)]
+    y = 0.0
+    for dia, length in segments:
+        if length <= 0:
+            continue
+        r = dia / 2.0
+        pts.append((r, y))
+        y -= length
+        pts.append((r, y))
+    pts.append((dims["bore"] / 2.0, y))
+    out: list[Point] = []                     # убрать повторные точки (одинаковые соседние диаметры дают лишние вершины)
+    for p in pts:
+        if not out or abs(out[-1][0] - p[0]) > 1e-9 or abs(out[-1][1] - p[1]) > 1e-9:
+            out.append(p)
+    return out
+
+
+def _pulley_total(dims):
+    return dims.get("hl", 0.0) + dims.get("ft1", 0.0) + dims["tw"] + dims.get("ft2", 0.0)
+
+
+def _pulley_check(dims, length):
+    _need(dims, ("bore", "od", "tw", "fd"), "шкив")
+    _positive(dims, ("bore", "od", "tw", "fd"))
+    for k in ("hl", "ft1", "ft2"):
+        if dims.get(k, 0.0) < 0:
+            raise ShapeError(f"размер {k} не может быть отрицательным")
+    if dims.get("hl", 0.0) > 0 and not dims.get("hd", 0.0) > 0:
+        raise ShapeError("у ступицы нужен диаметр hd")
+    if dims["fd"] < dims["od"]:
+        raise ShapeError("диаметр бортов fd не может быть меньше диаметра зубьев od")
+    smallest = min(dims["od"], dims["hd"] if dims.get("hl", 0.0) > 0 else dims["od"])
+    if dims["bore"] >= smallest - 1.0:
+        raise ShapeError("отверстие слишком велико для шкива (оставьте стенку не меньше 0,5 мм)")
+
+
+def _pulley_volume(dims, length):
+    return revolved_volume(_pulley_points(dims))
+
+
+def _pulley_build(part, dims, length):
+    _revolve_profile(part, _pulley_points(dims))
+
+
+# Трапецеидальный винт: цилиндр наружным диаметром d (профиль резьбы условный, показывается условным изображением), длина length.
+def _lead_check(dims, length):
+    _need(dims, ("d", "P"), "трапецеидальный винт")
+    _positive(dims, ("d", "P"))
+    if dims["P"] >= dims["d"] / 2.0:
+        raise ShapeError("шаг слишком велик для диаметра")
+    if length is not None and not length > 0:
+        raise ShapeError(f"длина винта должна быть больше нуля, получено {length}")
+
+
+def _lead_volume(dims, length):
+    return math.pi * (dims["d"] / 2.0) ** 2 * float(length)
+
+
+def _lead_build(part, dims, length):
+    r, big_l = dims["d"] / 2.0, float(length)
+    _revolve_profile(part, [(0.0, 0.0), (r, 0.0), (r, -big_l), (0.0, -big_l)])
+    part.thread(r)
+
+
 SHAPES: dict[str, Shape] = {
     "cap_screw": Shape("cap_screw", "Винт с цилиндрической головкой и шестигранным углублением",
                        ("d", "P", "dk", "k", "s", "t"), True, "external",
@@ -1276,6 +1346,10 @@ SHAPES: dict[str, Shape] = {
                            _bracket_volume, _bracket_build),
     "leveling_foot": Shape("leveling_foot", "Регулируемая опора: основание-диск и резьбовой стержень",
                            ("d", "P", "F", "hp", "hc", "dn", "L"), False, "external", _foot_check, _foot_volume, _foot_build),
+    "pulley": Shape("pulley", "Зубчатый шкив (ступица, борта, зубья гладким цилиндром, отверстие)",
+                    ("bore", "od", "tw", "fd"), False, "", _pulley_check, _pulley_volume, _pulley_build),
+    "lead_screw": Shape("lead_screw", "Трапецеидальный винт заданной длины", ("d", "P"), True, "external", _lead_check,
+                        _lead_volume, _lead_build),
     "tslot_profile": Shape("tslot_profile", "Алюминиевый профиль с T-пазами (сечение и длина)",
                            _ps.REQUIRED, True, "", _tslot_check, _tslot_volume, _tslot_build),
 }
