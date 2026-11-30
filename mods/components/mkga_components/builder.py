@@ -124,9 +124,10 @@ def create_part(ctx, req: Request) -> Result:
     kompas = ctx.kompas()
     with Part.new(kompas) as part:
         shape.build(part, dims, length)
-        if std.material is not None:
-            part.set_properties(material=std.material[0], density=std.material[1])
         variant = std.variant(req.variant or (std.variant_names[0] if std.variants else None))
+        material = variant.material if variant is not None and variant.material is not None else std.material
+        if material is not None:
+            part.set_properties(material=material[0], density=material[1])
         if variant is not None and variant.color is not None:
             part.set_color(variant.color, specularity=variant.specularity, shininess=variant.shininess)
         part.set_title(p.title)

@@ -929,13 +929,37 @@ def draw_lead_screw(dims: Mapping[str, float], length: float | None = None) -> D
     return _finish(prims, [region], (("Вид сбоку", "шаг резьбы P " + num(dims["P"])),))
 
 
+def draw_roller_wheel(dims: Mapping[str, float], length: float | None = None) -> Drawing:
+    """Колесо ролика: разрез по оси слева (профиль с V-канавкой или гладкий) и вид с торца справа."""
+    from .shapes import _wheel_points
+
+    d, w, bore = dims["D"], dims["W"], dims["bore"]
+    pts = _wheel_points(dims)
+    gap = 0.16 * max(d, w)
+    text = gap * 0.28
+    half = [(x, y + w / 2.0) for x, y in pts]
+    prims: list = [Poly(tuple(half), "#C4C7CB"), Poly(tuple((-x, y) for x, y in half), "#C4C7CB")]
+    _center_v(prims, 0.0, w / 2.0 + gap * 0.4, -w / 2.0 - gap * 0.4)
+    dim_h(prims, -d / 2.0, d / 2.0, -w / 2.0, -w / 2.0 - gap, f"Ø{num(d)}", text)
+    dim_v(prims, -w / 2.0, w / 2.0, d / 2.0, d / 2.0 + gap, f"{num(w)}", text)
+    side = (-d / 2.0 - gap * 0.6, -w / 2.0 - gap * 1.8, d / 2.0 + gap * 2.6, w / 2.0 + gap * 0.8)
+    cx = side[2] + gap * 0.8 + d / 2.0
+    prims += [Circle(cx, 0.0, d / 2.0), Circle(cx, 0.0, dims["rf"], THIN), Circle(cx, 0.0, bore / 2.0)]
+    if dims.get("rg", 0.0) > 0:
+        prims.append(Circle(cx, 0.0, dims["rg"], THIN))
+    _center_h(prims, cx - d / 2.0 - gap * 0.4, cx + d / 2.0 + gap * 0.4, 0.0)
+    _center_v(prims, cx, -d / 2.0 - gap * 0.4, d / 2.0 + gap * 0.4)
+    top = (cx - d / 2.0 - gap * 0.6, -d / 2.0 - gap * 0.6, cx + d / 2.0 + gap * 0.6, d / 2.0 + gap * 0.6)
+    return _finish(prims, [side, top], (("Разрез", "слева"), ("Вид с торца", "справа")))
+
+
 DRAWERS = {"cap_screw": draw_cap_screw, "csk_screw": draw_csk_screw, "button_screw": draw_button_screw, "flange_button_screw": draw_flange_screw,
            "washer_flat": draw_washer, "washer_spring": draw_spring_washer, "nut_hex": draw_nut_hex,
            "hex_bolt": draw_hex_bolt, "nut_nyloc": draw_nut_nyloc, "set_screw": draw_set_screw, "pin_dowel": draw_pin,
            "cyl_slot_screw": draw_cyl_slot_screw, "csk_slot_screw": draw_csk_slot_screw, "nut_square": draw_nut_square,
            "insert_knurled": draw_insert, "standoff_hex": draw_standoff, "t_nut": draw_t_nut,
            "romb_nut": draw_romb_nut, "hammer_nut": draw_hammer_nut, "plate_nut2": draw_plate_nut2, "t_bolt": draw_t_bolt,
-           "pulley": draw_pulley, "lead_screw": draw_lead_screw, "angle_profile": draw_angle_profile, "plate_poly": draw_plate_poly, "angle_bracket": draw_angle_bracket,
+           "roller_wheel": draw_roller_wheel, "pulley": draw_pulley, "lead_screw": draw_lead_screw, "angle_profile": draw_angle_profile, "plate_poly": draw_plate_poly, "angle_bracket": draw_angle_bracket,
            "leveling_foot": draw_leveling_foot, "fitting_male": draw_fitting_male, "fitting_union": draw_fitting_union, "tslot_profile": draw_tslot_profile}
 
 # расшифровка букв размеров для подсказки в окне (буква, что это, ключ в таблице)
@@ -1005,6 +1029,8 @@ LEGENDS: dict[str, list[tuple[str, str, str]]] = {
                ("fd", "диаметр бортов", "fd"), ("ft1", "толщина борта у ступицы", "ft1"), ("ft2", "толщина дальнего борта", "ft2"),
                ("hd", "диаметр ступицы", "hd"), ("hl", "длина ступицы", "hl")],
     "lead_screw": [("d", "наружный диаметр", "d"), ("P", "шаг резьбы", "P"), ("L", "длина", "")],
+    "roller_wheel": [("bore", "диаметр отверстия", "bore"), ("D", "диаметр протектора", "D"), ("W", "ширина", "W"),
+                     ("rf", "радиус у торца", "rf"), ("xp", "вершина протектора от середины", "xp"), ("rg", "радиус дна V-канавки", "rg")],
     "tslot_profile": [("p", "шаг пазов (серия)", "p"), ("sw", "ширина горловины паза", "sw"), ("D", "глубина паза", "D"),
                       ("cw", "ширина полости паза", "cw"), ("rc", "радиус наружных углов", "rc"), ("L", "длина профиля", "")],
 }

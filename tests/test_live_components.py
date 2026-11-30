@@ -400,7 +400,7 @@ class LiveComponentsTests(unittest.TestCase):
         """Алюминиевый уголок, пластины-соединители, крепёжные уголки, регулируемые опоры, шкивы и винты: объём по расчёту (до 1e-6), цвет."""
         from mkga.core import com_iface
         n = 0
-        for std_id in ("angle-alu", "plate-g", "plate-t", "plate-x", "plate-straight", "plate-u", "bracket-sheet-20", "leveling-foot", "pulley-gt2", "lead-screw"):
+        for std_id in ("angle-alu", "plate-g", "plate-t", "plate-x", "plate-straight", "plate-u", "bracket-sheet-20", "leveling-foot", "pulley-gt2", "lead-screw", "roller-v", "roller-plain"):
             std = self.catalog.standards[std_id]
             for size in std.size_labels:
                 variant = std.variant_names[n % len(std.variant_names)] if std.variant_names else None
@@ -417,6 +417,20 @@ class LiveComponentsTests(unittest.TestCase):
                     finally:
                         doc.Close(0)
         self.assertGreaterEqual(n, 200)
+
+    def test_roller_material_variant_changes_density(self):
+        """Материал варианта исполнения попадает в деталь: масса стального колеса относится к пластиковому как плотности."""
+        plastic = self.create("roller-v", "Ø24 паз 6", variant="пластик")
+        steel = self.create("roller-v", "Ø24 паз 6", variant="сталь")
+        masses = []
+        for r in (plastic, steel):
+            doc, _props = self.reopen(r.path)
+            try:
+                masses.append(doc.TopPart.Mass if hasattr(doc.TopPart, "Mass") else None)
+            finally:
+                doc.Close(0)
+        if None not in masses:
+            self.assertAlmostEqual(masses[1] / masses[0], 7.85 / 1.14, delta=0.01)
 
     def test_slot_hardware_names_follow_the_users_scheme(self):
         r = self.create("tnut-slot", "M5 паз 6")

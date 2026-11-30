@@ -1373,6 +1373,39 @@ def _lead_build(part, dims, length):
     part.thread(r)
 
 
+# Колесо ролика (для V-паза и гладкое): тело вращения вокруг OY с отверстием bore под подшипник. Профиль по ширине W: торцы
+# радиусом rf, скос 45° к вершинам протектора радиусом D/2 на расстоянии xp от середины; rg > 0: между вершинами V-канавка до
+# радиуса rg в середине, rg = 0: гладкий протектор. Подшипники и зазоры между половинами ролика не моделируются.
+def _wheel_points(dims, length=None):
+    r0, rd, big_w, rf, xp, rg = dims["bore"] / 2.0, dims["D"] / 2.0, dims["W"], dims["rf"], dims["xp"], dims.get("rg", 0.0)
+    h = big_w / 2.0
+    pts = [(r0, -big_w), (rf, -big_w), (rd, -(h + xp))]       # y = 0 сверху, ось ролика вдоль OY
+    if rg > 0:
+        pts.append((rg, -h))
+    pts += [(rd, -(h - xp)), (rf, 0.0), (r0, 0.0)]
+    return pts[::-1]
+
+
+def _wheel_check(dims, length):
+    _need(dims, ("bore", "D", "W", "rf", "xp"), "колесо ролика")
+    _positive(dims, ("bore", "D", "W", "rf", "xp"))
+    rg = dims.get("rg", 0.0)
+    if not dims["bore"] / 2.0 < dims["rf"] < dims["D"] / 2.0:
+        raise ShapeError("радиусы должны идти по возрастанию: отверстие < торец < вершина протектора")
+    if dims["xp"] >= dims["W"] / 2.0:
+        raise ShapeError("вершина протектора должна быть ближе к середине, чем торец (xp < W/2)")
+    if rg < 0 or (rg > 0 and not dims["bore"] / 2.0 + 1.0 < rg < dims["D"] / 2.0):
+        raise ShapeError("радиус канавки rg: 0 (гладкий) или между отверстием и вершиной протектора")
+
+
+def _wheel_volume(dims, length):
+    return revolved_volume(_wheel_points(dims))
+
+
+def _wheel_build(part, dims, length):
+    _revolve_profile(part, _wheel_points(dims))
+
+
 SHAPES: dict[str, Shape] = {
     "cap_screw": Shape("cap_screw", "Винт с цилиндрической головкой и шестигранным углублением",
                        ("d", "P", "dk", "k", "s", "t"), True, "external",
@@ -1438,6 +1471,8 @@ SHAPES: dict[str, Shape] = {
                     ("bore", "od", "tw", "fd"), False, "", _pulley_check, _pulley_volume, _pulley_build),
     "lead_screw": Shape("lead_screw", "Трапецеидальный винт заданной длины", ("d", "P"), True, "external", _lead_check,
                         _lead_volume, _lead_build),
+    "roller_wheel": Shape("roller_wheel", "Колесо ролика (V-образное или гладкое) с отверстием под подшипник",
+                          ("bore", "D", "W", "rf", "xp"), False, "", _wheel_check, _wheel_volume, _wheel_build),
     "tslot_profile": Shape("tslot_profile", "Алюминиевый профиль с T-пазами (сечение и длина)",
                            _ps.REQUIRED, True, "", _tslot_check, _tslot_volume, _tslot_build),
 }

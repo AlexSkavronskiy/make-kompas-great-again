@@ -96,6 +96,7 @@ class Variant:
     color: tuple[int, int, int] | None = None
     specularity: float = 0.8
     shininess: float = 0.8
+    material: tuple[str, float] | None = None     # (название, плотность г/см3): заменяет материал стандарта
 
 
 _OPTIONAL_GROUP = re.compile(r"\[([^\[\]]*)\]")
@@ -454,6 +455,10 @@ def _validate_variants(v: object) -> list[str]:
         for k in ("specularity", "shininess"):
             if k in item and not (isinstance(item[k], (int, float)) and 0 <= item[k] <= 1):
                 errors.append(f"«variants.values[{i}].{k}»: число от 0 до 1")
+        mat = item.get("material")
+        if mat is not None and not (isinstance(mat, dict) and isinstance(mat.get("name"), str) and mat["name"].strip()
+                                    and isinstance(mat.get("density"), (int, float)) and 0.1 <= mat["density"] <= 25):
+            errors.append(f"«variants.values[{i}].material»: нужен объект {{\"name\": ..., \"density\": г/см3}}")
     if len(set(names)) != len(names):
         errors.append("«variants»: имена вариантов не должны повторяться")
     return errors
@@ -468,7 +473,9 @@ def _parse_variants(v: dict | None) -> tuple[str, tuple[Variant, ...]]:
         if item.get("color"):
             h = item["color"].lstrip("#")
             color = (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
-        out.append(Variant(item["name"], color, float(item.get("specularity", 0.8)), float(item.get("shininess", 0.8))))
+        mat = item.get("material")
+        out.append(Variant(item["name"], color, float(item.get("specularity", 0.8)), float(item.get("shininess", 0.8)),
+                           (mat["name"], float(mat["density"])) if mat else None))
     return str(v.get("label", "Исполнение")), tuple(out)
 
 

@@ -16,7 +16,7 @@ from mkga_components import drawing, shapes  # noqa: E402
 from mkga_components.catalog import load_catalog  # noqa: E402
 
 CAT = load_catalog(MOD / "data")
-IDS = ("angle-alu", "plate-g", "plate-t", "plate-x", "plate-straight", "plate-u", "bracket-sheet-20", "leveling-foot", "pulley-gt2", "lead-screw")
+IDS = ("angle-alu", "plate-g", "plate-t", "plate-x", "plate-straight", "plate-u", "bracket-sheet-20", "leveling-foot", "pulley-gt2", "lead-screw", "roller-v", "roller-plain")
 
 PLATE = dict(t=2.0, hd=5.2, p1x=0, p1y=0, p2x=40, p2y=0, p3x=40, p3y=20, p4x=0, p4y=20, h1x=10, h1y=10, h2x=30, h2y=10)
 BRACKET = dict(w=37, a=18.5, b=18.5, t=2.5, ri=2.0, hd=5.1, hp=20, h0=10, nx=2, na=1, nb=1)
@@ -205,6 +205,43 @@ class HammerTests(unittest.TestCase):
             self.assertGreater(std.dims(size)["hb"], 0, size)
         for size in CAT.standards["t-bolt"].size_labels:
             self.assertGreater(CAT.standards["t-bolt"].dims(size)["hb"], 0, size)
+
+
+class RollerTests(unittest.TestCase):
+    sh = shapes.SHAPES["roller_wheel"]
+    V = dict(bore=5.0, D=24.4, W=10.2, rf=10.2, xp=3.1, rg=9.5)
+
+    def test_plain_wheel_volume_by_hand(self):
+        d = dict(bore=5.0, D=24.0, W=10.0, rf=9.5, xp=2.5, rg=0.0)
+        self.sh.check(d, None)
+        cyl = math.pi * 12.0 ** 2 * 5.0                              # средняя часть между вершинами протектора
+        cone = math.pi * 2.5 / 3 * (12.0 ** 2 + 12.0 * 9.5 + 9.5 ** 2)  # два усечённых конуса
+        expected = cyl + 2 * cone - math.pi * 2.5 ** 2 * 10.0
+        self.assertAlmostEqual(self.sh.volume(d, None), expected, places=5)
+
+    def test_groove_removes_material(self):
+        self.sh.check(self.V, None)
+        plain = self.sh.volume({**self.V, "rg": 0.0}, None)
+        self.assertLess(self.sh.volume(self.V, None), plain)
+
+    def test_errors(self):
+        for change in ({"rf": 13.0}, {"xp": 6.0}, {"rg": 2.0}, {"rg": 13.0}, {"bore": 30.0}, {"W": 0}):
+            with self.subTest(change=change):
+                with self.assertRaises(shapes.ShapeError):
+                    self.sh.check({**self.V, **change}, None)
+
+    def test_variants_carry_their_own_material(self):
+        std = CAT.standards["roller-v"]
+        self.assertEqual(std.variant("сталь").material, ("Сталь", 7.85))
+        self.assertEqual(std.variant("пластик").material[1], 1.14)
+        self.assertEqual(std.names("Ø24 паз 6", variant="сталь").file_stem, "Ролик V-образный Ø24 паз 6 - сталь")
+
+    def test_bad_variant_material_is_reported(self):
+        import json
+        from mkga_components.catalog import validate
+        data = json.loads((MOD / "data" / "standards" / "roller-v.json").read_text(encoding="utf-8"))
+        data["variants"]["values"][0]["material"] = {"name": "", "density": 0}
+        self.assertTrue(any("material" in e for e in validate(data)))
 
 
 if __name__ == "__main__":
