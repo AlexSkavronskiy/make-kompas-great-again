@@ -7,13 +7,19 @@ import os
 import shutil
 import sys
 import tempfile
-import tomllib
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
 from mkga.core.safe_io import BackupStore
+
+try:
+    import tomllib                     # Python 3.11+; проект поддерживает и 3.10 (CI)
+except ModuleNotFoundError:
+    tomllib = None
+
+needs_tomllib = unittest.skipIf(tomllib is None, "tomllib есть только в Python 3.11+")
 from mkga.mcp import client_config
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -99,6 +105,7 @@ class SnippetTests(unittest.TestCase):
         self.assertIn("mcpServers", json.loads(texts["claude-desktop"]))
         self.assertNotIn("mcpServers", json.loads(texts["vscode"]))
 
+    @needs_tomllib
     def test_codex_snippet_is_valid_toml(self):
         frozen, executable = self.frozen()
         with frozen, executable:
@@ -110,6 +117,7 @@ class SnippetTests(unittest.TestCase):
         self.assertEqual(server["tool_timeout_sec"], 300)  # окно подтверждения ждёт до 180 с
         self.assertNotIn("cwd", server)
 
+    @needs_tomllib
     def test_codex_from_sources_has_pythonpath(self):
         with mock.patch.object(sys, "executable", "/usr/bin/python3"):
             text = client_config.snippets()["codex"]

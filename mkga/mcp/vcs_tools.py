@@ -22,7 +22,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..core import inspect3d
+from ..core import api5, inspect3d
 from ..core.kompas import KompasError
 from ..core.safe_io import SafeIOError
 from ..vcs.diff import diff_summaries, format_changes, render_versions
@@ -289,6 +289,21 @@ def _version_note(info: dict) -> str:
     return f"вернуть версию {info['short']} от {info['date']}: {info['message']}"
 
 
+_OPEN_TEXT = ("Файл {target} открыт в КОМПАСе: возврат версии заменил бы его на диске под открытым "
+              "документом, и сохранение в КОМПАСе потом затёрло бы возврат. Закройте документ и повторите. "
+              "Файл не изменён.")
+
+
+def _open_in_kompas(kompas, path: Path) -> bool:
+    """Открыт ли файл в КОМПАСе (на живом v25 КОМПАС не запирает файл, запись прошла бы молча)."""
+    if kompas is None:
+        return False                          # КОМПАС не запущен: открыть файл в нём некому
+    try:
+        return api5.is_open(kompas, path)
+    except KompasError:
+        return True                           # не смогли проверить: безопаснее не трогать файл
+
+
 def vcs_restore(env: ToolEnv, arguments: dict) -> ToolResult:
     """`vcs_restore(folder, path, commit?)`: вернуть файл из версии через сессию отката."""
     try:
@@ -320,6 +335,8 @@ def vcs_restore(env: ToolEnv, arguments: dict) -> ToolResult:
         "note": _version_note(info),
     }
     kompas = _kompas(env)
+    if _open_in_kompas(kompas, target):
+        return error_result(_OPEN_TEXT.format(target=target))
     if kompas is not None and rel.lower().endswith(".m3d"):
         try:
             image = render_versions(kompas, [(Path(rel).name, data)], Path(env.work_dir) / "tmp")[0]
@@ -336,6 +353,8 @@ def vcs_restore(env: ToolEnv, arguments: dict) -> ToolResult:
         return _refused(f"Пользователь отклонил возврат файла {target}. Файл не изменён.",
                         [str(target)])
 
+    if _open_in_kompas(kompas, target):        # пока человек решал, файл могли открыть
+        return error_result(_OPEN_TEXT.format(target=target))
     try:
         snapshot_id = repo.snapshot_before(f"вернуть {rel}")
     except (VcsError, OSError) as e:

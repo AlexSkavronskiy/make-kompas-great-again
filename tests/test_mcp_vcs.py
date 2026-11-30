@@ -306,6 +306,22 @@ class VcsToolsTests(unittest.TestCase):
         self.assertTrue(report.ok, report)
         self.assertEqual(part.read_bytes(), b"v3")                  # откат возвращает прежние байты
 
+    def test_restore_refuses_a_file_open_in_kompas(self):
+        # Регресс 01.12.2026 (живой v25): КОМПАС не запирает файл, и возврат молча писал под открытым документом.
+        part, first = self.initial_version()
+        part.write_bytes(b"v2")
+        self.repo.commit("вторая версия")
+        doc = self.kompas.app7.Documents.Open(str(part), False, False)
+        try:
+            result = self.call("vcs_restore",
+                               {"folder": str(self.project), "path": "Втулка.m3d", "commit": first})
+        finally:
+            doc.Close(0)
+        self.assertTrue(result.is_error)
+        self.assertIn("открыт в КОМПАСе", result.text())
+        self.assertEqual(part.read_bytes(), b"v2")
+        self.assertEqual(self.confirm_calls, [])               # человека даже не спрашиваем
+
     def test_restore_rejects_path_traversal_and_files_outside(self):
         self.initial_version()
         outside = self.tmp / "вне.m3d"

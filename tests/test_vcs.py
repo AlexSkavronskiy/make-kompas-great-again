@@ -367,7 +367,10 @@ class FindGitTests(_TmpCase):
         self.assertEqual(find_git(env=env, which=lambda name: str(exe)), exe)
 
     def test_find_git_returns_none(self):
-        self.assertIsNone(find_git(env={"MKGA_HOME": str(self.tmp / "пусто")}, which=lambda name: None))
+        # Ни одного кандидата нет: на Windows с Git for Windows «C:\Program Files\Git» существует, поэтому
+        # проверку существования подменяем (тест про порядок и пустой результат, а не про эту машину).
+        with mock.patch("mkga.vcs.git.Path.is_file", return_value=False):
+            self.assertIsNone(find_git(env={"MKGA_HOME": str(self.tmp / "пусто")}, which=lambda name: None))
 
     @requires_git
     def test_git_version(self):
