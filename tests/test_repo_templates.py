@@ -89,5 +89,61 @@ class DocumentationLinkTests(unittest.TestCase):
             self.assertIn(name, agents)
 
 
+def read(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+class DocumentConsistencyTests(unittest.TestCase):
+    """Документы не должны противоречить друг другу и коду (версии, индекс задач, матрица совместимости)."""
+
+    def test_readme_and_changelog_name_the_current_hub_version(self):
+        import mkga
+        self.assertIn(f"Версия {mkga.__version__} Beta", read("README.md"))
+        self.assertRegex(read("CHANGELOG.md"), rf"(?m)^## {re.escape(mkga.__version__)} Beta")
+
+    def test_readme_and_roadmap_name_the_current_mod_version(self):
+        import json
+        version = json.loads(read("mods/components/mkga-mod.json"))["version"]
+        self.assertIn(version, read("README.md"))
+        self.assertIn(f"версия {version})", read("docs/ROADMAP.md"))
+
+    def test_every_task_file_is_listed_in_the_task_index_and_every_listed_file_exists(self):
+        index = read("docs/tasks/README.md")
+        files = sorted(p.name for p in (ROOT / "docs" / "tasks").glob("*.md") if p.name != "README.md")
+        for name in files:
+            self.assertIn(name, index, f"{name} не указан в docs/tasks/README.md")
+        for target in re.findall(r"\]\(([A-Z]\d+[^)#]*\.md)\)", index):
+            self.assertTrue((ROOT / "docs" / "tasks" / target).exists(), target)
+
+    def test_compatibility_matrix_mentions_every_kompas_version_the_mod_declares(self):
+        import json
+        versions = json.loads(read("mods/components/mkga-mod.json"))["kompas_versions"]
+        matrix = read("docs/COMPATIBILITY.md")
+        for v in versions:
+            self.assertIn(f"v{v}", matrix, f"версия {v} заявлена модом, но её нет в COMPATIBILITY.md")
+
+    def test_decisions_in_the_ai_document_are_not_left_open(self):
+        text = read("docs/AI_AND_VERSIONS.md")
+        self.assertIn("Решения владельца (приняты", text)
+        for phrase in ("к обсуждению", "нужны от владельца", "Рекомендация:"):
+            self.assertNotIn(phrase, text)
+        for n in range(2, 11):                                       # каждая задача серии A описана и связана с документом
+            files = list((ROOT / "docs" / "tasks").glob(f"A{n:02d}-*.md"))
+            self.assertEqual(len(files), 1, f"A{n:02d}")
+            self.assertIn(files[0].name, text, files[0].name)
+            self.assertIn("AI_AND_VERSIONS.md", files[0].read_text(encoding="utf-8"))
+
+    def test_no_stale_statements_that_were_true_only_before(self):
+        stale = {
+            "docs/PRINCIPLES.md": ("(в планах", "(план: PyInstaller)"),
+            "docs/DISTRIBUTION.md": ("автообновление хаба в планах",),
+            "docs/ROADMAP.md": ("На GitHub не прогонялся",),
+            "docs/UI_STYLE.md": ("(неофициальный)»",),
+        }
+        for path, phrases in stale.items():
+            for phrase in phrases:
+                self.assertNotIn(phrase, read(path), f"{path}: устаревшая фраза «{phrase}»")
+
+
 if __name__ == "__main__":
     unittest.main()

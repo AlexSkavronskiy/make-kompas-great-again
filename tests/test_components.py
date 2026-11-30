@@ -904,7 +904,7 @@ class ModuleEntryTests(unittest.TestCase):
     def test_manifest_is_valid_and_claims_only_the_tested_version(self):
         from mkga.manifest import load_manifest
         m = load_manifest(MOD_DIR)
-        self.assertEqual((m.id, list(m.kompas_versions)), ("components", [24]))
+        self.assertEqual((m.id, list(m.kompas_versions)), ("components", [24, 25]))
 
     def test_mod_passes_the_io_guard(self):
         from mkga.guard import check_path, violations
@@ -921,7 +921,7 @@ class ModuleEntryTests(unittest.TestCase):
                 module.run(ctx)
         (_, catalog_arg), kwargs = run_app.call_args
         self.assertIn("din-912", catalog_arg.standards)
-        self.assertEqual(kwargs["version"], "0.13.3")
+        self.assertEqual(kwargs["version"], "0.13.4")
         self.assertEqual(kwargs["user_dir"], Path(ctx.data_dir) / "standards")
 
 

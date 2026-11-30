@@ -12,6 +12,9 @@
 | 3D-построение, API КОМПАС | [docs/MODEL3D.md](docs/MODEL3D.md), `python tools/inspect_api.py find|show` |
 | Интерфейс | [docs/UI_STYLE.md](docs/UI_STYLE.md) |
 | Проверка на КОМПАС | [docs/VERIFICATION.md](docs/VERIFICATION.md), [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) |
+| **Взять задачу** (что делать дальше) | [docs/tasks/README.md](docs/tasks/README.md): список задач, зависимости, порядок, правила исполнителя |
+| ИИ-агент, MCP, версии моделей | [docs/AI_AND_VERSIONS.md](docs/AI_AND_VERSIONS.md) (решения приняты, спецификации нормативные), задачи серии A |
+| Выпуск, обновление | [docs/RELEASING.md](docs/RELEASING.md), [docs/INSTALL.md](docs/INSTALL.md) (раздел «Обновление»), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 
 Коротко, чего нельзя:
 
@@ -21,4 +24,5 @@
 3. Добавлять зависимости для пользователя, сетевые вызовы во время работы мода, данные и модели АСКОН.
 4. Менять документы пользователя через 3D-слой (он создаёт только свои документы) и закрывать чужие документы.
 
-Перед завершением: `python -m unittest discover -s tests -t .`, `python -m mkga check mods`, обновите документацию.
+Перед завершением: `python -m unittest discover -s tests -t .`, `python -m mkga check mods`, обновите документацию (факт, который вы меняете, ищите во всех документах: `git grep`; документы не должны противоречить друг другу).
+Не пушьте, не ставьте теги и не публикуйте релизы без явной просьбы владельца. Вопросы владельцу не нужны: решения по открытым вопросам приняты и записаны в задачах и в `docs/AI_AND_VERSIONS.md`; пробел или противоречие опишите в PR и выберите вариант, безопасный для файлов пользователя.
