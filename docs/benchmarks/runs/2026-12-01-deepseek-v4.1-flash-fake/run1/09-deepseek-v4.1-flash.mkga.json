@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "name": "Пластина 50x20x4 с пазом 30x6",
+  "params": {
+    "L": 50,
+    "W": 20,
+    "T": 4,
+    "slotL": 30,
+    "slotW": 6
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "plate",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "rect": {
+            "x": "-L/2",
+            "y": "-W/2",
+            "w": "L",
+            "h": "W"
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "plate",
+      "depth": "T"
+    },
+    {
+      "op": "sketch",
+      "id": "slot",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "rect": {
+            "x": "-slotL/2",
+            "y": "-slotW/2",
+            "w": "slotL",
+            "h": "slotW"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "slot",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Пластина 50x20x4 с пазом 30x6",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    },
+    "spec_section": 30,
+    "color": [180, 180, 190]
+  },
+  "expect": {
+    "volume_mm3": "(L*W - slotL*slotW)*T",
+    "volume_tol": 1e-06,
+    "bbox_mm": ["-L/2", "-W/2", 0, "L/2", "W/2", "T"],
+    "bbox_tol_mm": 0.001
+  }
+}

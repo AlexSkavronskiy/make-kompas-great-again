@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "name": "Шайба 16x8,4x1,6; V = pi/4*(D^2 - d^2)*t",
+  "params": {
+    "D": 16,
+    "d": 8.4,
+    "t": 1.6
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "outer",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": 0,
+            "y": 0,
+            "r": "D/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "outer",
+      "depth": "t"
+    },
+    {
+      "op": "sketch",
+      "id": "bore",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": 0,
+            "y": 0,
+            "r": "d/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "bore",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Шайба 16x8,4x1,6",
+    "marking": "",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    },
+    "spec_section": 25,
+    "object_type": "Стандартное изделие",
+    "color": [
+      180,
+      180,
+      190
+    ]
+  },
+  "expect": {
+    "volume_mm3": "pi/4*(D**2 - d**2)*t",
+    "volume_tol": 1e-06,
+    "bbox_mm": [
+      "-D/2",
+      "-D/2",
+      0,
+      "D/2",
+      "D/2",
+      "t"
+    ],
+    "bbox_tol_mm": 0.001
+  }
+}
