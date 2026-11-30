@@ -1,0 +1,10 @@
+{
+  "version": "2.56.1.2",
+  "tag": "v2.56.1.windows.2",
+  "file": "MinGit-2.56.1.2-64-bit.zip",
+  "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip",
+  "size": 52686313,
+  "sha256": "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28",
+  "source": "https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2 (GitHub API asset digest)",
+  "checked": "2026-12-01"
+}
