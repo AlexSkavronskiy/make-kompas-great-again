@@ -1,7 +1,9 @@
 # A04. MCP-сервер, часть 1: протокол и инструменты чтения
 
-**Статус:** не начато. **Нужен КОМПАС:** для ручной проверки и живого теста (автотесты на фейке). **Человек:** ручная проверка подключением клиента (Claude Desktop или VS Code).
+**Статус:** код и тесты на фейке готовы, ожидает живой проверки на КОМПАС и ручной проверки клиентом. **Нужен КОМПАС:** для ручной проверки и живого теста (автотесты на фейке). **Человек:** ручная проверка подключением клиента (Claude Desktop или VS Code).
 **Зависит от:** A03 (инструменты `part_inspect`, `part_image`), A02 (только для `recipe_validate`; можно добавить позже). **Нормативно:** [../AI_AND_VERSIONS.md](../AI_AND_VERSIONS.md), разделы 6.1-6.2.
+
+**Состояние:** сервер, инструменты чтения и настройка клиентов реализованы (`mkga/mcp/server.py`, `tools.py`, `read_tools.py`, `worker.py`, `components.py`, `client_config.py`), тесты на фейке проходят. Осталось: живой прогон с настоящим КОМПАС, подключение настоящего MCP-клиента и проверка `mkga-cli.exe mcp` в собранном exe (smoke-шаг сборки).
 
 ## Контекст
 
@@ -31,7 +33,7 @@ MCP (Model Context Protocol) даёт любому ИИ-клиенту дост�
 
 ## Файлы
 
-`mkga/mcp/__init__.py`, `mkga/mcp/server.py`, `mkga/mcp/tools.py`, `mkga/__main__.py`, `tests/test_mcp.py`, `docs/MCP.md`, `tools/build_exe.py` (smoke), `docs/ROADMAP.md`, `CLAUDE.md`, `CHANGELOG.md`.
+`mkga/mcp/__init__.py`, `mkga/mcp/server.py`, `mkga/mcp/tools.py`, `mkga/mcp/client_config.py`, `mkga/__main__.py`, `tests/test_mcp_server.py`, `tests/test_mcp_read_tools.py`, `tests/test_mcp_client_config.py`, `docs/MCP.md`, `tools/build_exe.py` (smoke), `docs/ROADMAP.md`, `CLAUDE.md`, `CHANGELOG.md`.
 
 ## Критерии готовности
 

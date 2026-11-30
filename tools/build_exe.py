@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -181,6 +182,21 @@ def smoke(folder: Path) -> None:
     r = cli_run("run", "import-check", "--fake-kompas", "--yes")
     assert r.returncode == 0 and "импортировано модулей mkga" in r.stdout, r.stdout + r.stderr
     print("  ✓", r.stdout.strip().splitlines()[-1])
+
+    # MCP-сервер (A04): mkga-cli.exe mcp отвечает по stdio, stdout содержит только протокол
+    requests = "\n".join(json.dumps(m) for m in (
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "kompas_status", "arguments": {}}},
+    )) + "\n"
+    r = subprocess.run([str(cli), "mcp", "--fake-kompas"], input=requests, env=env, capture_output=True,
+                       text=True, encoding="utf-8", cwd=tmp, timeout=60)
+    replies = [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
+    assert r.returncode == 0 and [m.get("id") for m in replies] == [1, 2, 3], r.stdout + r.stderr
+    names = [t["name"] for t in replies[1]["result"]["tools"]]
+    assert "part_inspect" in names and not replies[2]["result"]["isError"], r.stdout
+    print(f"  ✓ MCP-сервер отвечает по stdio (инструментов: {len(names)})")
 
     # окно хаба: запускается и живёт
     proc = subprocess.Popen([str(gui)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
