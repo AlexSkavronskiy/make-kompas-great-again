@@ -125,8 +125,10 @@ class DocumentConsistencyTests(unittest.TestCase):
     def test_decisions_in_the_ai_document_are_not_left_open(self):
         text = read("docs/AI_AND_VERSIONS.md")
         self.assertIn("Решения владельца (приняты", text)
-        for phrase in ("к обсуждению", "нужны от владельца", "Рекомендация:"):
+        for phrase in ("к обсуждению", "нужны от владельца", "Рекомендация:", "Своё простое хранилище", "своё простое хранилище"):
             self.assertNotIn(phrase, text)
+        for phrase in ("git-репозиторий", "MinGit", "Gemini", "DeepSeek", "Qwen", "GigaChat", "api.giga.chat"):
+            self.assertIn(phrase, text, f"в решениях пропало: {phrase}")
         for n in range(2, 11):                                       # каждая задача серии A описана и связана с документом
             files = list((ROOT / "docs" / "tasks").glob(f"A{n:02d}-*.md"))
             self.assertEqual(len(files), 1, f"A{n:02d}")
