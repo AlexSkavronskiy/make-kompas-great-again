@@ -416,7 +416,7 @@ class LiveComponentsTests(unittest.TestCase):
                         self.assertEqual(int(com_iface.get(doc.TopPart, "IColorParam7", "Color")), bgr, f"{std_id} {size} цвет")
                     finally:
                         doc.Close(0)
-        self.assertGreaterEqual(n, 90)
+        self.assertGreaterEqual(n, 200)
 
     def test_slot_hardware_names_follow_the_users_scheme(self):
         r = self.create("tnut-slot", "M5 паз 6")
