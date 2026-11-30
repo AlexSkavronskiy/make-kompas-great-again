@@ -68,6 +68,20 @@ def kit_configs(appdata: str | Path | None = None) -> dict[str, Path]:
     return found
 
 
+def versions_without_config(appdata: str | Path | None = None, programdata: str | Path | None = None) -> list[str]:
+    """Версии КОМПАС, которые установлены (есть папка в ProgramData), но пользовательского `KOMPAS.kit.config` ещё нет.
+
+    У свежей установки (проверено на v25, 30.11.2026) этого файла нет: КОМПАС создаёт его при первом ЗАКРЫТИИ. Пока его нет,
+    пункты в меню добавить нельзя: нужно один раз запустить и закрыть КОМПАС.
+    """
+    base = Path(programdata) if programdata else Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData"))
+    root = base / "ASCON" / "KOMPAS-3D"
+    have = set(kit_configs(appdata))
+    if not root.is_dir():
+        return []
+    return [d.name for d in sorted(root.iterdir()) if d.is_dir() and d.name.isdigit() and d.name not in have]
+
+
 def is_kompas_running() -> bool:
     """Запущен ли KOMPAS.exe (только Windows; на других системах считаем, что нет)."""
     if os.name != "nt":
@@ -151,12 +165,27 @@ def _check_xml(text: str, path: Path) -> None:
 # --- состав пунктов ------------------------------------------------------------------------------------------------
 def default_entries(exe: str | Path, mod_ids: Sequence[tuple[str, str]] = (), mods_dir: str | Path | None = None) -> list[MenuEntry]:
     """Пункт хаба и по пункту на каждый мод (id, название). `exe` это MKGA.exe собранной версии."""
-    exe = str(Path(exe))
-    extra = f'--mods-dir "{mods_dir}" ' if mods_dir else ""
+    exe = os.path.abspath(exe)         # КОМПАС запускает утилиту из своей папки: относительный путь он не найдёт
+    extra = f'--mods-dir "{os.path.abspath(mods_dir)}" ' if mods_dir else ""
     entries = [MenuEntry("MKGA: хаб модов", exe, "", "Каталог модов MKGA: найти, поставить и запустить мод")]
-    for mod_id, name in mod_ids:
-        entries.append(MenuEntry(f"MKGA: {name}", exe, f"{extra}run {mod_id}", f"Мод {mod_id}"))
+    for number, (mod_id, name) in enumerate(mod_ids, start=1):
+        entries.append(MenuEntry(f"MKGA: {name}", distinct_path(exe, number), f"{extra}run {mod_id}", f"Мод {mod_id}"))
     return entries
+
+
+def distinct_path(exe: str, number: int) -> str:
+    r"""Путь к тому же exe, записанный по-другому для пункта номер `number` (0 это сам путь).
+
+    КОМПАС v25 показывает в меню только ОДИН пункт на путь к исполняемому файлу: у остальных с тем же путём (хаб и мод
+    запускаются одним `MKGA.exe`, различаются параметрами) пункт пропадает (проверено на v25.0.5.0, 30.11.2026; v24 показывает
+    все). Windows приводит `...\MKGA\..\MKGA\MKGA.exe` к тому же файлу, а КОМПАС сравнивает пути как строки, поэтому каждому
+    следующему пункту добавляется ещё один заход «вверх и обратно». Запуск такого пункта проверен: параметры доходят.
+    """
+    folder, name = os.path.split(exe)
+    parent = os.path.basename(folder)
+    if number <= 0 or not parent:
+        return exe
+    return os.path.join(folder, *([os.pardir, parent] * number), name)
 
 
 def find_exe(explicit: str | Path | None = None) -> Path | None:

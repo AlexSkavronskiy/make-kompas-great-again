@@ -103,6 +103,8 @@ def _kompas_menu(args, mods_dir) -> int:
                 print("Файл конфигурации КОМПАС не найден.")
             for ver, n in st.items():
                 print(f"КОМПАС {ver}: пунктов MKGA в меню: {n}")
+            for ver in km.versions_without_config():
+                print(f"КОМПАС {ver}: файла настроек ещё нет: запустите КОМПАС и закройте его один раз, затем повторите")
             return 0
         entries: list = []
         if args.action == "add":

@@ -595,6 +595,9 @@ class HubWindow(WindowBase):
         entries: list = []
         try:
             state = km.status()
+            for ver in km.versions_without_config():
+                self.log(f"КОМПАС {ver}: файла настроек ещё нет (свежая установка). Запустите КОМПАС и закройте его один раз, "
+                         "затем повторите: пункты для этой версии добавятся.", tag="muted")
             if not state:
                 self.log("Файл настроек КОМПАС не найден: пункты меню добавить нельзя.", tag="error")
                 return

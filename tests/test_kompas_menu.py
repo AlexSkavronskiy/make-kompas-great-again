@@ -74,6 +74,40 @@ class TextEditing(unittest.TestCase):
         self.assertEqual(e[1].title, "MKGA: Каталог комплектующих")
         self.assertEqual(e[1].params, '--mods-dir "C:\\mods" run components')
 
+    def test_every_entry_gets_its_own_path_string_for_the_same_exe(self):
+        # КОМПАС v25 прячет пункты с одинаковым путём: у мода пункта не было (30.11.2026).
+        import os
+        exe = r"C:\Soft\MKGA\MKGA.exe"
+        e = km.default_entries(exe, [("a", "A"), ("b", "B"), ("c", "C")])
+        paths = [x.path for x in e]
+        self.assertEqual(len(set(p.lower() for p in paths)), 4, paths)                 # все строки разные
+        self.assertEqual(paths[0], exe)                                                # хаб без изменений
+        for p in paths:
+            self.assertEqual(os.path.normpath(p).lower(), os.path.normpath(exe).lower(), p)   # но файл один и тот же
+        self.assertEqual(paths[1], r"C:\Soft\MKGA\..\MKGA\MKGA.exe")
+
+    def test_relative_paths_become_absolute(self):
+        # Регресс 30.11.2026: `--exe build/dist/MKGA/MKGA.exe` записался в конфиг относительным путём, КОМПАС его не нашёл.
+        import os
+        e = km.default_entries(os.path.join("build", "dist", "MKGA", "MKGA.exe"), [("c", "C")], "mods")
+        self.assertTrue(os.path.isabs(e[0].path), e[0].path)
+        self.assertEqual(os.path.normpath(e[0].path), os.path.normpath(e[1].path))   # тот же файл (строки пути разные: см. distinct_path)
+        self.assertTrue(os.path.isabs(e[1].params.split('"')[1]), e[1].params)
+
+    def test_fresh_install_without_user_config_is_reported(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            appdata, programdata = Path(tmp) / "a", Path(tmp) / "p"
+            (programdata / "ASCON" / "KOMPAS-3D" / "25").mkdir(parents=True)
+            (programdata / "ASCON" / "KOMPAS-3D" / "24").mkdir()
+            (programdata / "ASCON" / "KOMPAS-3D" / "notes").mkdir()
+            cfg = appdata / "ASCON" / "KOMPAS-3D" / "24"
+            cfg.mkdir(parents=True)
+            (cfg / "KOMPAS.kit.config").write_bytes(km.encode_config(EMPTY_V25))
+            self.assertEqual(km.versions_without_config(appdata, programdata), ["25"])      # у 24 файл есть, у 25 нет
+            self.assertEqual(km.versions_without_config(appdata, Path(tmp) / "нет"), [])
+
 
 EMPTY_V25 = '<?xml version="1.0" encoding="utf-16" ?>\n<Kit_Config>\n\t<Version>1.0</Version>\n\t<Groups/>\n</Kit_Config>\n'
 NO_UTILITIES = ('<?xml version="1.0" encoding="utf-16" ?>\n<Kit_Config>\n\t<Groups>\n\t\t<Group>\n'
