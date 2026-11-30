@@ -112,9 +112,14 @@ class LiveComponentsTests(unittest.TestCase):
             outs = com_iface.out_doubles(6)
             com_iface.invoke_with_outs(thread, "GetLimitPoints", *outs)
             y1, y2 = outs[1].value, outs[4].value
-            # торец винта y = -(k + l) = -68; резьба b = 28 от самого конца: -68 ... -40
-            self.assertAlmostEqual(min(y1, y2), -68.0, places=3)
+            # торец винта y = -(k + l) = -68; резьба b = 28 от самого конца: -68 ... -40.
+            # Конец резьбы (-40) одинаков на v24 и v25. Начало: v24 сообщает -68.0 (с фаской), v25 -67.0206: резьба
+            # ограничена цилиндрической гранью, фаска на торце (около 1 мм) в границы не входит (проверено 30.11.2026).
             self.assertAlmostEqual(max(y1, y2), -40.0, places=3)
+            if self.k.version[0] >= 25:
+                self.assertAlmostEqual(min(y1, y2), -67.0206, places=3)
+            else:
+                self.assertAlmostEqual(min(y1, y2), -68.0, places=3)
         finally:
             doc.Close(0)
 
