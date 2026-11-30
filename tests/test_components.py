@@ -494,6 +494,8 @@ class BuilderTests(unittest.TestCase):
         r = create_part(self.ctx, self.request())
         info = self.ctx.backups.sessions()[0]
         self.assertEqual(info.operations[0].kind, "create")
+        # Корзина Windows подменяется, как в других тестах: откат создания проверяется на любой ОС.
+        self.ctx.backups.trash = lambda p: p.unlink()
         self.assertTrue(self.ctx.backups.undo(info.id).ok)
         self.assertFalse(r.path.exists())
 

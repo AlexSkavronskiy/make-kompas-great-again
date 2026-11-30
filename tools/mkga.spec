@@ -34,7 +34,7 @@ a = Analysis(
     [str(ROOT / "tools" / "exe_entry.py")],
     pathex=[str(ROOT)],
     binaries=[],
-    datas=[],
+    datas=[(str(ROOT / "docs" / "recipe.schema.json"), "docs")],
     hiddenimports=stdlib + pywin32 + mkga_modules,
     excludes=sorted(_EXCLUDED_STDLIB) + ["PyInstaller"],
     noarchive=False,
