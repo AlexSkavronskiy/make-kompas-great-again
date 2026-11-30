@@ -45,6 +45,8 @@ from ..core.safe_io import BackupStore, SafeIOError
 from ..installer import default_mods_dir
 from ..recipe_cli import RECIPE_SUFFIX, safe_stem
 from ..runner import ModContext
+from ..vcs.git import VcsError
+from ..vcs.repo import CONFIG_PATH, Repo
 from .components import ComponentsUnavailable, load_components
 from .read_tools import _unknown_standard
 from .tools import Tool, ToolEnv, ToolResult, error_result, image_result, text_result
@@ -111,6 +113,25 @@ def _ensure_dir(path: Path) -> list[Path]:
         _cleanup_dirs(created)
         raise _ToolError(f"не удалось создать папку {path}: {e}") from e
     return created
+
+
+def _snapshot_note(path: Path) -> str:
+    """Автоснимок проекта перед заменой файла (A07, шаг 4).
+
+    Снимок делается, только если папка файла это проект MKGA (`.git` и `.mkga/config.json`). Ошибка git
+    (нет git, занятый индекс) запись НЕ блокирует: возвращается строка-примечание для результата.
+    """
+    folder = path.parent
+    if not (folder / CONFIG_PATH).is_file():
+        return ""
+    repo = Repo(folder)
+    if not repo.is_repo():
+        return ""
+    try:
+        repo.snapshot_before(f"ИИ: заменить {path.name}")
+    except (VcsError, OSError) as e:
+        return f"Автоснимок проекта не сделан (запись выполнена): {e}"
+    return ""
 
 
 def _cleanup_dirs(created: list[Path]) -> None:
@@ -357,6 +378,7 @@ def recipe_create(env: ToolEnv, arguments: dict) -> ToolResult:
 
     result = None
     session = None
+    snapshot_note = _snapshot_note(m3d) if replace else ""
     try:
         result = build(recipe, kompas)            # предпросмотр закрыл свой документ: строим заново
         session = env.backups().begin("mcp", f"Создать деталь {stem}")
@@ -383,6 +405,7 @@ def recipe_create(env: ToolEnv, arguments: dict) -> ToolResult:
         f"  деталь: {m3d}",
         f"  рецепт: {recipe_json}",
         *_measure_text(preview),
+        *([snapshot_note] if snapshot_note else []),
         f"Откат: хаб MKGA → «История изменений» или команда `mkga undo {session_id}`.",
     ])
     data = {
@@ -565,6 +588,7 @@ def part_create_from_standard(env: ToolEnv, arguments: dict) -> ToolResult:
         result.log.update(decision="refused", files=[])
         return result
 
+    snapshot_note = _snapshot_note(p.path) if overwrite else ""
     store = env.backups()
     before = {info.id for info in store.sessions()}
     try:
@@ -598,6 +622,8 @@ def part_create_from_standard(env: ToolEnv, arguments: dict) -> ToolResult:
     if preview.bbox_mm is not None:
         lines.append(f"Габарит (x1, y1, z1, x2, y2, z2): {_bbox(preview.bbox_mm)} мм")
     lines.append(f"Построение: {preview.seconds:.1f} с")
+    if snapshot_note:
+        lines.append(snapshot_note)
     lines.append(f"Откат: хаб MKGA → «История изменений» или команда `mkga undo {session_id}`.")
     data = {
         "files": [str(built.path)],

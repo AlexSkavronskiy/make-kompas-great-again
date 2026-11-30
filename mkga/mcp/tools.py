@@ -204,6 +204,12 @@ def all_tools(read_only: bool = False) -> list[Tool]:
         create_tools = None
     if create_tools is not None:
         tools += list(create_tools.TOOLS)
+    try:
+        from . import vcs_tools
+    except ImportError:  # A07 ещё не подключена
+        vcs_tools = None
+    if vcs_tools is not None:
+        tools += list(vcs_tools.TOOLS)
     if read_only or os.environ.get("MKGA_MCP_READONLY") == "1":
         tools = [t for t in tools if not t.writes]
     return tools
