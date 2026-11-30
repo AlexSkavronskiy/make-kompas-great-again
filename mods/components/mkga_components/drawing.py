@@ -675,15 +675,41 @@ def draw_plate_nut2(dims: Mapping[str, float], length: float | None = None) -> D
     return _finish(prims, [plan, side], (("Вид сверху", "вверху"), ("Вид сбоку", "внизу")))
 
 
+def draw_hammer_nut(dims: Mapping[str, float], length: float | None = None) -> Drawing:
+    """Т-гайка «молоток»: профиль (скосы, шейка), вид сверху с отверстием."""
+    from .shapes import _hnut_points
+
+    d, p, l, w, h = (dims[x] for x in ("d", "P", "l", "w", "h"))
+    bore = d - 1.082532 * p
+    gap = 0.22 * max(l, w)
+    text = 0.04 * max(l, w) + 0.3
+    pts = _hnut_points(dims)
+    prims: list = [Poly(tuple((x, y - h / 2.0) for x, y in pts), "#C4C7CB")]
+    prims += [Line(-bore / 2, h / 2, -bore / 2, -h / 2, HIDDEN), Line(bore / 2, h / 2, bore / 2, -h / 2, HIDDEN)]
+    _center_v(prims, 0, h / 2 + gap * 0.5, -h / 2 - gap * 0.5)
+    dim_h(prims, -l / 2, l / 2, h / 2, h / 2 + gap, f"l {num(l)}", text)
+    dim_v(prims, -h / 2, h / 2, l / 2, l / 2 + gap, f"h {num(h)}", text)
+    side = (-l / 2 - gap * 0.6, -h / 2 - gap * 1.2, l / 2 + gap * 2.8, h / 2 + gap * 1.8)
+    cx = side[2] + gap + l / 2
+    prims += _rect(cx - l / 2, -w / 2, cx + l / 2, w / 2) + [Circle(cx, 0.0, bore / 2), Circle(cx, 0.0, d / 2, THIN)]
+    _center_h(prims, cx - l / 2 - gap * 0.5, cx + l / 2 + gap * 0.5, 0.0)
+    _center_v(prims, cx, -w / 2 - gap * 0.5, w / 2 + gap * 0.5)
+    dim_v(prims, -w / 2, w / 2, cx + l / 2, cx + l / 2 + gap, f"w {num(w)}", text)
+    top = (cx - l / 2 - gap * 0.6, -w / 2 - gap * 0.6, cx + l / 2 + gap * 2.4, w / 2 + gap * 0.6)
+    return _finish(prims, [side, top], (("Профиль", "слева"), ("Вид сверху", "справа")))
+
+
 def draw_t_bolt(dims: Mapping[str, float], length: float | None = None) -> Drawing:
+    from .shapes import _tbolt_points
+
     d, hl, hw, hh = (dims[x] for x in ("d", "hl", "hw", "hh"))
+    hb = dims.get("hb", 0.0)
     big_l = float(length or 20.0)
     total = hh + big_l
     gap = 0.12 * max(total, hl)
     text = 0.03 * max(total, hl) + 0.3
-    prims: list = []
-    prims += _rect(-hl / 2, -hh, hl / 2, 0.0)                                   # головка
-    prims += _rect(-d / 2, -hh - big_l, d / 2, -hh)                              # стержень
+    prims: list = [Poly(tuple((u, y - hh) for u, y in _tbolt_points(dims)), "#C4C7CB")]    # верх головки на y = 0
+    prims += _rect(-d / 2, -hh - big_l, d / 2, -hh - hb)                                   # стержень под шейкой
     _center_v(prims, 0.0, gap * 0.4, -total - gap * 0.4)
     dim_h(prims, -hl / 2, hl / 2, 0.0, gap, f"hl {num(hl)}", text)
     dim_v(prims, -hh, 0.0, hl / 2, hl / 2 + gap, f"hh {num(hh)}", text)
@@ -908,7 +934,7 @@ DRAWERS = {"cap_screw": draw_cap_screw, "csk_screw": draw_csk_screw, "button_scr
            "hex_bolt": draw_hex_bolt, "nut_nyloc": draw_nut_nyloc, "set_screw": draw_set_screw, "pin_dowel": draw_pin,
            "cyl_slot_screw": draw_cyl_slot_screw, "csk_slot_screw": draw_csk_slot_screw, "nut_square": draw_nut_square,
            "insert_knurled": draw_insert, "standoff_hex": draw_standoff, "t_nut": draw_t_nut,
-           "romb_nut": draw_romb_nut, "plate_nut2": draw_plate_nut2, "t_bolt": draw_t_bolt,
+           "romb_nut": draw_romb_nut, "hammer_nut": draw_hammer_nut, "plate_nut2": draw_plate_nut2, "t_bolt": draw_t_bolt,
            "pulley": draw_pulley, "lead_screw": draw_lead_screw, "angle_profile": draw_angle_profile, "plate_poly": draw_plate_poly, "angle_bracket": draw_angle_bracket,
            "leveling_foot": draw_leveling_foot, "fitting_male": draw_fitting_male, "fitting_union": draw_fitting_union, "tslot_profile": draw_tslot_profile}
 
@@ -963,7 +989,11 @@ LEGENDS: dict[str, list[tuple[str, str, str]]] = {
     "plate_nut2": [("d", "резьба", "d"), ("P", "шаг резьбы", "P"), ("l", "длина", "l"), ("w", "ширина", "w"),
                    ("s", "шаг отверстий", "s"), ("h", "толщина", "h")],
     "t_bolt": [("d", "резьба", "d"), ("P", "шаг резьбы", "P"), ("hl", "длина головки", "hl"), ("hw", "ширина головки", "hw"),
-               ("hh", "высота головки", "hh"), ("L", "длина стержня", "")],
+               ("hh", "высота тела головки", "hh"), ("hb", "высота шейки", "hb"), ("bw", "ширина шейки", "bw"),
+               ("tp", "скос торца по ширине", "tp"), ("th", "высота скоса", "th"), ("L", "длина стержня", "")],
+    "hammer_nut": [("d", "резьба", "d"), ("P", "шаг резьбы", "P"), ("l", "ширина", "l"), ("w", "глубина вдоль паза", "w"),
+                   ("h", "полная высота", "h"), ("hb", "высота шейки", "hb"), ("bw", "ширина шейки", "bw"),
+                   ("tp", "скос торца по ширине", "tp"), ("th", "высота скоса", "th")],
     "angle_profile": [("a", "полка a", "a"), ("b", "полка b", "b"), ("t", "толщина", "t"), ("L", "длина", "")],
     "plate_poly": [("t", "толщина", "t"), ("hd", "диаметр отверстий", "hd"), ("rc", "радиус скругления углов", "rc")],
     "angle_bracket": [("w", "ширина", "w"), ("a", "полка a", "a"), ("b", "полка b", "b"), ("t", "толщина листа", "t"),

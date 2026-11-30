@@ -1005,26 +1005,112 @@ def _plate2_build(part, dims, length):
     part.thread_all(internal_minor_diameter(dims["d"], dims["P"]) / 2.0)
 
 
-# T-болт (молоток): головка-брусок hl x hw x hh и стержень диаметром d длиной L (length) с резьбой на всю длину.
+# Профиль «молотка» (головки T-гайки и T-болта) в плоскости (u, y): тело высотой hbody шириной l, у дальней грани (y = 0)
+# скошенные углы (скос tp по ширине на высоте th), с противоположной стороны шейка шириной bw высотой hb (она входит в узкую
+# часть паза). hb = 0: шейки нет, остаётся тело со скосами; tp = 0: скоса нет, это прямоугольник.
+def _hammer_points(l, hbody, hb, bw, tp, th):
+    pts = []
+    if tp > 0 and th > 0:
+        pts += [(-l / 2.0 + tp, 0.0), (l / 2.0 - tp, 0.0), (l / 2.0, th)]
+    else:
+        pts += [(-l / 2.0, 0.0), (l / 2.0, 0.0)]
+    pts.append((l / 2.0, hbody))
+    if hb > 0:
+        pts += [(bw / 2.0, hbody), (bw / 2.0, hbody + hb), (-bw / 2.0, hbody + hb), (-bw / 2.0, hbody)]
+    pts.append((-l / 2.0, hbody))
+    if tp > 0 and th > 0:
+        pts.append((-l / 2.0, th))
+    return pts
+
+
+def _hammer_check_profile(dims, hbody, what):
+    l, hb, bw = dims["hl" if what == "bolt" else "l"], dims.get("hb", 0.0), dims.get("bw", 0.0)
+    tp, th = dims.get("tp", 0.0), dims.get("th", 0.0)
+    if min(hb, tp, th) < 0:
+        raise ShapeError("hb, tp, th не могут быть отрицательными")
+    if hb > 0 and not 0 < bw <= l:
+        raise ShapeError("ширина шейки bw должна быть больше нуля и не больше ширины тела")
+    if (tp > 0) != (th > 0):
+        raise ShapeError("скос задаётся парой tp и th (обе больше нуля или обе нули)")
+    if th > hbody + 1e-9 or 2 * tp >= l:
+        raise ShapeError("скос больше тела гайки или головки")
+
+
+# Т-гайка «молоток» для профиля: профиль по ширине l и высоте h (шейка hb, ширина bw, скос tp x th), глубина w вдоль паза,
+# резьбовое отверстие по оси высоты насквозь.
+def _hnut_check(dims, length):
+    _need(dims, ("d", "P", "l", "w", "h"), "Т-гайка")
+    _positive(dims, ("d", "P", "l", "w", "h"))
+    hb = dims.get("hb", 0.0)
+    if hb >= dims["h"]:
+        raise ShapeError("шейка hb выше всей гайки")
+    _hammer_check_profile(dims, dims["h"] - hb, "nut")
+    bore = internal_minor_diameter(dims["d"], dims["P"])
+    narrow = min(dims["w"], dims["l"] - 2 * dims.get("tp", 0.0), dims.get("bw", dims["l"]) if hb > 0 else dims["l"])
+    if bore >= narrow:
+        raise ShapeError("отверстие не помещается в гайку")
+
+
+def _hnut_points(dims):
+    hb = dims.get("hb", 0.0)
+    return _hammer_points(dims["l"], dims["h"] - hb, hb, dims.get("bw", dims["l"]), dims.get("tp", 0.0), dims.get("th", 0.0))
+
+
+def _hnut_volume(dims, length):
+    bore = internal_minor_diameter(dims["d"], dims["P"])
+    return _polygon_area(_hnut_points(dims)) * dims["w"] - math.pi * (bore / 2.0) ** 2 * dims["h"]
+
+
+def _hnut_build(part, dims, length):
+    bore = internal_minor_diameter(dims["d"], dims["P"])
+    with part.sketch("XOY") as sk:
+        sk.polyline(_hnut_points(dims))
+    part.extrude(sk, dims["w"], direction="middle")
+    with part.sketch("XOZ") as hole:
+        hole.circle(0, 0, bore / 2.0)
+    part.cut_extrude(hole, direction="both")
+    part.thread(bore / 2.0)
+
+
+# T-болт (молоток): головка-«молоток» (тело hl x hh с глубиной hw, шейка hb x bw и скос tp x th как у гайки) и стержень
+# диаметром d длиной L (length) с резьбой на всю длину; L считается от нижней грани тела головки (от начала шейки).
+# Без hb, tp, th это прежний брусок.
 def _tbolt_check(dims, length):
     _need(dims, ("d", "P", "hl", "hw", "hh"), "T-болт")
     _positive(dims, ("d", "P", "hl", "hw", "hh"))
+    _hammer_check_profile(dims, dims["hh"], "bolt")
     if dims["d"] > min(dims["hl"], dims["hw"]) + 1e-9:
         raise ShapeError("диаметр стержня больше головки")
+    if dims.get("hb", 0.0) > 0 and dims["d"] > dims["bw"] + 1e-9:
+        raise ShapeError("диаметр стержня больше шейки")
     if length is not None and not length > 0:
         raise ShapeError(f"длина болта должна быть больше нуля, получено {length}")
+    if length is not None and length <= dims.get("hb", 0.0):
+        raise ShapeError("длина болта не больше высоты шейки")
+
+
+def _tbolt_points(dims):
+    """Профиль головки в (u, y): тело y от 0 до hh (дальняя грань вверху), шейка под телом (от 0 вниз), стержень вниз."""
+    hh = dims["hh"]
+    return [(u, hh - y) for u, y in _hammer_points(dims["hl"], hh, dims.get("hb", 0.0), dims.get("bw", dims["hl"]),
+                                                  dims.get("tp", 0.0), dims.get("th", 0.0))]
+
+
+def _polygon_area(points):
+    return abs(_ps.path_area([_ps.Seg("L", p, q) for p, q in zip(points, points[1:] + points[:1])]))
 
 
 def _tbolt_volume(dims, length):
-    return dims["hl"] * dims["hw"] * dims["hh"] + math.pi * (dims["d"] / 2.0) ** 2 * float(length)
+    return (_polygon_area(_tbolt_points(dims)) * dims["hw"]
+            + math.pi * (dims["d"] / 2.0) ** 2 * (float(length) - dims.get("hb", 0.0)))
 
 
 def _tbolt_build(part, dims, length):
-    hh, d, big_l = dims["hh"], dims["d"], float(length)
-    with part.sketch("XOZ") as sk:
-        sk.rect(-dims["hl"] / 2.0, -dims["hw"] / 2.0, dims["hl"], dims["hw"])
-    part.extrude(sk, hh, direction="middle")
-    _revolve_profile(part, [(0.0, -hh / 2.0), (d / 2.0, -hh / 2.0), (d / 2.0, -hh / 2.0 - big_l), (0.0, -hh / 2.0 - big_l)])
+    hb, d, big_l = dims.get("hb", 0.0), dims["d"], float(length)
+    with part.sketch("XOY") as sk:
+        sk.polyline(_tbolt_points(dims))
+    part.extrude(sk, dims["hw"], direction="middle")
+    _revolve_profile(part, [(0.0, -hb), (d / 2.0, -hb), (d / 2.0, -big_l), (0.0, -big_l)])
     part.thread(d / 2.0)
 
 
@@ -1324,6 +1410,8 @@ SHAPES: dict[str, Shape] = {
                           "internal", _standoff_check, _standoff_volume, _standoff_build),
     "t_nut": Shape("t_nut", "Т-гайка для профиля (брусок с резьбовым отверстием)", ("d", "P", "l", "w", "h"), False, "internal",
                    _tnut_check, _tnut_volume, _tnut_build),
+    "hammer_nut": Shape("hammer_nut", "Т-гайка «молоток» для паза профиля (тело со скосами, шейка, резьбовое отверстие)",
+                        ("d", "P", "l", "w", "h"), False, "internal", _hnut_check, _hnut_volume, _hnut_build),
     "fitting_male": Shape("fitting_male", "Пневматический фитинг: прямой штуцер push-in с наружной резьбой",
                           ("dt", "P", "a", "s", "hh", "db", "l", "tube", "ts"), False, "external", _fitting_check,
                           _fitting_volume, _fitting_build),

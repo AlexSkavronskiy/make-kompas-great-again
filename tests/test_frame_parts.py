@@ -161,5 +161,51 @@ class PulleyAndScrewTests(unittest.TestCase):
         self.assertEqual(CAT.standards["lead-screw"].names("Tr8x8(P2)", 220).file_stem, "Винт трапецеидальный Tr8x8(P2) - 220")
 
 
+class HammerTests(unittest.TestCase):
+    NUT = dict(d=5, P=0.8, l=10.0, w=6.0, h=4.5, hb=1.0, bw=6.0, tp=1.6, th=1.8)
+
+    def test_nut_volume_by_hand(self):
+        sh = shapes.SHAPES["hammer_nut"]
+        sh.check(self.NUT, None)
+        body = 10.0 * 3.5 - 2 * 0.5 * 1.6 * 1.8            # прямоугольник тела минус два скоса
+        area = body + 6.0 * 1.0
+        bore = shapes.internal_minor_diameter(5, 0.8)
+        self.assertAlmostEqual(sh.volume(self.NUT, None), area * 6.0 - math.pi * (bore / 2) ** 2 * 4.5, places=6)
+
+    def test_plain_nut_and_bolt_keep_the_old_volume(self):
+        plain = dict(d=5, P=0.8, l=10.0, w=6.0, h=4.5)
+        bore = shapes.internal_minor_diameter(5, 0.8)
+        self.assertAlmostEqual(shapes.SHAPES["hammer_nut"].volume(plain, None), (10 * 6 - math.pi * (bore / 2) ** 2) * 4.5, places=6)
+        bolt = dict(d=8, P=1.25, hl=19.0, hw=10.0, hh=5.7)
+        self.assertAlmostEqual(shapes.SHAPES["t_bolt"].volume(bolt, 25), 19 * 10 * 5.7 + math.pi * 16 * 25, places=6)
+
+    def test_bolt_collar_and_errors(self):
+        sh = shapes.SHAPES["t_bolt"]
+        bolt = dict(d=8, P=1.25, hl=19.0, hw=10.0, hh=5.7, hb=3.0, bw=10.0, tp=3.2, th=3.2)
+        sh.check(bolt, 25)
+        expected = (19 * 5.7 - 3.2 * 3.2 + 10 * 3.0) * 10.0 + math.pi * 16 * (25 - 3.0)
+        self.assertAlmostEqual(sh.volume(bolt, 25), expected, places=6)
+        for change, length in (({"bw": 6.0}, 25), ({"hb": 30.0}, 25), ({"tp": 0.0}, 25), ({"th": 9.0}, 25), ({"hb": 3.0}, 3)):
+            with self.subTest(change=change):
+                with self.assertRaises(shapes.ShapeError):
+                    sh.check({**bolt, **change}, length)
+
+    def test_nut_errors(self):
+        sh = shapes.SHAPES["hammer_nut"]
+        for change in ({"hb": 4.5}, {"bw": 12.0}, {"tp": 5.0}, {"th": 0.0}, {"bw": 3.0}):
+            with self.subTest(change=change):
+                with self.assertRaises(shapes.ShapeError):
+                    sh.check({**self.NUT, **change}, None)
+
+    def test_catalog_nuts_are_hammer_shaped(self):
+        std = CAT.standards["tnut-slot"]
+        self.assertEqual(std.shape, "hammer_nut")
+        for size in std.size_labels:
+            self.assertGreater(std.dims(size)["tp"], 0, size)
+            self.assertGreater(std.dims(size)["hb"], 0, size)
+        for size in CAT.standards["t-bolt"].size_labels:
+            self.assertGreater(CAT.standards["t-bolt"].dims(size)["hb"], 0, size)
+
+
 if __name__ == "__main__":
     unittest.main()
