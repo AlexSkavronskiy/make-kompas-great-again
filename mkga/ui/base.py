@@ -393,7 +393,15 @@ class WindowBase:
         self._closing = True
         try:
             for after_id in self.root.tk.splitlist(self.root.tk.call("after", "info")):
-                self.root.after_cancel(after_id)
+                try:
+                    self.root.after_cancel(after_id)
+                except (TypeError, tk.TclError):
+                    # таймер создан не Python-кодом (Tk, ttk, системный диалог): tkinter 3.13 не умеет его отменять,
+                    # отменяем средствами Tcl; одно такое исключение не должно мешать окну закрыться
+                    try:
+                        self.root.tk.call("after", "cancel", after_id)
+                    except tk.TclError:
+                        pass
             self.root.destroy()
         except tk.TclError:  # окно уже закрыто
             pass
