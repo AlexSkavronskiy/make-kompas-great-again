@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "name": "Пластина 50x20x4 с пазом 30x6; V = (P*W - a*b)*T",
+  "params": {
+    "P": 50,
+    "W": 20,
+    "T": 4,
+    "a": 30,
+    "b": 6
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "outer",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "rect": {
+            "x": "-P/2",
+            "y": "-W/2",
+            "w": "P",
+            "h": "W"
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "outer",
+      "depth": "T"
+    },
+    {
+      "op": "sketch",
+      "id": "slot",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "rect": {
+            "x": "-a/2",
+            "y": "-b/2",
+            "w": "a",
+            "h": "b"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "slot",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Пластина 50x20x4 с пазом 30x6",
+    "marking": "",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    },
+    "spec_section": 30,
+    "color": [
+      180,
+      180,
+      190
+    ]
+  },
+  "expect": {
+    "volume_mm3": "(P*W - a*b)*T",
+    "volume_tol": 1e-06,
+    "bbox_mm": [
+      "-P/2",
+      "-W/2",
+      0,
+      "P/2",
+      "W/2",
+      "T"
+    ],
+    "bbox_tol_mm": 0.001
+  }
+}

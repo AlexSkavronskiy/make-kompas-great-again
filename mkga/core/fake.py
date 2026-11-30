@@ -66,11 +66,14 @@ _OBJECT_NAMES = {          # как на живом v25: имена завися
     C.o3d_axisOZ: "Ось Z",
 }
 
-#: Плоскость эскиза -> индексы координат (x, y, z): первая координата эскиза, вторая, нормаль.
-_PLANE_AXES = {
-    C.o3d_planeXOY: (0, 1, 2),
-    C.o3d_planeXOZ: (0, 2, 1),
-    C.o3d_planeYOZ: (1, 2, 0),
+#: Плоскость эскиза -> (индекс оси 3D, знак) для x эскиза, y эскиза и нормали (прямое направление выдавливания).
+#: Замер на живом v25 (01.12.2026): прямоугольник x 1..11, y 2..22, выдавливание на 3 мм даёт на XOY
+#: (1, 2, 0)-(11, 22, 3), на XOZ (1, 0, -22)-(11, 3, -2), на YOZ (-3, -22, -11)-(0, -2, -1). То есть на XOZ
+#: y эскиза идёт в -Z, а на YOZ x эскиза в -Z, y в -Y и нормаль в -X. Объём от знаков не зависит, габарит зависит.
+_PLANE_MAP = {
+    C.o3d_planeXOY: ((0, 1), (1, 1), (2, 1)),
+    C.o3d_planeXOZ: ((0, 1), (2, -1), (1, 1)),
+    C.o3d_planeYOZ: ((2, -1), (1, -1), (0, -1)),
 }
 
 #: Ось вращения -> индекс координаты вдоль оси.
@@ -508,7 +511,11 @@ class FakeSketch(FakeShape):
         axis = _REVOLVE_AXIS_INDEX.get(axis_code)
         if axis is None:
             return 0.0
-        radial_is_u = axis != 0                # OY и OZ: радиус по координате u эскиза, OX: по v
+        plane = _PLANE_MAP.get(_object_code(self.Plane))
+        if plane is not None and axis in (plane[0][0], plane[1][0]):
+            radial_is_u = plane[0][0] != axis  # ось вдоль y эскиза: радиус по x эскиза, и наоборот
+        else:                                  # ось не в плоскости эскиза: прежнее приближение
+            radial_is_u = axis != 0            # OY и OZ: радиус по координате u эскиза, OX: по v
         moment = 0.0
         for loop in self.loops():
             area, cx, cy = _polygon_centroid(loop)
@@ -724,12 +731,12 @@ class FakePart7:
                 sketch = item.Sketch
                 if not isinstance(sketch, FakeSketch) or sketch.bbox_2d() is None:
                     continue
-                axes = _PLANE_AXES.get(_object_code(sketch.Plane))
+                axes = _PLANE_MAP.get(_object_code(sketch.Plane))
                 if axes is None:
                     continue
-                normal_axis = axes[2]
+                normal_axis, sign = axes[2]
                 area = sketch.area_mm2
-                low, high = _extrusion_offsets(item)
+                low, high = sorted(sign * v for v in _extrusion_offsets(item))
                 if item.OperationResult == 2:            # вырез: уменьшает объём, габарит не меняет
                     if _is_through(item):
                         span = _axis_span(bbox, normal_axis)
@@ -750,7 +757,8 @@ class FakePart7:
                     volume -= part_volume
                 else:
                     volume += part_volume
-                    bbox = _union(bbox, self._revolve_bbox(profile, axis_code))
+                    bbox = _union(bbox, self._revolve_bbox(profile, axis_code,
+                                                           _PLANE_MAP.get(_object_code(profile.Plane))))
             # резьба объём не меняет: как и на живом КОМПАСе
         return max(0.0, volume), bbox
 
@@ -759,20 +767,38 @@ class FakePart7:
         box = sketch.bbox_2d()
         if box is None:
             return None
-        first, second, normal = axes
+        (first, s1), (second, s2), (normal, _sign) = axes      # low/high уже со знаком нормали
         result = [0.0] * 6
-        result[first], result[second] = box[0], box[1]
-        result[first + 3], result[second + 3] = box[2], box[3]
+        result[first], result[first + 3] = sorted((s1 * box[0], s1 * box[2]))
+        result[second], result[second + 3] = sorted((s2 * box[1], s2 * box[3]))
         result[normal], result[normal + 3] = min(low, high), max(low, high)
         return tuple(result)
 
     @staticmethod
-    def _revolve_bbox(sketch: FakeSketch, axis_code: int | None) -> tuple[float, ...] | None:
+    def _revolve_bbox(sketch: FakeSketch, axis_code: int | None,
+                      plane: Sequence | None = None) -> tuple[float, ...] | None:
         """Габарит тела вращения: как у полного оборота (частичное вращение на фейке не уточняется)."""
         axis = _REVOLVE_AXIS_INDEX.get(axis_code)
         box = sketch.bbox_2d()
         if axis is None or box is None:
             return None
+        if plane is not None and axis in (plane[0][0], plane[1][0]):
+            # Углы профиля в 3D (профиль лежит в плоскости эскиза): вдоль оси их диапазон, поперёк радиус.
+            (a1, s1), (a2, s2) = plane[0], plane[1]
+            corners = []
+            for u in (box[0], box[2]):
+                for v in (box[1], box[3]):
+                    point = [0.0, 0.0, 0.0]
+                    point[a1] += s1 * u
+                    point[a2] += s2 * v
+                    corners.append(point)
+            radius = max(abs(c[i]) for c in corners for i in range(3) if i != axis)
+            result = [0.0] * 6
+            result[axis], result[axis + 3] = min(c[axis] for c in corners), max(c[axis] for c in corners)
+            for other in range(3):
+                if other != axis:
+                    result[other], result[other + 3] = -radius, radius
+            return tuple(result)
         u1, v1, u2, v2 = box
         if axis == 1:                    # OY: радиус по u, длина по v
             radius, axial = max(abs(u1), abs(u2)), (v1, v2)

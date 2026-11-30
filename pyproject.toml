@@ -21,3 +21,6 @@ include = ["mkga*"]
 
 [tool.setuptools.data-files]
 "share/mkga" = ["docs/recipe.schema.json"]
+
+[tool.setuptools.package-data]
+"mkga.vcs" = ["git_pin.json"]

@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "name": "Уголок L 30x30x3, длина 50",
+  "params": {
+    "A": 30,
+    "t": 3,
+    "L": 50
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "profile",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "polyline": {
+            "points": [
+              [0, 0],
+              ["A", 0],
+              ["A", "t"],
+              ["t", "t"],
+              ["t", "A"],
+              [0, "A"]
+            ],
+            "closed": true
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "profile",
+      "depth": "L",
+      "direction": "normal"
+    }
+  ],
+  "props": {
+    "title": "Уголок 30x30x3 L=50",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    },
+    "spec_section": 30,
+    "color": [180, 180, 190]
+  },
+  "expect": {
+    "volume_mm3": "(2*A*t - t**2)*L",
+    "volume_tol": 1e-6,
+    "bbox_mm": [0, 0, 0, "A", "A", "L"],
+    "bbox_tol_mm": 0.001
+  }
+}

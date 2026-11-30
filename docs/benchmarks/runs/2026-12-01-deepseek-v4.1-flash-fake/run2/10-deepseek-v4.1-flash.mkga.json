@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "name": "Усечённый конус R10/R5 H20 с отверстием Ø4",
+  "params": {
+    "R1": 10,
+    "R2": 5,
+    "H": 20,
+    "d": 4
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "profile",
+      "plane": "XOZ",
+      "shapes": [
+        {
+          "polyline": {
+            "points": [
+              [0, 0],
+              ["R1", 0],
+              ["R2", "H"],
+              [0, "H"]
+            ],
+            "closed": true
+          }
+        }
+      ]
+    },
+    {
+      "op": "revolve",
+      "sketch": "profile",
+      "axis": "OZ",
+      "angle": 360
+    },
+    {
+      "op": "sketch",
+      "id": "bore",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": 0,
+            "y": 0,
+            "r": "d/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "bore",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Конус усечённый 10x5x20, отв. Ø4",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    },
+    "color": [180, 180, 190]
+  },
+  "expect": {
+    "volume_mm3": "pi*(H*(R1**2 + R1*R2 + R2**2)/3 - (d/2)**2*H)",
+    "volume_tol": 1e-6,
+    "bbox_mm": ["-R1", "-R1", 0, "R1", "R1", "H"],
+    "bbox_tol_mm": 0.001
+  }
+}

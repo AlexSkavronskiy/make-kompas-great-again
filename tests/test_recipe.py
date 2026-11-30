@@ -548,6 +548,49 @@ def _shape_properties(schema, kind):
     return set(next(iter(wrapper.values()))["properties"])
 
 
+class FakePlanesMatchLiveKompasTests(unittest.TestCase):
+    """Регресс 01.12.2026: на XOZ и YOZ фейк клал эскиз не так, как живой v25 (габарит другой, объём тот же).
+
+    Числа ниже сняты на живом КОМПАС v25.0.5.0: прямоугольник x 1..11, y 2..22 и выдавливание на 3 мм;
+    трапеция (0,0)-(8,0)-(5,12)-(0,12) и полный оборот.
+    """
+
+    def setUp(self):
+        from mkga.core.model3d import Part
+        self.Part, self.k = Part, make_fake_kompas()
+
+    def bounds(self, plane, build):
+        from mkga.core.inspect3d import read_bounds
+        with self.Part.new(self.k) as part:
+            with part.sketch(plane) as sketch:
+                build(sketch)
+            return part, read_bounds(part.top)
+
+    def test_extrusion_on_each_plane(self):
+        live = {"XOY": (1, 2, 0, 11, 22, 3), "XOZ": (1, 0, -22, 11, 3, -2), "YOZ": (-3, -22, -11, 0, -2, -1)}
+        for plane, want in live.items():
+            with self.subTest(plane=plane), self.Part.new(self.k) as part:
+                from mkga.core.inspect3d import read_bounds
+                with part.sketch(plane) as sketch:
+                    sketch.rect(1, 2, 10, 20)
+                part.extrude(sketch, 3)
+                self.assertEqual(read_bounds(part.top), tuple(float(v) for v in want))
+
+    def test_revolve_on_each_plane(self):
+        from mkga.core.inspect3d import read_bounds
+        live = {("XOY", "OY"): ((-8, 0, -8, 8, 12, 8), 1621.062),
+                ("XOZ", "OZ"): ((-8, -8, -12, 8, 8, 0), 1621.062),
+                ("YOZ", "OZ"): ((-12, -12, -8, 12, 12, 0), 2714.336),
+                ("YOZ", "OY"): ((-8, -12, -8, 8, 0, 8), 1621.062)}
+        for (plane, axis), (box, volume) in live.items():
+            with self.subTest(plane=plane, axis=axis), self.Part.new(self.k) as part:
+                with part.sketch(plane) as sketch:
+                    sketch.polyline([(0, 0), (8, 0), (5, 12), (0, 12)], closed=True)
+                part.revolve(sketch, axis=axis, angle=360, cut=False)
+                self.assertEqual(read_bounds(part.top), tuple(float(v) for v in box))
+                self.assertAlmostEqual(float(part.volume_mm3), volume, places=2)
+
+
 class ExamplesTests(unittest.TestCase):
     def setUp(self):
         self.files = sorted(RECIPES_DIR.glob("*.mkga.json"))

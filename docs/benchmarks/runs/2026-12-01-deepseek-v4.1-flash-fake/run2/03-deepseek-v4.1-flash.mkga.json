@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "name": "Пластина 60x40x5 с 4 отв. D5",
+  "params": {
+    "L": 60,
+    "W": 40,
+    "T": 5,
+    "d": 5,
+    "e": 6
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "plate",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "rect": {
+            "x": "-L/2",
+            "y": "-W/2",
+            "w": "L",
+            "h": "W"
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "plate",
+      "depth": "T"
+    },
+    {
+      "op": "sketch",
+      "id": "holes",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": "L/2 - e",
+            "y": "W/2 - e",
+            "r": "d/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "-(L/2 - e)",
+            "y": "W/2 - e",
+            "r": "d/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "L/2 - e",
+            "y": "-(W/2 - e)",
+            "r": "d/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "-(L/2 - e)",
+            "y": "-(W/2 - e)",
+            "r": "d/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "holes",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Пластина 60x40x5 с 4 отв. D5",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    },
+    "spec_section": 30,
+    "color": [
+      180,
+      180,
+      190
+    ]
+  },
+  "expect": {
+    "volume_mm3": "L*W*T - 4*pi*(d/2)**2*T",
+    "volume_tol": 1e-06,
+    "bbox_mm": [
+      "-L/2",
+      "-W/2",
+      0,
+      "L/2",
+      "W/2",
+      "T"
+    ],
+    "bbox_tol_mm": 0.001
+  }
+}

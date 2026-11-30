@@ -1,0 +1,219 @@
+{
+  "schema": 1,
+  "fake_kompas": true,
+  "note": "фейковый КОМПАС, не живой прогон",
+  "kompas_version": "24.0.3.0",
+  "tasks_total": 10,
+  "results": [
+    {
+      "task": 1,
+      "model": "deepseek-v4.1-flash",
+      "file": "01-deepseek-v4.1-flash.mkga.json",
+      "status": "ok",
+      "volume_mm3": 5717.69863,
+      "expected_volume_mm3": 5717.69863,
+      "volume_rel_error": 0.0,
+      "extents_mm": [
+        20.0,
+        20.0,
+        20.0
+      ],
+      "expected_extents_mm": [
+        20,
+        20,
+        20
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 2,
+      "model": "deepseek-v4.1-flash",
+      "file": "02-deepseek-v4.1-flash.mkga.json",
+      "status": "ok",
+      "volume_mm3": 233.030777,
+      "expected_volume_mm3": 233.030777,
+      "volume_rel_error": 1.2196547527422172e-16,
+      "extents_mm": [
+        1.6,
+        16.0,
+        16.0
+      ],
+      "expected_extents_mm": [
+        1.6,
+        16,
+        16
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 3,
+      "model": "deepseek-v4.1-flash",
+      "file": "03-deepseek-v4.1-flash.mkga.json",
+      "status": "ok",
+      "volume_mm3": 11607.300918,
+      "expected_volume_mm3": 11607.300918,
+      "volume_rel_error": 1.567107992072342e-16,
+      "extents_mm": [
+        5.0,
+        40.0,
+        60.0
+      ],
+      "expected_extents_mm": [
+        5,
+        40,
+        60
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 4,
+      "model": "deepseek-v4.1-flash",
+      "file": "04-deepseek-v4.1-flash.mkga.json",
+      "status": "ok",
+      "volume_mm3": 624.60327,
+      "expected_volume_mm3": 624.60327,
+      "volume_rel_error": 0.0,
+      "extents_mm": [
+        6.5,
+        13.0,
+        15.011106
+      ],
+      "expected_extents_mm": [
+        6.5,
+        13,
+        15.011107
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 5,
+      "model": "deepseek-v4.1-flash",
+      "file": "05-deepseek-v4.1-flash.mkga.json",
+      "status": "ok",
+      "volume_mm3": 13681.636006,
+      "expected_volume_mm3": 13681.636006,
+      "volume_rel_error": 0.0,
+      "extents_mm": [
+        20.0,
+        20.0,
+        65.0
+      ],
+      "expected_extents_mm": [
+        20,
+        20,
+        65
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 6,
+      "model": "deepseek-v4.1-flash",
+      "file": "06-deepseek-v4.1-flash.mkga.json",
+      "status": "ok",
+      "volume_mm3": 8550.0,
+      "expected_volume_mm3": 8550.0,
+      "volume_rel_error": 0.0,
+      "extents_mm": [
+        30.0,
+        30.0,
+        50.0
+      ],
+      "expected_extents_mm": [
+        30,
+        30,
+        50
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 7,
+      "model": "deepseek-v4.1-flash",
+      "file": "07-deepseek-v4.1-flash.mkga.json",
+      "status": "ok",
+      "volume_mm3": 18749.024957,
+      "expected_volume_mm3": 18749.024957,
+      "volume_rel_error": 0.0,
+      "extents_mm": [
+        8.0,
+        60.0,
+        60.0
+      ],
+      "expected_extents_mm": [
+        8,
+        60,
+        60
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 8,
+      "model": "deepseek-v4.1-flash",
+      "file": "08-deepseek-v4.1-flash.mkga.json",
+      "status": "ok",
+      "volume_mm3": 5111.371247,
+      "expected_volume_mm3": 5111.371247,
+      "volume_rel_error": 0.0,
+      "extents_mm": [
+        20.0,
+        30.0,
+        30.0
+      ],
+      "expected_extents_mm": [
+        20,
+        30,
+        30
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 9,
+      "model": "deepseek-v4.1-flash",
+      "file": "09-deepseek-v4.1-flash.mkga.json",
+      "status": "ok",
+      "volume_mm3": 3280.0,
+      "expected_volume_mm3": 3280.0,
+      "volume_rel_error": 1.38642485026361e-16,
+      "extents_mm": [
+        4.0,
+        20.0,
+        50.0
+      ],
+      "expected_extents_mm": [
+        4,
+        20,
+        50
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 10,
+      "model": "deepseek-v4.1-flash",
+      "file": "10-deepseek-v4.1-flash.mkga.json",
+      "status": "ok",
+      "volume_mm3": 3413.864017,
+      "expected_volume_mm3": 3413.864017,
+      "volume_rel_error": 2.6641210583383573e-16,
+      "extents_mm": [
+        20.0,
+        20.0,
+        20.0
+      ],
+      "expected_extents_mm": [
+        20,
+        20,
+        20
+      ],
+      "extents_ok": true,
+      "error": ""
+    }
+  ]
+}
