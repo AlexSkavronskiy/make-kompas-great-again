@@ -292,6 +292,13 @@ def _stem(text: Any) -> str:
     return safe_stem(name + RECIPE_SUFFIX)
 
 
+def _name_stem(recipe: Recipe) -> str:
+    """Основа имени файлов из `name` рецепта: только часть до «;». После «;» в образцах идёт формула объёма
+    («Втулка 20x6x20; V = pi/4*...»), в имени файла она не нужна."""
+    name = str(recipe.get("name") or "").split(";", 1)[0].strip()
+    return name or "recipe"
+
+
 def _display_name(recipe: Recipe, stem: str) -> str:
     name = recipe.get("name")
     return str(name) if name else stem
@@ -308,7 +315,7 @@ def recipe_preview(env: ToolEnv, arguments: dict) -> ToolResult:
 
     try:
         kompas = env.kompas()               # КОМПАС трогаем только после проверки рецепта
-        preview = _preview(env, kompas, recipe, _stem(recipe.get("name") or "recipe"))
+        preview = _preview(env, kompas, recipe, _stem(_name_stem(recipe)))
     except RecipeError as e:
         return error_result(f"Рецепт не принят: {e}")
 
@@ -327,7 +334,7 @@ def recipe_create(env: ToolEnv, arguments: dict) -> ToolResult:
         recipe = _parse_recipe(arguments.get("recipe"))
         folder = _target_dir(env, arguments.get("folder"))
         replace = bool(arguments.get("replace", False))
-        stem = _stem(arguments.get("file_name") or recipe.get("name") or "recipe")
+        stem = _stem(arguments.get("file_name") or _name_stem(recipe))
         m3d, recipe_json = folder / f"{stem}.m3d", folder / f"{stem}{RECIPE_SUFFIX}"
         canonical = to_text(recipe)          # канонический ИСХОДНЫЙ рецепт (выражения сохраняются)
     except RecipeError as e:

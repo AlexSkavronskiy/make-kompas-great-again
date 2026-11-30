@@ -144,13 +144,16 @@ class LiveInspectTests(unittest.TestCase):
         folder = path.parent
         before = self.k.app7.ActiveDocument                      # активный документ не переключается
         png = folder / "вид.png"
-        render_image(self.k, path, png, fmt="png", dpi=150)
+        # Своя сессия во временном хранилище теста: без неё картинка попала бы в настоящую историю MKGA.
+        with self.store.begin("live-inspect", "картинка PNG") as session:
+            render_image(self.k, path, png, fmt="png", dpi=150, session=session)
         self.assertTrue(png.is_file())
         self.assertGreater(png.stat().st_size, 2000)                     # PNG простой детали ~12 КБ
         self.assertEqual(png.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")     # формат задаёт поле format, а не расширение
 
         jpg = folder / "вид.jpg"
-        render_image(self.k, path, jpg, fmt="jpg")
+        with self.store.begin("live-inspect", "картинка JPG") as session:
+            render_image(self.k, path, jpg, fmt="jpg", session=session)
         self.assertTrue(jpg.is_file())
         self.assertGreater(jpg.stat().st_size, 1000)
         self.assertEqual(jpg.read_bytes()[:2], b"\xff\xd8")              # JPEG: SOI
@@ -164,7 +167,8 @@ class LiveInspectTests(unittest.TestCase):
         doc = self.k.app7.Documents.Open(str(path), False, True)
         try:
             with self.assertRaises(KompasError) as cm:
-                render_image(self.k, path, path.parent / "вид.png")
+                with self.store.begin("live-inspect", "картинка открытого") as session:
+                    render_image(self.k, path, path.parent / "вид.png", session=session)
             self.assertIn("открыт", str(cm.exception).lower())
             self.assertFalse((path.parent / "вид.png").exists())
         finally:
@@ -176,7 +180,8 @@ class LiveInspectTests(unittest.TestCase):
 
         target = Path(tempfile.mkdtemp(dir=self.folder)) / "вид.png"
         with self.assertRaises(KompasError):
-            render_image(self.k, self.folder / "нет-такого-файла.m3d", target)
+            with self.store.begin("live-inspect", "картинка без файла") as session:
+                render_image(self.k, self.folder / "нет-такого-файла.m3d", target, session=session)
         self.assertFalse(target.exists())
         self.assertEqual(self.k.app7.Documents.Count, self.count)
 

@@ -18,13 +18,16 @@
      "bbox_mm": [-10, -10, 0, 10, 10, 20],
      "props": {"title", "marking", "material", "density_g_cm3", "spec_section"},
      "variables": [{"name", "value", "note"}],
-     "tree": [{"kind": "sketch", "name": "Эскиз:1", "plane": "Плоскость XOY"},
+     "tree": [{"kind": "sketch", "name": "Эскиз:1", "plane": "XOY"},
               {"kind": "extrusion", "name": "Элемент выдавливания:1", "sketch": <элемент дерева>,
                "direction": 0, "end_type": 0, "depth_normal": 20.0, "depth_reverse": 0.0, "result": 1}]}
 
 Единицы: длины в мм, масса в граммах, плотность в г/см³. Тип элемента дерева определяется по коллекции, в
 которой он найден (`Sketchs`, `Extrusions`, `Rotateds`, `Cuts`, `Holes3D`, `Chamfers`, `Fillets`): у всех
 элементов `FeatureType` одинаковый (105). Для остальных элементов дерево содержит `{"kind": "other", "name": ...}`.
+Плоскости и оси по умолчанию называются как в рецепте (`XOY`, `XOZ`, `YOZ`, `OX`, `OY`, `OZ`): их имена в
+КОМПАСе зависят от языка («Плоскость XY» на v25), своя плоскость идёт под своим именем. «Начало координат» в
+дерево не входит: это объект по умолчанию, а не шаг построения.
 
 Чужой документ не закрывается. `Documents.Open` вместо `False` может вернуть УЖЕ открытый объект, поэтому
 идентичности документов сравниваются со снимком, сделанным ДО открытия, а скрытый документ закрывается только
@@ -66,6 +69,10 @@ __all__ = ["read_tree", "read_bounds", "read_variables", "summarize", "render_im
 _PLANES = {C.o3d_planeXOY: "XOY", C.o3d_planeXOZ: "XOZ", C.o3d_planeYOZ: "YOZ"}
 _AXES = {C.o3d_axisOX: "OX", C.o3d_axisOY: "OY", C.o3d_axisOZ: "OZ"}
 
+#: Тип объекта «Начало координат» (o3d_pointCS из ksObj3dTypeEnum; в mkga.core.constants его нет, генерация
+#: на v25 добавила бы лишние константы). Проверено на v25: у элемента дерева `ModelObjectType` = 4.
+_O3D_POINT_CS = 4
+
 #: Свойство документа SPCSection (раздел и подраздел спецификации) хранится как XML свойств детали.
 _SPEC_SECTION = re.compile(r'id="SPCSection"[^>]*?\bvalue="(\d+)"', re.S)
 
@@ -94,11 +101,18 @@ def _get(obj, name: str, *args, default=None):
         return default
     try:
         value = getattr(obj, name)
-        return value(*args) if callable(value) else value
+        # Свойство-объект COM (`Plane`, `Sketch`, `Axis`) тоже «вызываемое»: у CDispatch есть __call__ (член по
+        # умолчанию). Вызов такого объекта даёт DISP_E_MEMBERNOTFOUND, и поле молча становилось None (v25, 01.12.2026).
+        return value(*args) if callable(value) and not _is_com_object(value) else value
     except Exception as e:
         if _missing(e):
             return default
         raise
+
+
+def _is_com_object(value) -> bool:
+    """Объект COM (pywin32 CDispatch), а не метод: такой объект нельзя вызывать как свойство с параметром."""
+    return hasattr(value, "_oleobj_")
 
 
 def _as_int(value):
@@ -125,8 +139,34 @@ def _name(obj) -> str | None:
     return str(name) if name else None
 
 
-def _object_name(obj, names: dict):
-    """Имя объекта (плоскости, оси): `Name` либо константа объекта по умолчанию (фейк, заглушки)."""
+def _default_objects(top) -> dict:
+    """`Reference` плоскостей и осей детали по умолчанию -> короткое имя («XOY», «OY»), как в рецепте.
+
+    Имена этих объектов в КОМПАСе зависят от языка и версии («Плоскость XY», «Ось Y» на v25), а `Reference`
+    у объекта по умолчанию и у плоскости эскиза совпадает (проверено на v25, 01.12.2026). Нет `DefaultObject`
+    или `Reference` (заглушки, старые версии): словарь пуст, тогда берётся имя объекта.
+    """
+    refs: dict = {}
+    for const, short in (*_PLANES.items(), *_AXES.items()):
+        try:
+            obj = top.DefaultObject(const)
+        except Exception as e:
+            if _missing(e):
+                return refs
+            raise
+        ref = _get(obj, "Reference", default=None)
+        if ref is not None:
+            refs[ref] = short
+    return refs
+
+
+def _object_name(obj, names: dict, defaults: dict | None = None):
+    """Имя объекта (плоскости, оси): короткое имя объекта по умолчанию («XOY»), иначе `Name` либо константа
+    объекта по умолчанию (фейк, заглушки)."""
+    if defaults:
+        ref = _get(obj, "Reference", default=None)
+        if ref is not None and ref in defaults:
+            return defaults[ref]
     name = _name(obj)
     if name is not None:
         return name
@@ -151,11 +191,11 @@ def _items(top, name: str):
 
 
 # --- параметры элементов дерева --------------------------------------------------------------------
-def _sketch_params(obj) -> dict:
-    return {"plane": _object_name(_get(obj, "Plane", default=None), _PLANES)}
+def _sketch_params(obj, defaults: dict) -> dict:
+    return {"plane": _object_name(_get(obj, "Plane", default=None), _PLANES, defaults)}
 
 
-def _extrusion_params(obj) -> dict:
+def _extrusion_params(obj, defaults: dict) -> dict:
     """Параметры выдавливания (в том числе выреза): глубина и тип по обеим сторонам, результат операции."""
     return {
         "sketch": _name(_get(obj, "Sketch", default=None)),
@@ -167,18 +207,18 @@ def _extrusion_params(obj) -> dict:
     }
 
 
-def _rotated_params(obj) -> dict:
+def _rotated_params(obj, defaults: dict) -> dict:
     """Параметры вращения: профиль (эскиз), ось, направление, угол и результат операции."""
     return {
         "sketch": _name(_get(obj, "Profile", default=None)),
-        "axis": _object_name(_get(obj, "Axis", default=None), _AXES),
+        "axis": _object_name(_get(obj, "Axis", default=None), _AXES, defaults),
         "direction": _as_int(_get(obj, "Direction", default=None)),
         "angle": _as_float(_get(obj, "Angle", True, default=None)),
         "result": _as_int(_get(obj, "OperationResult", default=None)),
     }
 
 
-def _generic_params(obj) -> dict:
+def _generic_params(obj, defaults: dict) -> dict:
     """Вырез, отверстие, фаска, скругление и прочие: общее поле результата (1 тело, 2 вырез)."""
     return {"result": _as_int(_get(obj, "OperationResult", default=None))}
 
@@ -211,7 +251,9 @@ def _tree_order(top) -> list[str] | None:
         raise
     if features is None:
         return None
-    order = [_name(feature) for feature in features]
+    # «Начало координат» (o3d_pointCS) это объект по умолчанию, а не шаг построения: в дерево сводки не идёт.
+    order = [_name(feature) for feature in features
+             if _as_int(_get(feature, "ModelObjectType", default=None)) != _O3D_POINT_CS]
     return [name for name in order if name] or None
 
 
@@ -225,10 +267,11 @@ def read_tree(top) -> list[dict]:
     элементы идут как `{"kind": "other", "name": ...}`.
     """
     items: dict[str, dict] = {}
+    defaults = _default_objects(top)
     for collection, kind, reader in _COLLECTIONS:
         for i, obj in enumerate(_items(top, collection) or ()):
             name = _name(obj) or f"{kind}:{i + 1}"
-            items[name] = {"kind": kind, "name": name, **reader(obj)}
+            items[name] = {"kind": kind, "name": name, **reader(obj, defaults)}
 
     # Ссылки операций на эскизы: имя -> сам элемент дерева.
     for item in items.values():

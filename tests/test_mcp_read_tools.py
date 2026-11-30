@@ -289,6 +289,49 @@ class ComponentsTests(ToolTestCase):
         self.assertTrue((Path(loaded.mod_dir) / "mkga-mod.json").is_file())
         self.assertIn("din-912", loaded.catalog.standards)
 
+    def fake_mod(self, folder: Path, version: str) -> Path:
+        """Папка, похожая на мод: манифест нужной версии и пакет `mkga_components`."""
+        (folder / "mkga_components").mkdir(parents=True)
+        manifest = json.loads((REPO_MOD_DIR / "mkga-mod.json").read_text(encoding="utf-8"))
+        manifest["version"] = version
+        (folder / "mkga-mod.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return folder
+
+    def test_newest_copy_wins_over_an_older_installed_mod(self):
+        # Регресс 01.12.2026: установленный мод старше программы, `catalog_search` падал на подписи load_catalog.
+        mods = self.folder / "mods"
+        self.fake_mod(mods / "components", "0.1.0")
+        with mock.patch.object(components, "default_mods_dir", lambda: mods), \
+                mock.patch.object(components, "_bundled_mod_dir", lambda: None):
+            self.assertEqual(components._find_mod_dir(), REPO_MOD_DIR)
+
+    def test_equal_versions_keep_the_installed_mod(self):
+        mods = self.folder / "mods"
+        version = json.loads((REPO_MOD_DIR / "mkga-mod.json").read_text(encoding="utf-8"))["version"]
+        installed = self.fake_mod(mods / "components", version)
+        with mock.patch.object(components, "default_mods_dir", lambda: mods), \
+                mock.patch.object(components, "_bundled_mod_dir", lambda: None):
+            self.assertEqual(components._find_mod_dir(), installed)
+
+    def test_broken_bundle_does_not_hide_the_repo_mod(self):
+        def broken():
+            raise components.ComponentsUnavailable("битый архив")
+
+        with mock.patch.object(components, "default_mods_dir", lambda: self.folder / "mods"), \
+                mock.patch.object(components, "_bundled_mod_dir", broken):
+            self.assertEqual(components._find_mod_dir(), REPO_MOD_DIR)
+
+    def test_old_load_catalog_without_names_file(self):
+        calls = []
+
+        def load_catalog(builtin_dir, user_dir=None):          # подпись мода до 0.5.0
+            calls.append((builtin_dir, user_dir))
+            return "каталог"
+
+        module = SimpleNamespace(load_catalog=load_catalog)
+        self.assertEqual(components._load_catalog(module, Path("b"), Path("d")), "каталог")
+        self.assertEqual(calls, [(Path("b"), Path("d") / "standards")])
+
 
 # --- проверка пути к детали -------------------------------------------------------------------------
 class CheckedPartPathTests(ToolTestCase):
@@ -301,7 +344,10 @@ class CheckedPartPathTests(ToolTestCase):
         real = self.folder / "Деталь.a3d"
         real.write_bytes(b"fake")
         link = self.folder / "ссылка.m3d"
-        link.symlink_to(real)
+        try:
+            link.symlink_to(real)
+        except OSError as e:          # Windows без режима разработчика и прав администратора (WinError 1314)
+            self.skipTest(f"символическую ссылку создать нельзя: {e}")
         self.assertEqual(read_tools.checked_part_path(str(link)), real.resolve())
 
     def test_relative_path_is_rejected(self):
