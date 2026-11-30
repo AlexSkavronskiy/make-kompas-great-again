@@ -15,7 +15,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from mkga.release_stage import label as stage_label
 from mkga.ui.base import WindowBase
-from mkga.ui.theme import LIGHT, Palette
+from mkga.ui.theme import LIGHT, Palette, screen_size
 
 from . import drawing
 from .builder import BuildError, Request, create_part, plan
@@ -72,7 +72,7 @@ class ComponentsWindow(WindowBase):
 
     # --- построение интерфейса -------------------------------------------------------------------------------
     def _build(self) -> None:
-        t, root = self.theme, self.root
+        t, root = self.theme, self.page      # root здесь: страница окна (WindowBase.page)
         root.columnconfigure(0, weight=1)
         root.rowconfigure(1, weight=1)
 
@@ -115,8 +115,8 @@ class ComponentsWindow(WindowBase):
         search = ttk.Entry(card, textvariable=self.search_var, style="Card.TEntry", width=26)
         search.grid(row=1, column=0, sticky="ew", pady=(t.pad_small, t.pad_small))
         self.search_var.trace_add("write", lambda *_: self._fill_tree())
-        self.tree = ttk.Treeview(card, show="tree", selectmode="browse", height=10)
-        wide = self.root.winfo_screenwidth() >= t.px(1300)       # на узких экранах дерево уже, иначе чертёж сжимается до нуля
+        self.tree = ttk.Treeview(card, show="tree", selectmode="browse", height=5)
+        wide = screen_size(self.root)[0] >= t.px(1500)      # на узких экранах дерево уже, иначе чертёж сжимается до нуля
         self.tree.column("#0", width=t.px(310 if wide else 262), stretch=True)
         self.tree.grid(row=2, column=0, sticky="nsew")
         sb = ttk.Scrollbar(card, orient="vertical", command=self.tree.yview)
@@ -185,7 +185,8 @@ class ComponentsWindow(WindowBase):
         ttk.Label(top, text="Чертёж", style="Card.Heading.TLabel").grid(row=0, column=0, sticky="w")
         self.views_hint = ttk.Label(top, style="Card.Small.Muted.TLabel")
         self.views_hint.grid(row=1, column=0, columnspan=2, sticky="w")
-        self.canvas = tk.Canvas(card, background=self.theme.palette.surface, highlightthickness=0, borderwidth=0)
+        self.canvas = tk.Canvas(card, background=self.theme.palette.surface, highlightthickness=0, borderwidth=0,
+                                width=t.px(320), height=t.px(120))   # запрашиваемый размер мал: чертёж растягивается по месту, а не распирает окно
         self.canvas.grid(row=1, column=0, sticky="nsew", pady=(t.pad_small, 0))
         self.canvas.bind("<Configure>", lambda e: self._schedule_redraw())
         self.legend_frame = ttk.Frame(card, style="CardInner.TFrame", padding=0)
@@ -209,21 +210,19 @@ class ComponentsWindow(WindowBase):
             row=0, column=1, sticky="w", padx=(t.px(4), 0))
         ttk.Label(card, text="Наименование", style="Card.Muted.TLabel").grid(
             row=1, column=0, sticky="w", padx=(0, t.pad), pady=(t.px(4), 0))
-        self.title_entry = ttk.Entry(card, textvariable=self.title_var, style="Card.TEntry")
-        self.title_entry.grid(row=1, column=1, sticky="ew", pady=(t.px(4), 0))
+        title_row = ttk.Frame(card, style="CardInner.TFrame", padding=0)
+        title_row.grid(row=1, column=1, sticky="ew", pady=(t.px(4), 0))
+        title_row.columnconfigure(0, weight=1)
+        self.title_entry = ttk.Entry(title_row, textvariable=self.title_var, style="Card.TEntry")
+        self.title_entry.grid(row=0, column=0, sticky="ew")
+        reset = ttk.Button(title_row, text="Имена по стандарту", style="Card.Ghost.TButton", command=self._reset_names)
+        reset.grid(row=0, column=1, padx=(t.pad_small, 0))
+        self._buttons.append(reset)
         for entry in (self.file_entry, self.title_entry):
             entry.bind("<KeyRelease>", lambda e: self._on_name_edited())
-        ttk.Label(card, text="Раздел спецификации", style="Card.Muted.TLabel").grid(
-            row=2, column=0, sticky="w", padx=(0, t.pad), pady=(t.px(4), 0))
-        section_row = ttk.Frame(card, style="CardInner.TFrame", padding=0)
-        section_row.grid(row=2, column=1, sticky="ew", pady=(t.px(4), 0))
-        ttk.Label(section_row, textvariable=self.section_var, style="Card.TLabel").pack(side="left")
-        reset = ttk.Button(section_row, text="Имена по стандарту", style="Card.Ghost.TButton", command=self._reset_names)
-        reset.pack(side="right")
-        self._buttons.append(reset)
-        ttk.Separator(card, orient="vertical").grid(row=0, column=2, rowspan=3, sticky="ns", padx=t.pad)
+        ttk.Separator(card, orient="vertical").grid(row=0, column=2, rowspan=2, sticky="ns", padx=t.pad)
         right = ttk.Frame(card, style="CardInner.TFrame", padding=0)
-        right.grid(row=0, column=3, rowspan=3, columnspan=2, sticky="nsew")
+        right.grid(row=0, column=3, rowspan=2, columnspan=2, sticky="nsew")
         right.columnconfigure(0, weight=1)
         entry = ttk.Entry(right, textvariable=self.folder_var, style="Card.TEntry")
         entry.grid(row=0, column=0, sticky="ew")
@@ -232,7 +231,11 @@ class ComponentsWindow(WindowBase):
         browse.grid(row=0, column=1, padx=(t.pad_small, 0))
         self._buttons.append(browse)
         ttk.Checkbutton(right, text="Открыть деталь в новой вкладке КОМПАС", variable=self.open_var,
-                        style="Card.TCheckbutton").grid(row=1, column=0, columnspan=2, sticky="w", pady=(t.pad_small, 0))
+                        style="Card.TCheckbutton").grid(row=1, column=0, columnspan=2, sticky="w", pady=(t.px(4), 0))
+        section_row = ttk.Frame(right, style="CardInner.TFrame", padding=0)      # строка в правом блоке, а не третья строка полей
+        section_row.grid(row=2, column=0, columnspan=2, sticky="w", pady=(t.px(2), 0))
+        ttk.Label(section_row, text="Раздел спецификации:", style="Card.Muted.TLabel").pack(side="left", padx=(0, t.pad_small))
+        ttk.Label(section_row, textvariable=self.section_var, style="Card.TLabel").pack(side="left")
         return card
 
     # --- дерево ------------------------------------------------------------------------------------------------
@@ -356,7 +359,8 @@ class ComponentsWindow(WindowBase):
         if std.verified:
             self.std_verified.configure(text="✓ Таблица сверена с оригиналом стандарта", foreground=self.theme.palette.ok)
         else:
-            self.std_verified.configure(text="Таблица не сверена с оригиналом стандарта (размеры из открытых источников)",
+            self.std_verified.configure(text="Таблица не сверена с оригиналом стандарта" if self.theme.compact else
+                                        "Таблица не сверена с оригиналом стандарта (размеры из открытых источников)",
                                         foreground=self.theme.palette.muted)
         labels = std.size_labels
         self.size_box.configure(values=[size_display(x) for x in labels])

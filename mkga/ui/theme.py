@@ -19,6 +19,7 @@ Title.TLabel, Heading.TLabel, Muted.TLabel, PillOk/PillError/PillMuted.TLabel (�
 
 from __future__ import annotations
 
+import os
 import sys
 import tkinter as tk
 from dataclasses import dataclass
@@ -127,6 +128,7 @@ class Theme:
     font_mono: font.Font
     icon_font: str | None             # семейство шрифта значков (Segoe Fluent Icons) или None
     images: list                      # ссылки на PhotoImage (иначе Tk их удалит)
+    compact: bool = False             # маленький экран по высоте: отступы и поля ниже, окнам нужно меньше места
 
     def card(self, parent: tk.Misc, padding: int | None = None, **kw) -> ttk.Frame:
         """Карточка (скруглённая белая панель). Внутри используйте стили Card.*."""
@@ -176,12 +178,48 @@ def style_titlebar(root: tk.Tk, p: Palette) -> None:
         pass
 
 
+FAKE_SCREEN_ENV = "MKGA_FAKE_SCREEN"
+COMPACT_BELOW_PX = 960      # логическая высота экрана, ниже которой включается компактный вид
+
+
+def fake_screen() -> tuple[int, int, float] | None:
+    """Подмена экрана ТОЛЬКО для замера и проверки раскладки: `MKGA_FAKE_SCREEN=1366x768@100` (ширина x высота @ масштаб, %).
+
+    Обычному пользователю не нужна. Размеры окон считаются от подменённого экрана, масштаб шрифтов Tk выравнивается
+    (см. `apply_theme`). Неверное значение молча игнорируется.
+    """
+    raw = os.environ.get(FAKE_SCREEN_ENV, "").strip().lower()
+    if not raw:
+        return None
+    try:
+        size, _, percent = raw.partition("@")
+        w, _, h = size.partition("x")
+        return int(w), int(h), (float(percent) if percent else 100.0) / 100.0
+    except ValueError:
+        return None
+
+
+def screen_size(root: tk.Misc) -> tuple[int, int]:
+    """Размер экрана в физических пикселях (с учётом подмены `MKGA_FAKE_SCREEN`)."""
+    fake = fake_screen()
+    return (fake[0], fake[1]) if fake else (root.winfo_screenwidth(), root.winfo_screenheight())
+
+
 def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
     """Применить стиль MKGA к окну: тема, шрифты, картинки элементов, именованные стили."""
-    scale = root.winfo_fpixels("1i") / 96.0
+    fake = fake_screen()
+    if fake:   # шрифты Tk задаются в пунктах: подгоняем масштаб Tk под подменённый, иначе px и шрифты разойдутся
+        scale = fake[2]
+        root.tk.call("tk", "scaling", scale * 96.0 / 72.0)
+    else:
+        scale = root.winfo_fpixels("1i") / 96.0
 
     def px(n: float) -> int:
         return max(1, round(n * scale))
+
+    # Низкий экран (ноутбук 1366x768 при 100%, 1920x1080 при 125%): отступы и высота полей меньше, иначе окнам
+    # не хватает места. Порог считается в «логических» пикселях, поэтому не зависит от масштаба экрана.
+    compact = screen_size(root)[1] / scale < COMPACT_BELOW_PX
 
     p = palette
     style = ttk.Style(root)
@@ -258,7 +296,7 @@ def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
 
     style.configure(".", background=p.bg, foreground=p.text, font=default, bordercolor=p.border,
                     lightcolor=p.bg, darkcolor=p.bg, troughcolor=p.surface, focuscolor=p.bg)
-    btn_pad = (px(16), px(8))
+    btn_pad = (px(16), px(5) if compact else px(8))
     # Фон САМОГО виджета должен совпадать с фоном родителя, иначе он закрасит скруглённые углы картинки.
     # Для кнопок внутри карточек есть варианты Card.TButton / Card.Primary.TButton / Card.Ghost.TButton.
     for prefix, around in (("", p.bg), ("Card.", p.surface)):
@@ -281,8 +319,8 @@ def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
     for name, element, fg, fnt in (("Nav.TButton", "Mkga.Nav.bg", p.text, default),
                                    ("NavActive.TButton", "Mkga.NavActive.bg", p.accent, heading)):
         button_layout(name, element)
-        style.configure(name, padding=(px(16), px(11)), foreground=fg, background=p.bg, relief="flat",
-                        borderwidth=0, anchor="w", font=fnt)
+        style.configure(name, padding=(px(16), px(8) if compact else px(11)), foreground=fg, background=p.bg,
+                        relief="flat", borderwidth=0, anchor="w", font=fnt)
         style.map(name, foreground=[("disabled", p.disabled_text)])
 
     # Поля ввода
@@ -296,7 +334,7 @@ def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
     for name, suffix in (("TEntry", ""), ("Card.TEntry", ".c")):
         style.layout(name, [("Mkga.Field.bg" + suffix, {"sticky": "nswe", "children": [
             ("Entry.padding", {"sticky": "nswe", "children": [("Entry.textarea", {"sticky": "nswe"})]})]})])
-    style.configure("TEntry", padding=(px(10), px(7)), fieldbackground=p.surface, foreground=p.text,
+    style.configure("TEntry", padding=(px(10), px(4) if compact else px(7)), fieldbackground=p.surface, foreground=p.text,
                     insertcolor=p.text, selectbackground=p.accent, selectforeground=p.on_accent, background=p.bg)
     style.map("TEntry", foreground=[("disabled", p.disabled_text)], fieldbackground=[("disabled", p.disabled_bg)])
     style.configure("Card.TEntry", background=p.surface)
@@ -315,7 +353,7 @@ def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
         style.layout(name, [("Mkga.Field.bg" + suffix, {"sticky": "nswe", "children": [
             ("Mkga.Chevron", {"side": "right", "sticky": "ns"}),
             ("Combobox.padding", {"expand": "1", "sticky": "nswe", "children": [("Combobox.textarea", {"sticky": "nswe"})]})]})])
-    style.configure("TCombobox", padding=(px(10), px(7)), fieldbackground=p.surface, foreground=p.text,
+    style.configure("TCombobox", padding=(px(10), px(4) if compact else px(7)), fieldbackground=p.surface, foreground=p.text,
                     background=p.bg, arrowsize=px(12), selectbackground=p.surface, selectforeground=p.text)
     style.configure("Card.TCombobox", background=p.surface)
     style.map("TCombobox", fieldbackground=[("readonly", p.surface)], foreground=[("disabled", p.disabled_text)],
@@ -499,8 +537,8 @@ def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
                      "TRadiobutton"):
             style.map(prefix + base, background=[(state, around) for state in pinned_states])
 
-    theme = Theme(px=px, pad=px(16), pad_small=px(8), palette=p, font_title=title, font_heading=heading,
-                  font_small=small, font_mono=fixed, icon_font=icon_family, images=images)
+    theme = Theme(px=px, pad=px(12 if compact else 16), pad_small=px(6 if compact else 8), palette=p, font_title=title, font_heading=heading,
+                  font_small=small, font_mono=fixed, icon_font=icon_family, images=images, compact=compact)
     root._mkga_theme = theme  # type: ignore[attr-defined]  # держим картинки живыми
     style_titlebar(root, p)
     return theme

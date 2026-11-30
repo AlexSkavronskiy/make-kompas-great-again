@@ -13,6 +13,8 @@ import statistics
 import time
 from pathlib import Path
 
+from .theme import screen_size
+
 ENV_FLAG = "MKGA_BENCH_RESIZE"
 ENV_STEPS = "MKGA_BENCH_STEPS"
 ENV_SHOTS = "MKGA_BENCH_SHOTS"
@@ -114,7 +116,7 @@ def measure_window(win, name: str, *, steps: int = 24, shots: Path | None = None
     root.update()
     time.sleep(0.3)
     root.update()
-    screen_w, screen_h = root.winfo_screenwidth(), root.winfo_screenheight()
+    screen_w, screen_h = screen_size(root)
     start_w, start_h = root.winfo_width(), root.winfo_height()
     min_w, min_h = root.minsize()
     max_w, max_h = int(screen_w * 0.95), int(screen_h * 0.9)
@@ -135,7 +137,9 @@ def measure_window(win, name: str, *, steps: int = 24, shots: Path | None = None
             if grab(root, target):
                 shot_paths.append(str(target))
     root.geometry(f"{start_w}x{start_h}")
+    req_w, req_h = win.page.winfo_reqwidth(), win.page.winfo_reqheight()
     return {"target": name, "screen": f"{screen_w}x{screen_h}", "dpi_scale": round(win.theme.px(100) / 100, 2),
+            "min_size": f"{min_w}x{min_h}", "req_size": f"{req_w}x{req_h}",
             **summarize(times), "shots": shot_paths}
 
 

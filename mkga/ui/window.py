@@ -39,7 +39,7 @@ class ModWindow(WindowBase):
 
     # --- построение ---------------------------------------------------------------------
     def _build(self, title: str, version: str) -> None:
-        t, root, p = self.theme, self.root, self.theme.palette
+        t, root, p = self.theme, self.page, self.theme.palette      # root здесь: страница окна (WindowBase.page)
         root.columnconfigure(0, weight=1)
         root.rowconfigure(1, weight=1)
 
@@ -84,8 +84,9 @@ class ModWindow(WindowBase):
         ttk.Label(top, text="Что будет сделано с файлами", style="Card.Heading.TLabel").grid(row=0, column=0, sticky="w")
         self._changes_hint = ttk.Label(top, style="Card.Muted.TLabel", text="Нажмите «Предпросмотр», чтобы увидеть")
         self._changes_hint.grid(row=0, column=1, sticky="e")
+        # height: запрашиваемая высота мала, список растягивается по месту (иначе окну мода не хватает низкого экрана)
         self.changes_tree = ttk.Treeview(changes_card, columns=("kind", "name", "folder"), show="headings",
-                                         selectmode="browse")
+                                         selectmode="browse", height=4)
         self.changes_tree.heading("kind", text="ДЕЙСТВИЕ", anchor="w")
         self.changes_tree.heading("name", text="ФАЙЛ", anchor="w")
         self.changes_tree.heading("folder", text="ПАПКА", anchor="w")

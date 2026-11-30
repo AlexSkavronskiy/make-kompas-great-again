@@ -110,7 +110,7 @@ class HubWindow(WindowBase):
 
     # =========================== построение ===========================================================
     def _build(self) -> None:
-        t, root = self.theme, self.root
+        t, root = self.theme, self.page      # root здесь: страница окна (см. WindowBase.page)
         root.columnconfigure(1, weight=1)
         root.rowconfigure(0, weight=1)
         self._build_sidebar()
@@ -133,7 +133,7 @@ class HubWindow(WindowBase):
 
     def _build_sidebar(self) -> None:
         t = self.theme
-        side = ttk.Frame(self.root, padding=t.pad)
+        side = ttk.Frame(self.page, padding=t.pad)
         side.grid(row=0, column=0, sticky="ns")
         side.columnconfigure(0, minsize=t.px(250))
         side.rowconfigure(10, weight=1)

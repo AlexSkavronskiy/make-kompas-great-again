@@ -22,7 +22,7 @@ from typing import Callable
 from ..core.kompas import KompasError, com_thread
 from ..core.safe_io import SafeIOError
 from ..runner import ModContext
-from .theme import ICONS, LIGHT, Palette, apply_theme, enable_dpi_awareness
+from .theme import ICONS, LIGHT, Palette, apply_theme, enable_dpi_awareness, screen_size
 
 _PILL = {"ok": "PillOk.TLabel", "error": "PillError.TLabel", "muted": "PillMuted.TLabel"}
 
@@ -52,13 +52,21 @@ class WindowBase:
         self._set_window_icon()
         # Размер задаётся «как при 96 DPI», но не больше 90% ширины и 82% высоты экрана: внизу остаётся место
         # под панель задач и рамку окна, иначе нижняя полоса уходит за экран.
-        width = min(t.px(size[0]), int(self.root.winfo_screenwidth() * 0.9))
-        height = min(t.px(size[1]), int(self.root.winfo_screenheight() * 0.82))
+        screen_w, screen_h = screen_size(self.root)
+        width = min(t.px(size[0]), int(screen_w * 0.9))
+        height = min(t.px(size[1]), int(screen_h * 0.82))
         # по центру экрана, чуть выше середины: окно не должно уходить за нижний край
-        x = max(0, (self.root.winfo_screenwidth() - width) // 2)
-        y = max(0, (self.root.winfo_screenheight() - height) // 2 - t.px(24))
+        x = max(0, (screen_w - width) // 2)
+        y = max(0, (screen_h - height) // 2 - t.px(24))
         self.root.geometry(f"{width}x{height}+{x}+{y}")
         self.root.minsize(min(t.px(min_size[0]), width), min(t.px(min_size[1]), height))
+        # Всё содержимое окна строится в self.page (не прямо в root): если оно не помещается в экран, страница
+        # кладётся в прокручиваемую область (см. fit_min_size), а не обрезается молча.
+        self.root.columnconfigure(0, weight=1)
+        self.root.rowconfigure(0, weight=1)
+        self.page = ttk.Frame(self.root)
+        self.page.grid(row=0, column=0, sticky="nsew")
+        self._scroll: dict | None = None
 
         self._queue: "queue.Queue[tuple]" = queue.Queue()
         self._busy = 0
@@ -222,17 +230,69 @@ class WindowBase:
 
         Только растёт: меняющееся содержимое (например длинная расшифровка чертежа) не должно прыгать размером окна
         туда-сюда. Не больше 95% ширины и 92% высоты экрана. Если окно уже меньше нужного, оно увеличивается.
+        Если содержимому не хватает даже всего экрана (1024x768, 1280x720), страница кладётся в прокручиваемую
+        область: ничего не обрезается молча, лишнее достаётся прокруткой.
         """
         root = self.root
         root.update_idletasks()
-        need_w = min(root.winfo_reqwidth(), int(root.winfo_screenwidth() * 0.95))
-        need_h = min(root.winfo_reqheight(), int(root.winfo_screenheight() * 0.92))
+        screen_w, screen_h = screen_size(root)
+        cap_w, cap_h = int(screen_w * 0.95), int(screen_h * 0.92)
+        req_w, req_h = self.page.winfo_reqwidth(), self.page.winfo_reqheight()
+        self._set_scrolling(req_w > cap_w or req_h > cap_h)
+        need_w, need_h = min(req_w, cap_w), min(req_h, cap_h)
         cur_w, cur_h = root.minsize()
         min_w, min_h = max(cur_w, need_w), max(cur_h, need_h)
         if (min_w, min_h) != (cur_w, cur_h):
             root.minsize(min_w, min_h)
         if root.winfo_width() > 1 and (root.winfo_width() < min_w or root.winfo_height() < min_h):
             root.geometry(f"{max(root.winfo_width(), min_w)}x{max(root.winfo_height(), min_h)}")
+
+    @property
+    def scrolling(self) -> bool:
+        """Страница лежит в прокручиваемой области (содержимое не поместилось в экран)."""
+        return self._scroll is not None
+
+    def _set_scrolling(self, on: bool) -> None:
+        if on == self.scrolling:
+            return
+        root, page = self.root, self.page
+        if on:
+            canvas = tk.Canvas(root, highlightthickness=0, borderwidth=0, background=self.theme.palette.bg)
+            vbar = ttk.Scrollbar(root, orient="vertical", command=canvas.yview)
+            hbar = ttk.Scrollbar(root, orient="horizontal", command=canvas.xview)
+            canvas.configure(yscrollcommand=vbar.set, xscrollcommand=hbar.set)
+            page.grid_forget()
+            canvas.grid(row=0, column=0, sticky="nsew")
+            vbar.grid(row=0, column=1, sticky="ns")
+            hbar.grid(row=1, column=0, sticky="ew")
+            item = canvas.create_window(0, 0, window=page, anchor="nw")
+            page.lift()
+
+            def resize(_event=None) -> None:
+                # страница не меньше области (растягивается) и не меньше нужного ей (иначе прокрутка)
+                w = max(canvas.winfo_width(), page.winfo_reqwidth())
+                h = max(canvas.winfo_height(), page.winfo_reqheight())
+                canvas.itemconfigure(item, width=w, height=h)
+                canvas.configure(scrollregion=(0, 0, w, h))
+
+            def wheel(event) -> None:
+                if event.widget.winfo_class() in ("Treeview", "Text", "Listbox", "TCombobox"):
+                    return                              # у них своя прокрутка
+                canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+            canvas.bind("<Configure>", resize)
+            page.bind("<Configure>", resize, add="+")
+            wheel_id = root.bind("<MouseWheel>", wheel, add="+")
+            self._scroll = {"canvas": canvas, "vbar": vbar, "hbar": hbar, "item": item, "wheel": wheel_id}
+            resize()
+        else:
+            parts, self._scroll = self._scroll, None
+            parts["canvas"].delete(parts["item"])
+            page.unbind("<Configure>")
+            root.unbind("<MouseWheel>", parts["wheel"])
+            for name in ("canvas", "vbar", "hbar"):
+                parts[name].destroy()
+            page.grid(row=0, column=0, sticky="nsew")
 
     def mainloop(self) -> None:
         from . import bench

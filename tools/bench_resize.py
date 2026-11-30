@@ -107,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         slow = res["p95_ms"] > args.limit_ms
         failed |= slow
-        print(f"{target:11s} экран {res['screen']} масштаб {res['dpi_scale']}: шаг медиана {res['median_ms']} мс, "
+        print(f"{target:11s} экран {res['screen']} масштаб {res['dpi_scale']}: минимум окна {res.get('min_size', '?')}, "
+              f"нужно содержимому {res.get('req_size', '?')}; шаг медиана {res['median_ms']} мс, "
               f"p95 {res['p95_ms']} мс, максимум {res['max_ms']} мс (порог p95 {args.limit_ms:g}) "
               f"{'МЕДЛЕННО' if slow else 'ok'}")
         for shot in res.get("shots", []):

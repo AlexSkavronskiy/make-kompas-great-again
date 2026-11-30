@@ -6,6 +6,7 @@
 import gc
 import json
 import math
+import os
 import sys
 import tempfile
 import time
@@ -920,8 +921,111 @@ class ModuleEntryTests(unittest.TestCase):
                 module.run(ctx)
         (_, catalog_arg), kwargs = run_app.call_args
         self.assertIn("din-912", catalog_arg.standards)
-        self.assertEqual(kwargs["version"], "0.13.2")
+        self.assertEqual(kwargs["version"], "0.13.3")
         self.assertEqual(kwargs["user_dir"], Path(ctx.data_dir) / "standards")
+
+
+# Экраны для проверки раскладки (ширина, высота, масштаб %). Подменяются через MKGA_FAKE_SCREEN (docs/UI_STYLE.md).
+FAKE_SCREENS = {"1366x768@100": True, "1920x1080@100": True, "1920x1080@125": True, "2880x1800@200": True,
+                "1280x720@100": False, "1024x768@100": False}   # True: окно обязано поместиться без прокрутки
+
+
+def card_frames(widget):
+    """Все карточки (Card.TFrame) в дереве виджетов."""
+    for child in widget.winfo_children():
+        if child.winfo_class() == "TFrame" and str(child.cget("style")) == "Card.TFrame":
+            yield child
+        yield from card_frames(child)
+
+
+@unittest.skipUnless(display_available(), "нет дисплея для tkinter")
+class SmallScreenTests(unittest.TestCase):
+    """T04: окно каталога на маленьких экранах: ничего не обрезано, а если не помещается, то есть прокрутка."""
+
+    WORST = ("din-960", "din-916", "roller-plain", "angle-alu", "din-1587", "din-912", "profile-20")   # самые широкие и высокие
+
+    def open_window(self, screen: str, *, everything: bool = False):
+        """Окно на подменённом экране; self.shots: что нужно содержимому у каждого (или у выборки) стандарта."""
+        from mkga_components.ui import ComponentsWindow
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ctx, _ = make_ctx(Path(tmp.name))
+        with mock.patch.dict(os.environ, {"MKGA_FAKE_SCREEN": screen}):
+            win = ComponentsWindow(ctx, catalog(), version="0.1.0", user_dir=Path(tmp.name) / "user", builtin_dir=DATA,
+                                   names_file=Path(tmp.name) / "names.json")
+            self.addCleanup(lambda: (win.close(), gc.collect()))
+            win.root.update()
+            win.fit_min_size()
+            shots = {}
+            ids = sorted(win.catalog.standards)
+            if not everything:      # полный прогон у одного экрана достаточно, у остальных выборка и самые тяжёлые
+                ids = [i for n, i in enumerate(ids) if n % 6 == 0 or i in self.WORST]
+            for std_id in ids:
+                win._select_standard(std_id)
+                win.root.update_idletasks()
+                shots[std_id] = (win.scrolling, win.root.minsize(), win.page.winfo_reqwidth(), win.page.winfo_reqheight())
+            win.root.update()
+            self.shots = shots
+        return win
+
+    def test_fits_without_scrolling_on_the_target_screens(self):
+        for screen, must_fit in FAKE_SCREENS.items():
+            if not must_fit:
+                continue
+            with self.subTest(screen=screen):
+                win = self.open_window(screen, everything=screen == "1366x768@100")
+                win.close()                                   # данные собраны; лишнее окно не должно мешать следующему экрану
+                w, h = (int(x) for x in screen.split("@")[0].split("x"))
+                for std_id, (scrolling, (min_w, min_h), req_w, req_h) in self.shots.items():
+                    self.assertFalse(scrolling, f"{std_id}: нужно {req_w}x{req_h}, экран {screen}")
+                    self.assertLessEqual(req_w, int(w * 0.95), std_id)
+                    self.assertLessEqual(req_h, int(h * 0.92), std_id)
+                    self.assertGreaterEqual((min_w, min_h), (req_w, req_h), std_id)
+
+    def test_cards_are_not_clipped_at_the_minimum_size(self):
+        for screen in ("1366x768@100", "1920x1080@125"):
+            with self.subTest(screen=screen):
+                win = self.open_window(screen)
+                min_w, min_h = win.root.minsize()
+                win.root.geometry(f"{min_w}x{min_h}")
+                for std_id in ("din-912", "profile-20", "din-125-a"):
+                    if std_id in win.catalog.standards:
+                        win._select_standard(std_id)
+                for _ in range(10):
+                    win.root.update()
+                for card in card_frames(win.page):
+                    self.assertGreaterEqual(card.winfo_height(), card.winfo_reqheight(), f"{screen} {card}")
+                    self.assertGreaterEqual(card.winfo_width(), card.winfo_reqwidth(), f"{screen} {card}")
+                win.close()
+
+    def test_scrolls_instead_of_clipping_when_the_screen_is_too_small(self):
+        win = self.open_window("1024x768@100")
+        self.assertTrue(win.scrolling)                       # содержимое шире экрана: прокрутка, а не молчаливое обрезание
+        min_w, min_h = win.root.minsize()
+        self.assertLessEqual(min_w, int(1024 * 0.95))
+        self.assertLessEqual(min_h, int(768 * 0.92))
+        canvas = win._scroll["canvas"]
+        win.root.update()
+        region = [int(float(x)) for x in str(canvas.cget("scrollregion")).split()]
+        self.assertGreaterEqual(region[2], win.page.winfo_reqwidth())      # прокручиваемая область не меньше содержимого
+        self.assertGreaterEqual(region[3], win.page.winfo_reqheight())
+        self.assertEqual(win.page.winfo_width(), max(canvas.winfo_width(), win.page.winfo_reqwidth()))
+        # растянули окно: страница снова занимает всю область, а прокрутка остаётся рабочей
+        win.root.geometry("1000x700")
+        win.root.update()
+        self.assertGreaterEqual(win.page.winfo_height(), win.page.winfo_reqheight())
+        win.close()
+
+    def test_scrolling_turns_off_again_when_the_content_fits(self):
+        win = self.open_window("1024x768@100")
+        self.assertTrue(win.scrolling)
+        with mock.patch.dict(os.environ, {"MKGA_FAKE_SCREEN": "3840x2160@100"}):
+            win.fit_min_size()
+        self.assertFalse(win.scrolling)
+        self.assertIsNone(win._scroll)
+        win.root.update()
+        self.assertTrue(win.page.winfo_ismapped())            # страница вернулась в окно
+        win.close()
 
 
 if __name__ == "__main__":
