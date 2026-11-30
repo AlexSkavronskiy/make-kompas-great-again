@@ -146,6 +146,7 @@ class Standard:
     title_template: str = ""
     material: tuple[str, float] | None = None
     hide_default_variant: bool = False        # первый вариант (например «цинк») в имя детали не пишется
+    subcategory: str = ""                      # подгруппа внутри папки (data/categories.json), пусто: сразу в папке
 
     @property
     def is_renamed(self) -> bool:
@@ -338,8 +339,25 @@ class Standard:
 class Catalog:
     standards: dict[str, Standard] = field(default_factory=dict)
     categories: list[tuple[str, str]] = field(default_factory=list)   # (id, название) в порядке показа
+    subcategories: dict[str, list[tuple[str, str]]] = field(default_factory=dict)   # папка -> [(id, название)] в порядке показа
     problems: list[str] = field(default_factory=list)                 # что не загрузилось и почему
     name_overrides: dict[str, dict[str, str]] = field(default_factory=dict)   # свои имена стандартов (id -> поля)
+
+    def subgroups(self, category: str, standards: list[Standard]) -> list[tuple[str, str, list[Standard]]]:
+        """Разбить стандарты папки по подгруппам: [(id, название, стандарты)] в порядке показа; стандарты без подгруппы
+        возвращаются под id \"\" в конце (показываются прямо в папке). Неизвестная подгруппа показывается под своим id."""
+        order = list(self.subcategories.get(category, []))
+        known = {sid for sid, _ in order}
+        for s in standards:
+            if s.subcategory and s.subcategory not in known:
+                order.append((s.subcategory, s.subcategory))
+                known.add(s.subcategory)
+        out = [(sid, name, [s for s in standards if s.subcategory == sid]) for sid, name in order]
+        out = [item for item in out if item[2]]
+        rest = [s for s in standards if not s.subcategory]
+        if rest:
+            out.append(("", "", rest))
+        return out
 
     def in_category(self, category: str) -> list[Standard]:
         return sorted((s for s in self.standards.values() if s.category == category), key=lambda s: s.number)
@@ -401,6 +419,8 @@ def validate(data: object) -> list[str]:
     for key in ("file_template", "title_template"):
         if key in data and not isinstance(data[key], str):
             errors.append(f"«{key}»: должна быть строка")
+    if "subcategory" in data and not isinstance(data["subcategory"], str):
+        errors.append("«subcategory»: должна быть строка (id подгруппы из categories.json)")
     if shape is not None and shape.has_length and free_range is None:
         if not lengths or not all(isinstance(x, (int, float)) and x > 0 for x in lengths):
             errors.append("«lengths»: нужен ряд положительных длин")
@@ -494,7 +514,7 @@ def _from_data(data: dict, origin: str, path: Path | None) -> Standard:
         variants=variants, variant_label=label, file_template=data.get("file_template", ""),
         title_template=data.get("title_template", ""),
         material=(str(data["material"]["name"]), float(data["material"]["density"])) if data.get("material") else None,
-        hide_default_variant=bool(data.get("hide_default_variant", False)))
+        hide_default_variant=bool(data.get("hide_default_variant", False)), subcategory=str(data.get("subcategory", "")))
 
 
 def load_standard_file(path: Path, origin: str = "builtin") -> Standard:
@@ -562,6 +582,7 @@ def load_catalog(builtin_dir: Path, user_dir: Path | None = None, names_file: Pa
     try:
         for item in json.loads(cats_file.read_text(encoding="utf-8-sig")):
             catalog.categories.append((item["id"], item["name"]))
+            catalog.subcategories[item["id"]] = [(sub["id"], sub["name"]) for sub in item.get("subcategories", [])]
     except (OSError, ValueError, KeyError, TypeError) as e:
         catalog.problems.append(f"categories.json: {e}")
     sources = [(builtin_dir / "standards", "builtin")]

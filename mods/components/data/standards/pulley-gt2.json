@@ -1,6 +1,7 @@
 {
   "id": "pulley-gt2",
   "category": "profiles",
+  "subcategory": "drive",
   "number": "(шаг 2 мм)",
   "aliases": [],
   "kind_name": "Шкив GT2",

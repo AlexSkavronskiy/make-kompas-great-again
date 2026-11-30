@@ -1,6 +1,7 @@
 {
   "id": "din-934",
   "category": "nuts",
+  "subcategory": "hex",
   "number": "DIN 934",
   "aliases": [
     "ISO 4032 (отличается s у M10-M12)",

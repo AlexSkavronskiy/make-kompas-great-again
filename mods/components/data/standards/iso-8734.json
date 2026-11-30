@@ -1,6 +1,7 @@
 {
   "id": "iso-8734",
   "category": "pins",
+  "subcategory": "pins",
   "number": "ISO 8734",
   "aliases": [
     "DIN 6325"

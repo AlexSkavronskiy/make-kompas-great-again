@@ -1,6 +1,7 @@
 {
   "id": "t-bolt",
   "category": "profiles",
+  "subcategory": "slot-hw",
   "number": "(для паза 8, 10)",
   "aliases": [],
   "kind_name": "Т-болт",

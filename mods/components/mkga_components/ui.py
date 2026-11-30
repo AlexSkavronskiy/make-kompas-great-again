@@ -115,7 +115,7 @@ class ComponentsWindow(WindowBase):
         search.grid(row=1, column=0, sticky="ew", pady=(t.pad_small, t.pad_small))
         self.search_var.trace_add("write", lambda *_: self._fill_tree())
         self.tree = ttk.Treeview(card, show="tree", selectmode="browse", height=10)
-        self.tree.column("#0", width=t.px(270), stretch=True)
+        self.tree.column("#0", width=t.px(310), stretch=True)
         self.tree.grid(row=2, column=0, sticky="nsew")
         sb = ttk.Scrollbar(card, orient="vertical", command=self.tree.yview)
         sb.grid(row=2, column=1, sticky="ns")
@@ -260,7 +260,16 @@ class ComponentsWindow(WindowBase):
 
     # --- дерево ---------------------------------------------------------------------------------------------------
     def _open_groups(self) -> set[str]:
-        return {self._group_key(i) for i in self.tree.get_children() if self.tree.item(i, "open")}
+        """Ключи раскрытых групп и подгрупп (у подгруппы ключ «папка/подгруппа»)."""
+        out: set[str] = set()
+        stack = list(self.tree.get_children())
+        while stack:
+            iid = stack.pop()
+            key = self._group_key(iid)
+            if key and self.tree.item(iid, "open"):
+                out.add(key)
+            stack.extend(self.tree.get_children(iid))
+        return out
 
     def _group_key(self, iid: str) -> str:
         for tag in self.tree.item(iid, "tags"):
@@ -297,8 +306,15 @@ class ComponentsWindow(WindowBase):
             if not standards:
                 continue
             node = self.tree.insert("", "end", text=f"{cname}  ({len(standards)})", open=is_open(cid), tags=(f"g:{cid}",))
-            for s in standards:
-                add_standard(node, s)
+            for sid, sname, members in self.catalog.subgroups(cid, standards):
+                if not sid:                                   # без подгруппы: прямо в папке (после подгрупп)
+                    for s in members:
+                        add_standard(node, s)
+                    continue
+                sub = self.tree.insert(node, "end", text=f"{sname}  ({len(members)})", open=is_open(f"{cid}/{sid}"),
+                                       tags=(f"g:{cid}/{sid}",))
+                for s in members:
+                    add_standard(sub, s)
         if self.std is not None:
             self._focus_tree(self.std.id, reveal=bool(query))
 

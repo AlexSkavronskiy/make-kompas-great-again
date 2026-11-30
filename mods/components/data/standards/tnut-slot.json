@@ -1,6 +1,7 @@
 {
   "id": "tnut-slot",
   "category": "profiles",
+  "subcategory": "slot-hw",
   "number": "(для паза 6, 8, 10)",
   "aliases": [],
   "kind_name": "Т-гайка",

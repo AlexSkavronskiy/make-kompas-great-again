@@ -657,6 +657,37 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(all(not w.tree.item(i, "open") for i in w.tree.get_children()))   # выбранный стандарт спрятан в свёрнутой группе
         self.assertTrue(w.tree.selection())                                                # но выделен: параметры показаны
 
+    def test_subgroups_are_nested_collapsed_counted_and_remembered(self):
+        w = self.win
+        top = w.tree.get_children()
+        profiles = next(i for i in top if w._group_key(i) == "profiles")
+        subs = w.tree.get_children(profiles)
+        names = [w.tree.item(i, "text") for i in subs]
+        self.assertTrue(any(n.startswith("Пластины-соединители  (5)") for n in names), names)
+        total = sum(int(w.tree.item(i, "text").rsplit("(", 1)[1].rstrip(")")) for i in subs if w._group_key(i))
+        self.assertEqual(w.tree.item(profiles, "text").rsplit("(", 1)[1].rstrip(")"), str(total))   # в папке сумма подгрупп
+        self.assertTrue(all(not w.tree.item(i, "open") for i in subs))                           # подгруппы тоже свёрнуты
+        plates = next(i for i in subs if w._group_key(i) == "profiles/plates")
+        w.tree.item(profiles, open=True)
+        w.tree.item(plates, open=True)
+        w._toggle_favorite()                                                                       # перестроение дерева
+        self.assertEqual(w._open_groups(), {"profiles", "profiles/plates"})                        # раскрытое осталось раскрытым
+        profiles = next(i for i in w.tree.get_children() if w._group_key(i) == "profiles")       # дерево перестроено: узлы новые
+        plates = next(i for i in w.tree.get_children(profiles) if w._group_key(i) == "profiles/plates")
+        self.assertEqual(len(w.tree.get_children(plates)), 5)
+
+    def test_subgroups_open_on_search_and_hold_matching_standards(self):
+        w = self.win
+        w.search_var.set("Т-болт")
+        self.pump(3)
+        profiles = next(i for i in w.tree.get_children() if w._group_key(i) == "profiles")
+        self.assertTrue(w.tree.item(profiles, "open"))
+        subs = w.tree.get_children(profiles)
+        self.assertEqual([w._group_key(i) for i in subs], ["profiles/slot-hw"])
+        self.assertTrue(w.tree.item(subs[0], "open"))
+        w.search_var.set("")
+        self.pump(3)
+
     def test_profile_window_has_coating_choice_free_length_and_names(self):
         w = self.win
         w._select_standard("din-912")
@@ -765,8 +796,12 @@ class WindowTests(unittest.TestCase):
         w._refresh_preview()
         self.assertEqual(w.file_var.get(), "Болт ISO 4762 - M8 x 40")
         self.assertIn("Имена изменены вами", w.std_aliases.cget("text"))
-        self.assertIn("ISO 4762", [w.tree.item(i, "text") for n in w.tree.get_children() for i in w.tree.get_children(n)][0] +
-                      " ".join(w.tree.item(i, "text") for n in w.tree.get_children() for i in w.tree.get_children(n)))
+        texts, stack = [], list(w.tree.get_children())                     # тексты всех узлов дерева, включая вложенные
+        while stack:
+            iid = stack.pop()
+            texts.append(w.tree.item(iid, "text"))
+            stack.extend(w.tree.get_children(iid))
+        self.assertTrue(any("ISO 4762" in t for t in texts))
         w.save_names("din-912", None)                               # вернуть по умолчанию
         self.assertEqual(w.std.number, "DIN 912")
         self.assertFalse(w.std.is_renamed)
@@ -875,7 +910,7 @@ class ModuleEntryTests(unittest.TestCase):
                 module.run(ctx)
         (_, catalog_arg), kwargs = run_app.call_args
         self.assertIn("din-912", catalog_arg.standards)
-        self.assertEqual(kwargs["version"], "0.12.0")
+        self.assertEqual(kwargs["version"], "0.13.0")
         self.assertEqual(kwargs["user_dir"], Path(ctx.data_dir) / "standards")
 
 
