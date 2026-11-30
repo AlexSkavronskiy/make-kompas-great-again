@@ -45,11 +45,23 @@ jobs:
         run: |
           cd build
           sha256sum MKGA-*-windows.zip | tee SHA256SUMS.txt
+      - name: Release notes from CHANGELOG
+        shell: bash
+        run: |
+          python tools/release_notes.py "${GITHUB_REF_NAME#v}" --out build/RELEASE_NOTES.md
       - name: Create draft release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" --draft --title "MKGA ${GITHUB_REF_NAME}" \
-            --notes "Неофициальный проект, с АСКОН не связан. Установка: docs/INSTALL.md. Контрольные суммы: SHA256SUMS.txt. Проверено на КОМПАС-3D v24 и v25 (полные версии); подробности и ограничения в CHANGELOG.md." \
-            build/MKGA-*-windows.zip build/SHA256SUMS.txt
+          gh release create "${GITHUB_REF_NAME}" --draft --title "MKGA ${GITHUB_REF_NAME}"             --notes-file build/RELEASE_NOTES.md             build/MKGA-*-windows.zip build/SHA256SUMS.txt
+      - name: Check that the release has both files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # черновик не находится запросом «релиз по тегу», поэтому смотрим общий список релизов
+          names=$(gh api "repos/${GITHUB_REPOSITORY}/releases" --jq ".[] | select(.tag_name==\"${GITHUB_REF_NAME}\") | .assets[].name")
+          echo "$names"
+          echo "$names" | grep -q '^MKGA-.*-windows\.zip$' || { echo "::error::В релизе нет MKGA-<версия>-windows.zip"; exit 1; }
+          echo "$names" | grep -qx 'SHA256SUMS.txt' || { echo "::error::В релизе нет SHA256SUMS.txt"; exit 1; }
