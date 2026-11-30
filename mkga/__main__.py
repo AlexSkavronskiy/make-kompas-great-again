@@ -8,7 +8,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import __version__
+from . import __version__, inspect_cli, recipe_cli
 from .console import ensure_utf8_output
 from .core.kompas import KompasError
 from .core.safe_io import BackupStore, SafeIOError
@@ -216,6 +216,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--exe", help="путь к MKGA.exe (для собранной версии берётся сам, из исходников нужен)")
     s.add_argument("--kompas-version", action="append", help="только эта версия КОМПАС (например 24); можно повторять")
     s.add_argument("--dry-run", action="store_true", help="показать, что изменится, ничего не записывая")
+    recipe_cli.register(sub)
+    inspect_cli.register(sub)
+    from .mcp import client_config as mcp_client_config, confirm as mcp_confirm, server as mcp_server
+    mcp_server.register(sub)
+    mcp_confirm.register(sub)
+    mcp_client_config.register(sub)
     sub.add_parser("gui", help="окно хаба")
     return p
 
@@ -225,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     mods_dir = args.mods_dir or default_mods_dir()
     try:
+        if hasattr(args, "func"):
+            return args.func(args)
         if args.cmd == "search":
             entries = search(load_registry(registry_source(args.registry)), " ".join(args.query))
             if not entries:

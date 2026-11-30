@@ -18,3 +18,6 @@ mkga = "mkga.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["mkga*"]
+
+[tool.setuptools.data-files]
+"share/mkga" = ["docs/recipe.schema.json"]

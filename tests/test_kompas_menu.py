@@ -69,22 +69,29 @@ class TextEditing(unittest.TestCase):
             km.apply_entries("<Kit_Config></Kit_Config>", ENTRIES)
 
     def test_default_entries(self):
-        e = km.default_entries(r"C:\x\MKGA.exe", [("components", "Каталог комплектующих")], r"C:\mods")
+        # Абсолютные пути текущей ОС: на Windows это те же C:\..., а на Linux abspath не делает из «C:\» мусор.
+        import os
+        import tempfile
+        exe = os.path.join(tempfile.gettempdir(), "MKGA", "MKGA.exe")
+        mods = os.path.join(tempfile.gettempdir(), "mods")
+        e = km.default_entries(exe, [("components", "Каталог комплектующих")], mods)
         self.assertEqual(e[0].params, "")
         self.assertEqual(e[1].title, "MKGA: Каталог комплектующих")
-        self.assertEqual(e[1].params, '--mods-dir "C:\\mods" run components')
+        self.assertEqual(e[1].params, f'--mods-dir "{mods}" run components')
 
     def test_every_entry_gets_its_own_path_string_for_the_same_exe(self):
         # КОМПАС v25 прячет пункты с одинаковым путём: у мода пункта не было (30.11.2026).
         import os
-        exe = r"C:\Soft\MKGA\MKGA.exe"
+        import tempfile
+        folder = os.path.join(tempfile.gettempdir(), "Soft", "MKGA")
+        exe = os.path.join(folder, "MKGA.exe")
         e = km.default_entries(exe, [("a", "A"), ("b", "B"), ("c", "C")])
         paths = [x.path for x in e]
         self.assertEqual(len(set(p.lower() for p in paths)), 4, paths)                 # все строки разные
         self.assertEqual(paths[0], exe)                                                # хаб без изменений
         for p in paths:
             self.assertEqual(os.path.normpath(p).lower(), os.path.normpath(exe).lower(), p)   # но файл один и тот же
-        self.assertEqual(paths[1], r"C:\Soft\MKGA\..\MKGA\MKGA.exe")
+        self.assertEqual(paths[1], os.path.join(folder, os.pardir, "MKGA", "MKGA.exe"))
 
     def test_relative_paths_become_absolute(self):
         # Регресс 30.11.2026: `--exe build/dist/MKGA/MKGA.exe` записался в конфиг относительным путём, КОМПАС его не нашёл.

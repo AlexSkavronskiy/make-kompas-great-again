@@ -171,7 +171,12 @@ class Part:
     @classmethod
     def new(cls, kompas: Kompas, visible: bool = False) -> "Part":
         """Создать НОВЫЙ пустой документ-деталь (по умолчанию скрытый)."""
-        return cls(kompas, kompas.new_document(C.ksDocumentPart, visible), owned=True)
+        doc = kompas.new_document(C.ksDocumentPart, visible)
+        try:
+            return cls(kompas, doc, owned=True)
+        except BaseException:
+            kompas.close_document(doc)
+            raise
 
     def __enter__(self) -> "Part":
         return self

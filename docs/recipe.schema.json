@@ -1,0 +1,758 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Plovvv/make-kompas-great-again/main/docs/recipe.schema.json",
+  "title": "Рецепт детали MKGA (*.mkga.json), схема 1",
+  "description": "Текстовое описание построения детали: параметры, операции, свойства и ожидаемый результат. Единицы: длины мм, углы градусы, плотность г/см3. Нормативно: docs/AI_AND_VERSIONS.md, раздел 4.1. Любое числовое поле это число или строка-выражение над params (арифметика, pi, функции; вычисляется разбором AST, не eval); после вычисления значение проверяется по тем же правилам, что и литерал, поэтому выражение не обходит пределы. Целые поля (sides, face_index, spec_section, компоненты color) тоже принимают строку-выражение, а результат должен быть целым. Неизвестные ключи на любом уровне отвергаются. Лимиты: не более 200 операций, 50 фигур в эскизе, 50 параметров, |значение| не больше 10000 для размеров и координат габарита (sides и face_index тоже не больше 10000), длина выражения не больше 200 символов; объём и его допуск этим пределом не ограничены. Схема 1 это единственная поддерживаемая версия: другая версия отвергается. Образцы: docs/recipes/*.mkga.json.",
+  "$comment": "Проверка соответствия образцов этой схеме выполняется без пакета jsonschema (см. docs/tasks/A02-recipe-format-and-executor.md).",
+  "type": "object",
+  "required": ["schema", "ops"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": 1,
+      "description": "Версия формата. Поддерживается только 1."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Название рецепта. У образцов в name повторена формула объёма (в JSON нет комментариев), а сама формула записана в expect.volume_mm3. Имя файлов при создании по умолчанию берётся из части name до «;»."
+    },
+    "params": {
+      "$ref": "#/$defs/params"
+    },
+    "ops": {
+      "$ref": "#/$defs/ops"
+    },
+    "props": {
+      "$ref": "#/$defs/props"
+    },
+    "expect": {
+      "$ref": "#/$defs/expect"
+    }
+  },
+  "$defs": {
+    "expression": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Строка-выражение над params. Разрешены числа, имена из params, операции + - * / **, скобки, унарный минус, pi и функции sqrt sin cos tan asin acos atan min max abs round (углы тригонометрии в градусах). Вычисляется разбором AST, не eval; NaN и бесконечность недопустимы. Результат проверяется по правилам поля (пределы, знак, целость) так же, как числовой литерал."
+    },
+    "expr": {
+      "description": "Число или строка-выражение над params; |значение| не больше 10000.",
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        {
+          "$ref": "#/$defs/expression"
+        }
+      ]
+    },
+    "positive": {
+      "description": "Число или выражение, значение которого больше нуля (радиус, глубина, толщина); не больше 10000.",
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 10000
+        },
+        {
+          "$ref": "#/$defs/expression"
+        }
+      ]
+    },
+    "volume": {
+      "description": "Число или выражение для объёма, мм3, больше нуля. У образцов задаётся формулой над params, а не округлённым числом, чтобы объём пересчитывался при изменении размеров. Объём не длина детали, поэтому предел |значение| <= 10000 к нему не относится.",
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        {
+          "$ref": "#/$defs/expression"
+        }
+      ]
+    },
+    "coordinate": {
+      "description": "Число или выражение для координаты габарита, мм: -10000 <= значение <= 10000, как у любой длины. Координаты могут быть отрицательными.",
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        {
+          "$ref": "#/$defs/expression"
+        }
+      ]
+    },
+    "angle": {
+      "description": "Угол в градусах: число или выражение, 0 < значение <= 360.",
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 360
+        },
+        {
+          "$ref": "#/$defs/expression"
+        }
+      ]
+    },
+    "sides": {
+      "description": "Число сторон правильного многоугольника: целое число (числовой литерал обязан быть целым точно) либо выражение, результат которого отличается от целого не больше чем на 1e-9; 3 <= значение <= 10000.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 10000
+        },
+        {
+          "$ref": "#/$defs/expression"
+        }
+      ]
+    },
+    "face_index": {
+      "description": "Номер цилиндрической грани: целое число (числовой литерал обязан быть целым точно) либо выражение, результат которого отличается от целого не больше чем на 1e-9; 0 <= значение <= 10000.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        {
+          "$ref": "#/$defs/expression"
+        }
+      ]
+    },
+    "spec_section": {
+      "description": "Раздел спецификации: целое 25 или 30 (числовой литерал обязан быть целым точно) либо выражение, результат которого отличается от 25 или 30 не больше чем на 1e-9.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "enum": [25, 30]
+        },
+        {
+          "$ref": "#/$defs/expression"
+        }
+      ]
+    },
+    "color_component": {
+      "description": "Компонента цвета: целое число 0..255 (числовой литерал обязан быть целым точно) либо выражение, результат которого отличается от целого не больше чем на 1e-9.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "$ref": "#/$defs/expression"
+        }
+      ]
+    },
+    "density": {
+      "description": "Плотность г/см3: число или выражение, 0 < значение <= 30.",
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 30
+        },
+        {
+          "$ref": "#/$defs/expression"
+        }
+      ]
+    },
+    "volume_tol": {
+      "description": "Относительный допуск объёма: число или выражение, 0 < значение <= 1.",
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        {
+          "$ref": "#/$defs/expression"
+        }
+      ]
+    },
+    "bbox_tol": {
+      "description": "Абсолютный допуск габарита, мм: число или выражение, 0 < значение <= 100.",
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        {
+          "$ref": "#/$defs/expression"
+        }
+      ]
+    },
+    "point2": {
+      "description": "Точка эскиза [x, y].",
+      "type": "array",
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/expr"
+        },
+        {
+          "$ref": "#/$defs/expr"
+        }
+      ],
+      "items": false,
+      "minItems": 2
+    },
+    "point3": {
+      "description": "Точка в пространстве [x, y, z].",
+      "type": "array",
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/expr"
+        },
+        {
+          "$ref": "#/$defs/expr"
+        },
+        {
+          "$ref": "#/$defs/expr"
+        }
+      ],
+      "items": false,
+      "minItems": 3
+    },
+    "plane": {
+      "type": "string",
+      "enum": ["XOY", "XOZ", "YOZ"],
+      "description": "Плоскость эскиза. Нормаль XOY это +Z, XOZ это +Y, YOZ это +X (так же, как в mkga.core.model3d)."
+    },
+    "direction": {
+      "type": "string",
+      "enum": ["normal", "reverse", "both", "middle"],
+      "default": "normal",
+      "description": "Направление выдавливания или выреза относительно нормали плоскости эскиза: normal по нормали, reverse против, both в обе стороны (depth и depth2), middle симметрично (depth это общая толщина, depth2 не используется)."
+    },
+    "axis": {
+      "type": "string",
+      "enum": ["OX", "OY", "OZ"],
+      "default": "OY",
+      "description": "Ось вращения. Профиль должен лежать по одну сторону от оси."
+    },
+    "params": {
+      "type": "object",
+      "maxProperties": 50,
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,49}$",
+        "not": {
+          "enum": ["pi", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "min", "max", "abs", "round"]
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/expr"
+      },
+      "description": "Параметры детали: имена (латиница) и числовые значения или выражения. Имена pi и функций заняты."
+    },
+    "ops": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/op"
+      },
+      "description": "Операции построения. Выполняются по порядку; первая добавляющая операция создаёт основание, следующие приклеиваются. Вырезать можно только после основания."
+    },
+    "op": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/op_sketch"
+        },
+        {
+          "$ref": "#/$defs/op_extrude"
+        },
+        {
+          "$ref": "#/$defs/op_cut_extrude"
+        },
+        {
+          "$ref": "#/$defs/op_revolve"
+        },
+        {
+          "$ref": "#/$defs/op_thread"
+        }
+      ]
+    },
+    "op_sketch": {
+      "type": "object",
+      "required": ["op", "id", "plane", "shapes"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "sketch"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+          "description": "Идентификатор эскиза, уникальный в рецепте. Операции ссылаются на него полем sketch и только на ранее объявленный эскиз."
+        },
+        "plane": {
+          "$ref": "#/$defs/plane"
+        },
+        "shapes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/shape"
+          },
+          "description": "Фигуры эскиза. У каждой ровно один ключ: circle, line, arc, polyline, rect или polygon."
+        }
+      }
+    },
+    "shape": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/shape_circle"
+        },
+        {
+          "$ref": "#/$defs/shape_line"
+        },
+        {
+          "$ref": "#/$defs/shape_arc"
+        },
+        {
+          "$ref": "#/$defs/shape_polyline"
+        },
+        {
+          "$ref": "#/$defs/shape_rect"
+        },
+        {
+          "$ref": "#/$defs/shape_polygon"
+        }
+      ]
+    },
+    "shape_circle": {
+      "type": "object",
+      "required": ["circle"],
+      "additionalProperties": false,
+      "properties": {
+        "circle": {
+          "type": "object",
+          "required": ["x", "y", "r"],
+          "additionalProperties": false,
+          "properties": {
+            "x": {
+              "$ref": "#/$defs/expr"
+            },
+            "y": {
+              "$ref": "#/$defs/expr"
+            },
+            "r": {
+              "$ref": "#/$defs/positive"
+            }
+          }
+        }
+      }
+    },
+    "shape_line": {
+      "type": "object",
+      "required": ["line"],
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "type": "object",
+          "required": ["x1", "y1", "x2", "y2"],
+          "additionalProperties": false,
+          "properties": {
+            "x1": {
+              "$ref": "#/$defs/expr"
+            },
+            "y1": {
+              "$ref": "#/$defs/expr"
+            },
+            "x2": {
+              "$ref": "#/$defs/expr"
+            },
+            "y2": {
+              "$ref": "#/$defs/expr"
+            }
+          },
+          "description": "Отрезок; начало и конец не должны совпадать."
+        }
+      }
+    },
+    "shape_arc": {
+      "type": "object",
+      "required": ["arc"],
+      "additionalProperties": false,
+      "properties": {
+        "arc": {
+          "type": "object",
+          "required": ["cx", "cy", "r", "start_deg", "end_deg"],
+          "additionalProperties": false,
+          "properties": {
+            "cx": {
+              "$ref": "#/$defs/expr"
+            },
+            "cy": {
+              "$ref": "#/$defs/expr"
+            },
+            "r": {
+              "$ref": "#/$defs/positive"
+            },
+            "start_deg": {
+              "$ref": "#/$defs/expr"
+            },
+            "end_deg": {
+              "$ref": "#/$defs/expr"
+            }
+          },
+          "description": "Дуга против часовой стрелки от start_deg к end_deg; углы не должны совпадать."
+        }
+      }
+    },
+    "shape_polyline": {
+      "type": "object",
+      "required": ["polyline"],
+      "additionalProperties": false,
+      "properties": {
+        "polyline": {
+          "type": "object",
+          "required": ["points"],
+          "additionalProperties": false,
+          "properties": {
+            "points": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/point2"
+              },
+              "description": "Точки ломаной. При closed = true (по умолчанию) контур замыкается отрезком от последней точки к первой и требует не меньше трёх точек; при closed = false достаточно двух."
+            },
+            "closed": {
+              "type": "boolean",
+              "default": true,
+              "description": "Замкнут ли контур: true по умолчанию."
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "required": ["closed"],
+                "properties": {
+                  "closed": {
+                    "const": false
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "points": {
+                    "minItems": 2
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "points": {
+                    "minItems": 3
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "shape_rect": {
+      "type": "object",
+      "required": ["rect"],
+      "additionalProperties": false,
+      "properties": {
+        "rect": {
+          "type": "object",
+          "required": ["x", "y", "w", "h"],
+          "additionalProperties": false,
+          "properties": {
+            "x": {
+              "$ref": "#/$defs/expr"
+            },
+            "y": {
+              "$ref": "#/$defs/expr"
+            },
+            "w": {
+              "$ref": "#/$defs/positive"
+            },
+            "h": {
+              "$ref": "#/$defs/positive"
+            }
+          },
+          "description": "Прямоугольник: (x, y) это левый нижний угол."
+        }
+      }
+    },
+    "shape_polygon": {
+      "type": "object",
+      "required": ["polygon"],
+      "additionalProperties": false,
+      "properties": {
+        "polygon": {
+          "type": "object",
+          "required": ["sides"],
+          "additionalProperties": false,
+          "properties": {
+            "sides": {
+              "$ref": "#/$defs/sides"
+            },
+            "cx": {
+              "$ref": "#/$defs/expr",
+              "default": 0
+            },
+            "cy": {
+              "$ref": "#/$defs/expr",
+              "default": 0
+            },
+            "circumradius": {
+              "$ref": "#/$defs/positive",
+              "description": "Радиус описанной окружности (до вершин)."
+            },
+            "across_flats": {
+              "$ref": "#/$defs/positive",
+              "description": "Размер «под ключ»: расстояние между противоположными гранями."
+            },
+            "angle_deg": {
+              "$ref": "#/$defs/expr",
+              "default": 0,
+              "description": "Поворот многоугольника в градусах. При 0 первая вершина на оси +X (у шестигранника «под ключ» размер тогда идёт по Y)."
+            }
+          },
+          "oneOf": [
+            {
+              "required": ["circumradius"]
+            },
+            {
+              "required": ["across_flats"]
+            }
+          ],
+          "description": "Правильный многоугольник: задайте ровно одно из circumradius и across_flats."
+        }
+      }
+    },
+    "op_extrude": {
+      "type": "object",
+      "required": ["op", "sketch", "depth"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "extrude"
+        },
+        "sketch": {
+          "type": "string",
+          "description": "Идентификатор ранее объявленного эскиза."
+        },
+        "depth": {
+          "$ref": "#/$defs/positive"
+        },
+        "direction": {
+          "$ref": "#/$defs/direction"
+        },
+        "depth2": {
+          "$ref": "#/$defs/positive",
+          "description": "Глубина в обратную сторону для direction = both."
+        }
+      }
+    },
+    "op_cut_extrude": {
+      "type": "object",
+      "required": ["op", "sketch"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "cut_extrude"
+        },
+        "sketch": {
+          "type": "string",
+          "description": "Идентификатор ранее объявленного эскиза."
+        },
+        "depth": {
+          "$ref": "#/$defs/positive",
+          "description": "Глубина выреза. Поле отсутствует: вырез сквозной."
+        },
+        "direction": {
+          "$ref": "#/$defs/direction"
+        },
+        "depth2": {
+          "$ref": "#/$defs/positive",
+          "description": "Глубина в обратную сторону для direction = both."
+        }
+      }
+    },
+    "op_revolve": {
+      "type": "object",
+      "required": ["op", "sketch"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "revolve"
+        },
+        "sketch": {
+          "type": "string",
+          "description": "Идентификатор ранее объявленного эскиза-профиля."
+        },
+        "axis": {
+          "$ref": "#/$defs/axis"
+        },
+        "angle": {
+          "$ref": "#/$defs/angle",
+          "default": 360
+        },
+        "cut": {
+          "type": "boolean",
+          "default": false,
+          "description": "true: вращением вырезать материал (канавка), false: добавить тело вращения."
+        }
+      }
+    },
+    "op_thread": {
+      "type": "object",
+      "required": ["op", "radius"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "thread"
+        },
+        "radius": {
+          "$ref": "#/$defs/positive",
+          "description": "Радиус цилиндрической грани, на которой ставится условное изображение резьбы."
+        },
+        "length": {
+          "$ref": "#/$defs/positive",
+          "description": "Длина резьбы от торцевой кромки. Поле отсутствует: на всю длину цилиндра."
+        },
+        "start_near": {
+          "$ref": "#/$defs/point3",
+          "description": "Точка у нужного торца: резьба отсчитывается от ближайшей к ней кромки."
+        },
+        "face_index": {
+          "$ref": "#/$defs/face_index",
+          "default": 0,
+          "description": "Номер цилиндрической грани данного радиуса (0 это первая). Число или выражение с целым результатом."
+        }
+      },
+      "description": "Условное изображение резьбы. Объём детали не меняется."
+    },
+    "props": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Наименование детали (свойство документа № 5)."
+        },
+        "marking": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Обозначение детали."
+        },
+        "material": {
+          "type": "object",
+          "required": ["name", "density_g_cm3"],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Название материала так, как его знает КОМПАС (например «Сталь 45»)."
+            },
+            "density_g_cm3": {
+              "$ref": "#/$defs/density",
+              "description": "Плотность г/см3 (у стали 7,85; допустимо не больше 30). Число или выражение."
+            }
+          }
+        },
+        "spec_section": {
+          "$ref": "#/$defs/spec_section",
+          "description": "Раздел спецификации детали: 25 «Стандартные изделия», 30 «Прочие изделия». Число или выражение."
+        },
+        "object_type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Свойство «Тип объекта» (№ 14), например «Стандартное изделие». По умолчанию не меняется."
+        },
+        "color": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "$ref": "#/$defs/color_component"
+            },
+            {
+              "$ref": "#/$defs/color_component"
+            },
+            {
+              "$ref": "#/$defs/color_component"
+            }
+          ],
+          "items": false,
+          "minItems": 3,
+          "description": "Цвет детали [r, g, b]: целые 0..255 или выражения с таким результатом."
+        }
+      }
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "volume_mm3": {
+          "$ref": "#/$defs/volume",
+          "description": "Ожидаемый объём, мм3: число или выражение над params. У образцов записана формула (например pi/4*(D**2 - d**2)*L), чтобы изменение размеров пересчитывало ожидание."
+        },
+        "volume_tol": {
+          "$ref": "#/$defs/volume_tol",
+          "description": "Относительный допуск объёма, 0 < значение <= 1. По умолчанию 1e-3 для рецептов от ИИ и 1e-6 для рецептов с формулой."
+        },
+        "bbox_mm": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "$ref": "#/$defs/coordinate"
+            },
+            {
+              "$ref": "#/$defs/coordinate"
+            },
+            {
+              "$ref": "#/$defs/coordinate"
+            },
+            {
+              "$ref": "#/$defs/coordinate"
+            },
+            {
+              "$ref": "#/$defs/coordinate"
+            },
+            {
+              "$ref": "#/$defs/coordinate"
+            }
+          ],
+          "items": false,
+          "minItems": 6,
+          "description": "Габарит тела [x1, y1, z1, x2, y2, z2] в мм: IBody7.GetGabarit (порядок и знаки как в КОМПАСе, система координат детали)."
+        },
+        "bbox_tol_mm": {
+          "$ref": "#/$defs/bbox_tol",
+          "description": "Абсолютный допуск габарита, мм: 0 < значение <= 100."
+        }
+      },
+      "anyOf": [
+        {
+          "required": ["volume_mm3"]
+        },
+        {
+          "required": ["bbox_mm"]
+        }
+      ],
+      "description": "Ожидаемый результат для проверки после построения (рекомендуется для рецептов от ИИ)."
+    }
+  }
+}
