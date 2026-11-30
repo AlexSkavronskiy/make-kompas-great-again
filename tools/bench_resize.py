@@ -106,11 +106,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{target}: НЕ УДАЛОСЬ ЗАМЕРИТЬ: {exc}")
             return 2
         slow = res["p95_ms"] > args.limit_ms
-        failed |= slow
+        failed |= slow or bool(res.get("clipped"))
         print(f"{target:11s} экран {res['screen']} масштаб {res['dpi_scale']}: минимум окна {res.get('min_size', '?')}, "
               f"нужно содержимому {res.get('req_size', '?')}; шаг медиана {res['median_ms']} мс, "
               f"p95 {res['p95_ms']} мс, максимум {res['max_ms']} мс (порог p95 {args.limit_ms:g}) "
               f"{'МЕДЛЕННО' if slow else 'ok'}")
+        for line in res.get("clipped", []):
+            print(f"            ОБРЕЗАНО {line}")
         for shot in res.get("shots", []):
             print(f"            снимок: {shot}")
     return 1 if failed else 0

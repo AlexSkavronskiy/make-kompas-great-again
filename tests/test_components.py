@@ -996,6 +996,8 @@ class SmallScreenTests(unittest.TestCase):
                 for card in card_frames(win.page):
                     self.assertGreaterEqual(card.winfo_height(), card.winfo_reqheight(), f"{screen} {card}")
                     self.assertGreaterEqual(card.winfo_width(), card.winfo_reqwidth(), f"{screen} {card}")
+                from mkga.ui.bench import find_clipped_widgets       # общий детектор обрезания (T05)
+                self.assertEqual(find_clipped_widgets(win.root), [], screen)
                 win.close()
 
     def test_scrolls_instead_of_clipping_when_the_screen_is_too_small(self):

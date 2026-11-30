@@ -1,0 +1,234 @@
+"""Проверка графики окон по снимкам (T05): сравнение с утверждёнными эталонами, КОМПАС не нужен.
+
+Окна открываются на ФИКСИРОВАННЫХ подставных данных и фиксированном логическом размере, снимаются с экрана и сравниваются
+с эталонами из `tests/snapshots/`. Ловит то, что глазами видно сразу: обрезанный текст, серые углы у скруглений, пустые
+карточки. Структурную проверку обрезания (без эталонов, на любом экране) делает `mkga.ui.bench.find_clipped_widgets`: её
+вызывает и этот инструмент, и замер `tools/bench_resize.py`.
+
+    python tools/check_ui_snapshots.py                 # сравнить со всеми эталонами этого масштаба экрана
+    python tools/check_ui_snapshots.py --only hub      # только сценарии, в имени которых есть «hub»
+    python tools/check_ui_snapshots.py --update        # перезаписать эталоны (после просмотра коммитит человек)
+
+Нужны: Windows с рабочим столом (окно на экране 5-15 секунд, мышь и клавиатуру не трогать, поверх окна не должно быть других)
+и Pillow (`pip install pillow`, инструмент разработки, в зависимости проекта не входит). Эталон зависит от масштаба экрана и
+шрифтов: имя файла содержит масштаб (`..._s200_light.png`); для масштаба без эталона сценарий пропускается с сообщением, а не
+падает. Различия сохраняются в `build/snapshots/` (`*_actual.png`, `*_diff.png`).
+
+Код выхода: 0 всё совпало (или нечего сравнивать), 1 есть отличия или обрезанные виджеты, 2 проверить не удалось.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gc
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MOD_DIR = ROOT / "mods" / "components"
+SNAP_DIR = ROOT / "tests" / "snapshots"
+OUT_DIR = ROOT / "build" / "snapshots"
+
+PIXEL_DELTA = 40          # на сколько должен отличаться канал цвета, чтобы пиксель считался другим (сглаживание шрифтов мельче)
+MAX_CHANGED_SHARE = 0.003  # доля отличающихся пикселей, при которой снимок ещё считается совпавшим (0,3%)
+BLOCK = 40                # «пятно» отличия: блок BLOCK x BLOCK логических px, в котором отличается больше четверти пикселей
+BLOCK_SHARE = 0.25
+
+
+# --- сценарии: каждый возвращает (окно, логический размер) ------------------------------------------------------------
+def _components(std_id: str, dark: bool):
+    sys.path.insert(0, str(MOD_DIR))
+    from mkga.core.fake import FakeDocument, make_fake_kompas
+    from mkga.runner import ModContext
+    from mkga.ui.theme import DARK, LIGHT
+    from mkga_components.catalog import load_catalog
+    from mkga_components.ui import ComponentsWindow
+
+    tmp = Path(tempfile.mkdtemp(prefix="mkga-snap-"))
+    ctx = ModContext(mod_dir=MOD_DIR, data_dir=tmp / "data", mod_id="components",
+                     connect=lambda: make_fake_kompas(documents=[FakeDocument("Фейк.m3d")]))
+    ctx.settings.set("folder", "C:\\Parts")           # путь пользователя на снимок попадать не должен
+    ctx.settings.set("last_standard", std_id)
+    win = ComponentsWindow(ctx, load_catalog(MOD_DIR / "data"), version="0.0.0", palette=DARK if dark else LIGHT,
+                           user_dir=tmp / "user", builtin_dir=MOD_DIR / "data", names_file=tmp / "names.json")
+    return win, (1300, 800)
+
+
+def _hub(page: str, dark: bool):
+    import mkga.ui.hub as hub
+    from mkga.core.safe_io import BackupStore
+    from mkga.registry import RegistryEntry
+
+    tmp = Path(tempfile.mkdtemp(prefix="mkga-snap-"))
+    entries = [RegistryEntry("fasteners", "Метизы", "Винты и гайки", "o/r", "v0.2.0", "0" * 64, ("каталог",)),
+               RegistryEntry("converter", "Конвертер", "Сохранение в v22", "o/r", "v1.0.0", "0" * 64)]
+    hub.__version__ = "0.0.0"                          # версия хаба на снимок не попадает (иначе эталон менялся бы с каждым выпуском)
+    win = hub.HubWindow(mods_dir=tmp / "mods", registry="snapshot", store=BackupStore(tmp / "backups", trash=lambda p: p.unlink()),
+                        theme_name="dark" if dark else "light", loader=lambda _r: entries, bundled=[],
+                        state={"entries": entries, "catalog_loaded": True, "page": page})
+    return win, (1300, 760)
+
+
+def _demo(dark: bool):
+    from mkga.ui.demo import build_demo
+    win = build_demo(fake_kompas=True, base_dir=Path(tempfile.mkdtemp(prefix="mkga-snap-")), dark=dark, auto_check=False)
+    return win, (1100, 720)
+
+
+def longest_legend_standard() -> str:
+    """Стандарт с самой длинной расшифровкой чертежа (самое тесное место окна каталога)."""
+    sys.path.insert(0, str(MOD_DIR))
+    from mkga_components import drawing
+    from mkga_components.catalog import load_catalog
+    catalog = load_catalog(MOD_DIR / "data")
+    shape_len = {shape_id: len(rows) for shape_id, rows in drawing.LEGENDS.items()}
+    return max(sorted(catalog.standards), key=lambda i: shape_len.get(catalog.standards[i].shape, 0))
+
+
+def scenarios() -> dict:
+    longest = longest_legend_standard()
+    out = {}
+    for theme in ("light", "dark"):
+        dark = theme == "dark"
+        out[f"components-din912_{theme}"] = lambda dark=dark: _components("din-912", dark)
+        out[f"components-longest_{theme}"] = lambda dark=dark: _components(longest, dark)
+        for page in ("catalog", "installed", "history"):
+            out[f"hub-{page}_{theme}"] = lambda page=page, dark=dark: _hub(page, dark)
+        out[f"demo_{theme}"] = lambda dark=dark: _demo(dark)
+    return out
+
+
+# --- снимок и сравнение ----------------------------------------------------------------------------------------------
+def take_snapshot(build):
+    """Открыть окно сценария на фиксированном размере и снять его.
+
+    Возвращает (картинка, масштаб %, обрезанные виджеты). Если окно этого размера на экране не умещается, картинки нет:
+    (None, масштаб %, [причина]).
+    """
+    from PIL import Image
+    from mkga.ui import bench
+    from mkga.ui.theme import screen_size
+
+    win, (lw, lh) = build()
+    try:
+        root, t = win.root, win.theme
+        win.fit_min_size()
+        screen_w, screen_h = screen_size(root)
+        w, h = t.px(lw), t.px(lh)
+        min_w, min_h = root.minsize()
+        if w > int(screen_w * 0.95) or h > int(screen_h * 0.92) or w < min_w or h < min_h or win.scrolling:
+            return None, round(t.px(100)), [f"окну нужно не меньше {min_w}x{min_h} px, а на снимке {w}x{h} px "
+                                            f"(экран {screen_w}x{screen_h})"]
+        root.geometry(f"{w}x{h}+0+0")
+        for _ in range(8):
+            root.update()
+            time.sleep(0.03)
+        time.sleep(0.4)                                  # отложенная перерисовка чертежа
+        root.update()
+        clipped = bench.find_clipped_widgets(root)
+        path = Path(tempfile.mkdtemp(prefix="mkga-snap-")) / "shot.png"
+        if not bench.grab(root, path):
+            raise RuntimeError("снимок экрана не удался (нужна Windows с рабочим столом)")
+        image = Image.open(path).convert("RGB")
+        image.load()
+        return image, round(t.px(100)), clipped
+    finally:
+        win.close()
+        gc.collect()
+
+
+def compare(actual, expected, scale: int):
+    """Сравнить два снимка. Возвращает (описание отличия или None, картинка различий)."""
+    from PIL import Image, ImageChops
+
+    if actual.size != expected.size:
+        return f"размер снимка {actual.size[0]}x{actual.size[1]}, эталон {expected.size[0]}x{expected.size[1]}", None
+    diff = ImageChops.difference(actual, expected).convert("L").point(lambda v: 255 if v > PIXEL_DELTA else 0)
+    changed = diff.histogram()[255]
+    share = changed / (actual.size[0] * actual.size[1])
+    block = max(1, round(BLOCK * scale / 100))
+    cells = diff.resize((max(1, actual.size[0] // block), max(1, actual.size[1] // block)), Image.BOX)
+    worst = cells.getextrema()[1] / 255.0
+    problems = []
+    if share > MAX_CHANGED_SHARE:
+        problems.append(f"отличается {share * 100:.2f}% пикселей (допуск {MAX_CHANGED_SHARE * 100:.2f}%)")
+    if worst > BLOCK_SHARE:
+        cw = cells.size[0]
+        values = list(cells.get_flattened_data() if hasattr(cells, "get_flattened_data") else cells.getdata())
+        index = max(range(len(values)), key=values.__getitem__)
+        problems.append(f"пятно отличия около x={index % cw * block}, y={index // cw * block} "
+                        f"({worst * 100:.0f}% блока {block}x{block} px)")
+    return ("; ".join(problems) or None), diff
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--only", help="часть имени сценария (например hub или dark)")
+    ap.add_argument("--update", action="store_true", help="перезаписать эталоны этого масштаба экрана")
+    args = ap.parse_args(argv)
+    sys.path.insert(0, str(ROOT))
+    from mkga.console import ensure_utf8_output
+    ensure_utf8_output()
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        print("Нужен Pillow: pip install pillow (инструмент разработки)")
+        return 2
+
+    from PIL import Image
+    failed, checked, skipped = [], 0, 0
+    for name, build in scenarios().items():
+        if args.only and args.only not in name:
+            continue
+        try:
+            result = take_snapshot(build)
+        except Exception as exc:                         # noqa: BLE001
+            print(f"{name}: НЕ УДАЛОСЬ СНЯТЬ: {exc}")
+            return 2
+        image, scale, clipped = result
+        base, _, theme_name = name.rpartition("_")
+        target = SNAP_DIR / f"{base}_s{scale}_{theme_name}.png"
+        if image is None:
+            if target.exists() and not args.update:     # раньше умещалось, теперь нет: окно разрослось, это регресс
+                failed.append(name)
+                print(f"{name}: ОКНО БОЛЬШЕ НЕ УМЕЩАЕТСЯ в размер эталона: {clipped[0]}")
+            else:
+                print(f"{name}: окно этого размера не умещается на экране, пропущено")
+                skipped += 1
+            continue
+        if clipped:
+            failed.append(name)
+            print(f"{name}: ОБРЕЗАНО")
+            for line in clipped:
+                print(f"    {line}")
+        if args.update:
+            SNAP_DIR.mkdir(parents=True, exist_ok=True)
+            changed = not target.exists() or Image.open(target).convert("RGB").tobytes() != image.tobytes()
+            image.save(target, optimize=True)
+            print(f"{name}: эталон {'обновлён' if changed else 'без изменений'}: {target.relative_to(ROOT)}")
+            continue
+        if not target.exists():
+            print(f"{name}: нет эталона для масштаба {scale}% ({target.name}), пропущено (создать: --update)")
+            skipped += 1
+            continue
+        checked += 1
+        problem, diff = compare(image, Image.open(target).convert("RGB"), scale)
+        if problem:
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
+            actual_path, diff_path = OUT_DIR / f"{target.stem}_actual.png", OUT_DIR / f"{target.stem}_diff.png"
+            image.save(actual_path)
+            if diff is not None:
+                diff.save(diff_path)
+            failed.append(name)
+            print(f"{name}: ОТЛИЧАЕТСЯ от эталона: {problem}\n    снимок {actual_path.relative_to(ROOT)}"
+                  + (f", разница {diff_path.relative_to(ROOT)}" if diff is not None else ""))
+        else:
+            print(f"{name}: ok")
+    print(f"Проверено {checked}, пропущено {skipped}, с проблемами {len(set(failed))}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

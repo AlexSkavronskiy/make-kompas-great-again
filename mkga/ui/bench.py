@@ -110,6 +110,43 @@ def grab(root, path: Path) -> bool:
     return True
 
 
+# Виджеты, у которых запрашиваемый размер условный: они растягиваются и сжимаются по месту (список, холст, поле журнала).
+_FLEXIBLE = ("Canvas", "Treeview", "Text", "Listbox", "TScrollbar", "TSeparator", "TProgressbar", "TPanedwindow")
+
+
+def find_clipped_widgets(root, *, skip=()) -> list[str]:
+    """Найти виджеты, которым не хватило места (обрезание): детектор дефекта 29.11.2026.
+
+    Проверки (только видимые виджеты, окно уже отрисовано):
+      * размер меньше запрошенного (`winfo_width/height` < `reqwidth/reqheight`), кроме растягиваемых (список, холст, журнал):
+        запрос подписи уже учитывает её шрифт, текст и перенос, поэтому подпись, которой не хватило места, попадает сюда;
+      * виджет выходит за границы родителя.
+    Возвращает строки вида «путь: что не так»; пустой список значит всё помещается. `skip`: виджеты, которые не проверять
+    (например страница в режиме прокрутки, она намеренно больше окна).
+    """
+    root.update_idletasks()
+    problems: list[str] = []
+    skipped = {str(w) for w in skip}
+
+    def walk(widget) -> None:
+        for child in widget.winfo_children():
+            if child.winfo_class() == "Toplevel" or str(child) in skipped:
+                continue
+            if child.winfo_viewable():
+                cls, w, h = child.winfo_class(), child.winfo_width(), child.winfo_height()
+                rw, rh = child.winfo_reqwidth(), child.winfo_reqheight()
+                label = f"{child} ({cls})"
+                if cls not in _FLEXIBLE and (w < rw or h < rh):
+                    problems.append(f"{label}: размер {w}x{h} меньше нужного {rw}x{rh}")
+                pw, ph = widget.winfo_width(), widget.winfo_height()
+                if child.winfo_x() + w > pw + 1 or child.winfo_y() + h > ph + 1:
+                    problems.append(f"{label}: выходит за границы родителя {pw}x{ph}")
+            walk(child)
+
+    walk(root)
+    return problems
+
+
 def measure_window(win, name: str, *, steps: int = 24, shots: Path | None = None) -> dict:
     """Прогнать лесенку размеров на открытом окне `win` (наследник WindowBase) и вернуть сводку."""
     root = win.root
@@ -124,6 +161,7 @@ def measure_window(win, name: str, *, steps: int = 24, shots: Path | None = None
     times: list[float] = []
     shot_at = {0, steps // 2, steps}                  # минимум, середина, максимум
     shot_paths: list[str] = []
+    clipped: list[str] = []
     root.geometry(f"+0+0")                            # растём вправо-вниз от угла: окно не должно уходить за экран
     root.update()
     for i, (w, h) in enumerate(ladder):
@@ -131,6 +169,11 @@ def measure_window(win, name: str, *, steps: int = 24, shots: Path | None = None
         root.geometry(f"{w}x{h}")
         root.update()
         times.append((time.perf_counter() - t0) * 1000)
+        if i in shot_at:                                  # детектор обрезания на минимуме, середине и максимуме
+            time.sleep(0.15)
+            root.update()
+            skip = (win.page,) if win.scrolling else ()
+            clipped += [f"{w}x{h}: {line}" for line in find_clipped_widgets(root, skip=skip)]
         if shots is not None and i in shot_at:
             time.sleep(0.15)                          # дать отложенной перерисовке (чертёж) завершиться
             target = shots / f"{name}_{root.winfo_width()}x{root.winfo_height()}.png"
@@ -140,7 +183,7 @@ def measure_window(win, name: str, *, steps: int = 24, shots: Path | None = None
     req_w, req_h = win.page.winfo_reqwidth(), win.page.winfo_reqheight()
     return {"target": name, "screen": f"{screen_w}x{screen_h}", "dpi_scale": round(win.theme.px(100) / 100, 2),
             "min_size": f"{min_w}x{min_h}", "req_size": f"{req_w}x{req_h}",
-            **summarize(times), "shots": shot_paths}
+            **summarize(times), "shots": shot_paths, "clipped": clipped}
 
 
 def enabled() -> bool:

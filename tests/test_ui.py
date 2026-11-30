@@ -179,5 +179,56 @@ class BenchHelpersTests(unittest.TestCase):
                 os.environ[bench.ENV_FLAG] = old
 
 
+@unittest.skipUnless(display_available(), "нет дисплея для tkinter")
+class ClippedWidgetsTests(unittest.TestCase):
+    """T05: детектор обрезания `find_clipped_widgets` на искусственном окне."""
+
+    def make(self, width, height):
+        from tkinter import ttk
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.geometry(f"{width}x{height}+0+0")
+        frame = ttk.Frame(root)
+        frame.pack(fill="both", expand=True)
+        label = ttk.Label(frame, text="Очень длинная подпись, которой нужно много места")
+        label.pack(side="left")
+        root.update()
+        return root, frame, label
+
+    def test_roomy_window_has_no_clipped_widgets(self):
+        from mkga.ui.bench import find_clipped_widgets
+        root, _, _ = self.make(800, 200)
+        self.assertEqual(find_clipped_widgets(root), [])
+
+    def test_narrow_window_reports_the_clipped_label(self):
+        from mkga.ui.bench import find_clipped_widgets
+        root, _, label = self.make(800, 200)
+        root.geometry("120x200")
+        root.update()
+        problems = find_clipped_widgets(root)
+        self.assertTrue(any(str(label) in line and "меньше нужного" in line for line in problems), problems)
+
+    def test_widget_outside_its_parent_is_reported(self):
+        from tkinter import ttk
+        from mkga.ui.bench import find_clipped_widgets
+        root, frame, _ = self.make(800, 200)
+        box = ttk.Frame(frame, width=300, height=40)
+        box.place(x=700, y=0)                              # торчит за правый край родителя
+        root.update()
+        problems = find_clipped_widgets(root)
+        self.assertTrue(any(str(box) in line and "выходит за границы" in line for line in problems), problems)
+
+    def test_flexible_widgets_and_skipped_ones_are_not_reported(self):
+        from mkga.ui.bench import find_clipped_widgets
+        root, frame, label = self.make(800, 200)
+        canvas = tk.Canvas(frame, width=500, height=300)   # запрос больше окна, но холст растягиваемый
+        canvas.pack(side="left")
+        root.update()
+        self.assertFalse(any(str(canvas) in line and "меньше нужного" in line for line in find_clipped_widgets(root)))
+        root.geometry("120x200")
+        root.update()
+        self.assertEqual([l for l in find_clipped_widgets(root, skip=(frame,)) if str(frame) in l], [])
+
+
 if __name__ == "__main__":
     unittest.main()
