@@ -171,7 +171,7 @@ class HubWindow(WindowBase):
                        command=lambda: self._check_updates(force=True)).grid(row=15, column=0, sticky="ew",
                                                                               pady=(t.pad_small, 0))
             self._auto_var = tk.BooleanVar(value=bool(self.ctx.settings.get("auto_update_check", True)))
-            ttk.Checkbutton(side, text="Искать обновления сами", variable=self._auto_var, style="TCheckbutton",
+            ttk.Checkbutton(side, text="Автопоиск обновлений", variable=self._auto_var, style="TCheckbutton",
                             command=lambda: self.ctx.settings.set("auto_update_check", bool(self._auto_var.get()))
                             ).grid(row=16, column=0, sticky="w", pady=(t.pad_small, 0))
 
