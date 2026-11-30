@@ -9,6 +9,8 @@
 
 import json
 import math
+import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +19,26 @@ from mkga.core.fake import make_fake_kompas
 from mkga.core.inspect3d import read_bounds, read_tree, read_variables, render_image, summarize
 from mkga.core.kompas import KompasError
 from mkga.core.safe_io import BackupStore
+
+_OLD_HOME: str | None = None
+_HOME: Path | None = None
+
+
+def setUpModule():
+    """Своя служебная папка MKGA: `render_image` без сессии пишет историю, она не должна попасть в настоящую."""
+    global _OLD_HOME, _HOME
+    _OLD_HOME = os.environ.get("MKGA_HOME")
+    _HOME = Path(tempfile.mkdtemp(prefix="mkga-inspect3d-"))
+    os.environ["MKGA_HOME"] = str(_HOME)
+
+
+def tearDownModule():
+    if _OLD_HOME is None:
+        os.environ.pop("MKGA_HOME", None)
+    else:
+        os.environ["MKGA_HOME"] = _OLD_HOME
+    if _HOME is not None:
+        shutil.rmtree(_HOME, ignore_errors=True)
 
 
 # --- заглушки КОМПАСа (отвечают только то, что читает inspect3d) -------------------------------------
@@ -229,6 +251,64 @@ class TreeTests(unittest.TestCase):
         sketch = Obj(Name="Эскиз:1", Plane=Obj(Name="Плоскость XOY"))
         top = Top(sketches=[sketch], order=[])                        # порядок пуст
         self.assertEqual([item["name"] for item in read_tree(top)], ["Эскиз:1"])
+
+
+class ComDispatch:
+    """Объект COM как у pywin32 (CDispatch): есть `_oleobj_`, а вызов объекта это член по умолчанию, которого нет."""
+
+    _oleobj_ = object()
+
+    def __init__(self, **fields):
+        self.__dict__.update(fields)
+
+    def __call__(self, *args):
+        raise AttributeError("DISP_E_MEMBERNOTFOUND: у объекта нет члена по умолчанию")
+
+
+class DefaultsTop(Top):
+    """Деталь с объектами по умолчанию: `DefaultObject(номер)` отдаёт объект с `Reference`, как живой КОМПАС."""
+
+    def DefaultObject(self, object_type):
+        return ComDispatch(Name=f"Объект {object_type}", Reference=1000 + object_type)
+
+
+class LiveLikeTreeTests(unittest.TestCase):
+    """Регресс 01.12.2026 (живой v25): связи дерева пропадали, плоскость называлась по-русски, было «Начало координат»."""
+
+    def test_com_object_properties_are_read_not_called(self):
+        from mkga.core import constants as C
+
+        plane = ComDispatch(Name="Плоскость XY", Reference=1000 + C.o3d_planeXOY)
+        sketch = ComDispatch(Name="Эскиз:1", Plane=plane)
+        ext = ComDispatch(Name="Элемент выдавливания:1", Sketch=sketch, Direction=0,
+                          ExtrusionType=lambda normal: 0, Depth=lambda normal: 5.0 if normal else 0.0,
+                          OperationResult=1)
+        axis = ComDispatch(Name="Ось Y", Reference=1000 + C.o3d_axisOY)
+        rot = ComDispatch(Name="Элемент вращения:1", Profile=sketch, Axis=axis, Direction=0,
+                          Angle=lambda normal: 90.0, OperationResult=1)
+        top = DefaultsTop(sketches=[sketch], extrusions=[ext], rotateds=[rot],
+                          order=["Эскиз:1", "Элемент выдавливания:1", "Элемент вращения:1"])
+
+        tree = read_tree(top)
+
+        self.assertEqual(tree[0]["plane"], "XOY")
+        self.assertIs(tree[1]["sketch"], tree[0])
+        self.assertEqual(tree[1]["depth_normal"], 5.0)
+        self.assertIs(tree[2]["sketch"], tree[0])
+        self.assertEqual(tree[2]["axis"], "OY")
+
+    def test_own_plane_keeps_its_name(self):
+        sketch = ComDispatch(Name="Эскиз:1", Plane=ComDispatch(Name="Смещённая плоскость:1", Reference=7))
+        top = DefaultsTop(sketches=[sketch], order=["Эскиз:1"])
+        self.assertEqual(read_tree(top)[0]["plane"], "Смещённая плоскость:1")
+
+    def test_origin_is_not_a_tree_element(self):
+        class OriginTop(Top):
+            def SubFeatures(self, *args):
+                return (Obj(Name="Начало координат", ModelObjectType=4), Obj(Name="Эскиз:1", ModelObjectType=5))
+
+        sketch = Obj(Name="Эскиз:1", Plane=Obj(Name="Плоскость XOY"))
+        self.assertEqual([item["name"] for item in read_tree(OriginTop(sketches=[sketch]))], ["Эскиз:1"])
 
 
 class BoundsTests(unittest.TestCase):
@@ -472,7 +552,7 @@ class FakeInspectTests(unittest.TestCase):
                          ["Эскиз", "Элемент выдавливания", "Эскиз", "Элемент выдавливания"])
         self.assertEqual(len({tree[0]["name"], tree[2]["name"]}), 2)        # у эскизов разные имена
         self.assertEqual(len({tree[1]["name"], tree[3]["name"]}), 2)
-        self.assertEqual(tree[0]["plane"], "Плоскость XOY")
+        self.assertEqual(tree[0]["plane"], "XOY")           # плоскость по умолчанию: имя как в рецепте
         self.assertEqual((tree[1]["result"], tree[3]["result"]), (1, 2))      # 1 тело, 2 вырез
         self.assertAlmostEqual(tree[1]["depth_normal"], 20.0)
         self.assertIs(tree[1]["sketch"], tree[0])           # ссылка это сам элемент дерева

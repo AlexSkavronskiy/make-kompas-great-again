@@ -143,7 +143,8 @@ class ConfirmCommandTests(unittest.TestCase):
         with mock.patch.object(confirm.sys, "frozen", False, create=True), \
                 mock.patch.object(confirm.sys, "executable", "/usr/bin/python3"):
             command = confirm.confirm_command(Path("/tmp/proposal.json"))
-        self.assertEqual(command, ["/usr/bin/python3", "-m", "mkga", "confirm", "/tmp/proposal.json"])
+        # Путь в команде записывается по правилам текущей ОС (на Windows «\tmp\proposal.json»).
+        self.assertEqual(command, ["/usr/bin/python3", "-m", "mkga", "confirm", str(Path("/tmp/proposal.json"))])
 
     def test_frozen_uses_cli_next_to_mkga_exe(self):
         with mock.patch.object(confirm.sys, "frozen", True, create=True), \

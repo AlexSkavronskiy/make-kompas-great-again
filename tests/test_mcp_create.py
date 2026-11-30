@@ -371,11 +371,10 @@ class CreateToolsTests(unittest.TestCase):
         from mkga.mcp.create_tools import _stem
         result = self.call("recipe_create", {"recipe": SAMPLE_TEXT})
         self.assertFalse(result.is_error, result.text())
-        stem = _stem(parse(SAMPLE_TEXT)["name"])
-        self.assertNotIn("/", stem)
-        self.assertTrue(stem.startswith("Втулка"), stem)   # «/» в имени не обрезает его начало
-        self.assertTrue((self.out / f"{stem}.m3d").is_file())
-        self.assertTrue((self.out / f"{stem}.mkga.json").is_file())
+        # Имя берётся из name до «;»: формула объёма образца в имя файла не попадает.
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()),
+                         ["Втулка 20x6x20.m3d", "Втулка 20x6x20.mkga.json"])
+        self.assertEqual(_stem("Шайба d/2 8.4"), "Шайба d_2 8.4")   # «/» в имени не обрезает его начало
 
     def test_file_name_is_made_safe(self):
         result = self.call("recipe_create", {"recipe": SAMPLE_TEXT, "file_name": "ab:c*d?.m3d"})

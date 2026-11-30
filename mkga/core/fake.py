@@ -57,13 +57,13 @@ _NAME_PREFIXES = {
 }
 
 #: Имена объектов по умолчанию (плоскости и оси): их показывают как `Plane.Name` и `Axis.Name`.
-_OBJECT_NAMES = {
-    C.o3d_planeXOY: "Плоскость XOY",
-    C.o3d_planeXOZ: "Плоскость XOZ",
-    C.o3d_planeYOZ: "Плоскость YOZ",
-    C.o3d_axisOX: "Ось OX",
-    C.o3d_axisOY: "Ось OY",
-    C.o3d_axisOZ: "Ось OZ",
+_OBJECT_NAMES = {          # как на живом v25: имена зависят от языка КОМПАСа, сводка их не использует
+    C.o3d_planeXOY: "Плоскость XY",
+    C.o3d_planeXOZ: "Плоскость ZX",
+    C.o3d_planeYOZ: "Плоскость ZY",
+    C.o3d_axisOX: "Ось X",
+    C.o3d_axisOY: "Ось Y",
+    C.o3d_axisOZ: "Ось Z",
 }
 
 #: Плоскость эскиза -> индексы координат (x, y, z): первая координата эскиза, вторая, нормаль.
@@ -602,7 +602,8 @@ class FakeVariable:
 class FakeDefaultObject(tuple):
     """`DefaultObject(номер)` как на живом КОМПАСе: пара («объект по умолчанию», номер) плюс имя.
 
-    Сравнивается с обычным кортежем (старые тесты), а чтение дерева получает `.Name` (плоскость, ось).
+    Сравнивается с обычным кортежем (старые тесты), а чтение дерева получает `.Name` (плоскость, ось) и
+    `.Reference` (у живого КОМПАСа он одинаков у объекта по умолчанию и у плоскости эскиза).
     """
 
     def __new__(cls, object_type: int):
@@ -613,6 +614,17 @@ class FakeDefaultObject(tuple):
     @property
     def Name(self) -> str:
         return self._name
+
+    @property
+    def Reference(self) -> int:
+        return 0x40000000 + self[1]
+
+
+class FakeOrigin:
+    """«Начало координат»: на живом v25 первый элемент `SubFeatures`, тип объекта o3d_pointCS (4)."""
+
+    Name = "Начало координат"
+    ModelObjectType = 4
 
 
 class FakePart7:
@@ -657,7 +669,7 @@ class FakePart7:
 
     def SubFeatures(self, *args) -> tuple[FakeShape, ...]:
         """Элементы дерева построения по порядку (`IPart7.SubFeatures(0, False, False)`)."""
-        return tuple(self.model_items)
+        return (FakeOrigin(), *self.model_items)
 
     def _iface_(self, iface: str, kind: str, member: str, args: tuple):
         """Замена QueryInterface-вызовов (mkga.core.com_iface) для фейка."""

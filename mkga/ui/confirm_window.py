@@ -178,7 +178,7 @@ class ConfirmWindow:
         holder.columnconfigure(0, weight=1)
         height = min(8, max(1, len(changes) * 2))
         self.changes_text = tk.Text(
-            holder, height=height, wrap="char", relief="flat", borderwidth=0, highlightthickness=0,
+            holder, height=height, wrap="word", relief="flat", borderwidth=0, highlightthickness=0,
             background=p.surface, foreground=p.text, font=t.font_small, cursor="arrow",
             padx=t.px(2), pady=t.px(2), state="normal",
         )
@@ -218,7 +218,7 @@ class ConfirmWindow:
         holder.columnconfigure(0, weight=1)
         height = _text_height(note)
         self.note_text = tk.Text(
-            holder, height=height, wrap="char", relief="flat", borderwidth=0, highlightthickness=0,
+            holder, height=height, wrap="word", relief="flat", borderwidth=0, highlightthickness=0,
             background=p.surface, foreground=p.muted, font=t.font_small, cursor="arrow",
             padx=t.px(2), pady=t.px(2), state="normal",
         )
