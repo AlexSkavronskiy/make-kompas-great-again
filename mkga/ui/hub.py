@@ -22,6 +22,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
 from .. import __version__
+from ..release_stage import label as stage_label
 from ..bundled import BUNDLED_REPO, BundledMod, bundled_by_id, load_bundled, merge_entries
 from ..core.safe_io import BackupStore
 from ..core.settings import Settings
@@ -84,7 +85,7 @@ class HubWindow(WindowBase):
         self._bundled = bundled_by_id(bundled)           # моды из поставки: ставятся без сети
         ctx = ModContext(mod_dir=self.mods_dir, data_dir=self.mods_dir.parent / "data" / "hub",
                          backups=store or BackupStore(), mod_id="hub")
-        super().__init__(ctx, "MKGA: хаб модов (неофициальный)", size=(1240, 740), min_size=(1000, 600),
+        super().__init__(ctx, "MKGA: хаб модов", size=(1240, 740), min_size=(1000, 600),
                          palette=palette_by_name(theme_name))
         state = state or {}
         self.restart_requested = False
@@ -138,7 +139,7 @@ class HubWindow(WindowBase):
         side.rowconfigure(10, weight=1)
         ttk.Label(side, text="MKGA", style="Title.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(side, text="Make KOMPAS Great Again", style="Small.Muted.TLabel").grid(row=1, column=0, sticky="w")
-        ttk.Label(side, text="Неофициальный проект", style="Small.Muted.TLabel").grid(
+        ttk.Label(side, text=f"Версия {stage_label(__version__)}", style="Small.Muted.TLabel").grid(
             row=2, column=0, sticky="w", pady=(0, t.pad))
         self._nav: dict[str, ttk.Button] = {}
         for i, (key, text, icon) in enumerate(_PAGES):
@@ -155,8 +156,6 @@ class HubWindow(WindowBase):
         self._theme_btn = ttk.Button(side, text=f"Тема: {THEME_LABEL[self.theme_name]}", style="Ghost.TButton",
                                      command=self._cycle_theme)
         self._theme_btn.grid(row=14, column=0, sticky="ew", pady=(t.pad_small, 0))
-        ttk.Label(side, text=f"Версия MKGA {__version__}", style="Small.Muted.TLabel").grid(
-            row=15, column=0, sticky="w", pady=(t.pad_small, 0))
 
     def _build_mods_page(self, parent: tk.Misc) -> ttk.Frame:
         t, p = self.theme, self.theme.palette
@@ -187,7 +186,7 @@ class HubWindow(WindowBase):
         list_card.columnconfigure(0, weight=1)
         list_card.rowconfigure(0, weight=1)
         self.tree = ttk.Treeview(list_card, columns=("name", "version", "state"), show="headings", selectmode="browse")
-        for col, title, width, stretch in (("name", "МОД", 200, True), ("version", "ВЕРСИЯ", 80, False),
+        for col, title, width, stretch in (("name", "МОД", 200, True), ("version", "ВЕРСИЯ", 110, False),
                                            ("state", "СОСТОЯНИЕ", 160, False)):
             self.tree.heading(col, text=title, anchor="w")
             self.tree.column(col, width=t.px(width), stretch=stretch)
@@ -325,7 +324,7 @@ class HubWindow(WindowBase):
         rows = self._visible_rows()
         self.tree.delete(*self.tree.get_children())
         for r in rows:
-            self.tree.insert("", "end", iid=r.id, tags=(r.state,), values=(r.name, r.version_text, r.state_label))
+            self.tree.insert("", "end", iid=r.id, tags=(r.state,), values=(r.name, stage_label(r.version_text) if r.version_text else "", r.state_label))
         if self._selected in {r.id for r in rows}:
             self.tree.selection_set(self._selected)
         else:
@@ -378,7 +377,7 @@ class HubWindow(WindowBase):
         self.d_state.configure(text=row.state_label if row.state != UPDATE
                                else f"Есть обновление: {row.latest_tag}", style=_STATE_PILL[row.state])
         self.d_desc.configure(text=row.description)
-        self.d_meta["version"].configure(text=row.installed_version or (row.latest_tag or "—").lstrip("vV"))
+        self.d_meta["version"].configure(text=stage_label(row.installed_version or (row.latest_tag or "—").lstrip("vV")))
         self.d_meta["author"].configure(text=m.author if m else "—")
         self.d_meta["license"].configure(text=m.license if m else "—")
         self.d_meta["kind"].configure(text=_KIND_TEXT.get(m.kind, m.kind) if m else "—")

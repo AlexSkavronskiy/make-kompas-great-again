@@ -910,7 +910,7 @@ class ModuleEntryTests(unittest.TestCase):
                 module.run(ctx)
         (_, catalog_arg), kwargs = run_app.call_args
         self.assertIn("din-912", catalog_arg.standards)
-        self.assertEqual(kwargs["version"], "0.13.0")
+        self.assertEqual(kwargs["version"], "0.13.1")
         self.assertEqual(kwargs["user_dir"], Path(ctx.data_dir) / "standards")
 
 

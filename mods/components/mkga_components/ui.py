@@ -13,6 +13,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from mkga.release_stage import label as stage_label
 from mkga.ui.base import WindowBase
 from mkga.ui.theme import LIGHT, Palette
 
@@ -31,7 +32,7 @@ def default_folder() -> Path:
 class ComponentsWindow(WindowBase):
     def __init__(self, ctx, catalog: Catalog, *, version: str = "", palette: Palette = LIGHT,
                  user_dir: Path | None = None, builtin_dir: Path | None = None, names_file: Path | None = None):
-        super().__init__(ctx, "Каталог комплектующих: MKGA (неофициальный)", size=(1260, 800), min_size=(1020, 640),
+        super().__init__(ctx, "Каталог комплектующих: MKGA", size=(1260, 800), min_size=(1020, 640),
                          palette=palette)
         self.catalog = catalog
         self.user_dir = user_dir
@@ -79,7 +80,7 @@ class ComponentsWindow(WindowBase):
         header.grid(row=0, column=0, sticky="ew")
         header.columnconfigure(2, weight=1)
         ttk.Label(header, text="Каталог комплектующих", style="Title.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(header, text=f"версия {self.version}" if self.version else "", style="Small.Muted.TLabel"
+        ttk.Label(header, text=f"версия {stage_label(self.version)}" if self.version else "", style="Small.Muted.TLabel"
                   ).grid(row=0, column=1, sticky="sw", padx=(t.pad_small, 0), pady=(0, t.px(6)))
         pill, check = self.build_kompas_pill(header)
         pill.grid(row=0, column=3, sticky="e", padx=(0, t.pad_small))

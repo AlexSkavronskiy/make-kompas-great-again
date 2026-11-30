@@ -31,8 +31,8 @@
 архив и контрольные суммы к релизу (черновик, который вы сами публикуете).
 
 ```powershell
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 Вручную: соберите `python tools/build_exe.py`, создайте релиз на GitHub с тегом `v<версия>`, приложите

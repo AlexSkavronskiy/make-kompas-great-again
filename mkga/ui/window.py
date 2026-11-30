@@ -22,6 +22,7 @@ from tkinter import ttk
 from typing import Callable, Iterable
 
 from ..core.safe_io import Change
+from ..release_stage import label as stage_label
 from ..runner import ModContext
 from .base import WindowBase
 from .theme import LIGHT, Palette
@@ -32,7 +33,7 @@ _KIND_LABEL = {"create": "Создать", "modify": "Изменить", "delete
 class ModWindow(WindowBase):
     def __init__(self, ctx: ModContext, title: str, *, version: str = "", size: tuple[int, int] = (1040, 700),
                  palette: Palette = LIGHT):
-        super().__init__(ctx, f"{title}: MKGA (неофициальный)", size=size, min_size=(800, 540), palette=palette)
+        super().__init__(ctx, f"{title}: MKGA", size=size, min_size=(800, 540), palette=palette)
         self.register("changes", self._show_changes)
         self._build(title, version)
 
@@ -47,7 +48,7 @@ class ModWindow(WindowBase):
         header.grid(row=0, column=0, sticky="ew")
         header.columnconfigure(0, weight=1)
         ttk.Label(header, text=title, style="Title.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(header, text=f"Версия мода {version}" if version else "", style="Small.Muted.TLabel"
+        ttk.Label(header, text=f"Версия мода {stage_label(version)}" if version else "", style="Small.Muted.TLabel"
                   ).grid(row=1, column=0, sticky="w")
         pill, check = self.build_kompas_pill(header)
         pill.grid(row=0, column=1, rowspan=2, sticky="e", padx=(0, t.pad_small))

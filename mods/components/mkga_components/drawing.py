@@ -724,57 +724,6 @@ def draw_t_bolt(dims: Mapping[str, float], length: float | None = None) -> Drawi
     return _finish(prims, [side, top], (("Вид сбоку", "слева"), ("Вид на головку", "справа")))
 
 
-def draw_fitting_male(dims: Mapping[str, float], length: float | None = None) -> Drawing:
-    """Штуцер push-in: резьба внизу, шестигранник, корпус и гнездо под трубку вверху."""
-    dt, a, s_, hh, db, l, tube, ts = (dims[x] for x in ("dt", "a", "s", "hh", "db", "l", "tube", "ts"))
-    gap = 0.18 * max(s_, l)
-    text = 0.03 * max(s_, l) + 0.3
-    body_h = l - a - hh
-    prims: list = []
-    # снизу вверх: резьба (от 0 до a), шестигранник (a..a+hh), корпус (до l)
-    y_hex0, y_hex1 = a, a + hh
-    prims += _poly([(-dt / 2, 0.0), (dt / 2, 0.0), (dt / 2, y_hex0), (s_ / 2, y_hex0), (s_ / 2, y_hex1), (db / 2, y_hex1),
-                    (db / 2, l), (-db / 2, l), (-db / 2, y_hex1), (-s_ / 2, y_hex1), (-s_ / 2, y_hex0), (-dt / 2, y_hex0)])
-    prims += _rect(-tube / 2, l - ts, tube / 2, l, HIDDEN)
-    prims += [Line(-s_ / 2, y_hex0, s_ / 2, y_hex0, THIN), Line(-s_ / 2, y_hex1, s_ / 2, y_hex1, THIN)]
-    _center_v(prims, 0, -gap * 0.5, l + gap * 0.5)
-    dim_h(prims, -s_ / 2, s_ / 2, y_hex1, l + gap, f"s {num(s_)}", text)
-    dim_v(prims, 0.0, l, s_ / 2, s_ / 2 + gap, f"l {num(l)}", text)
-    dim_v(prims, 0.0, a, -s_ / 2, -s_ / 2 - gap, f"a {num(a)}", text)
-    dim_h(prims, -dt / 2, dt / 2, 0.0, -gap, f"d {num(dt)}", text)
-    side = (-s_ / 2 - gap * 2.4, -gap * 1.8, s_ / 2 + gap * 3.4, l + gap * 2.4)
-    cx = side[2] + gap + s_ / math.sqrt(3.0)
-    cy = l / 2
-    corner = s_ / math.sqrt(3.0)
-    prims += _hexagon(cx, cy, s_) + [Circle(cx, cy, db / 2, THIN), Circle(cx, cy, tube / 2, HIDDEN)]
-    _center_h(prims, cx - corner - gap * 0.5, cx + corner + gap * 0.5, cy)
-    _center_v(prims, cx, cy - corner - gap * 0.5, cy + corner + gap * 0.5)
-    dim_h(prims, cx - tube / 2, cx + tube / 2, cy, cy + corner + gap * 0.3, f"трубка {num(tube)}", text)
-    topv = (cx - corner - gap * 0.6, cy - corner - gap * 0.6, cx + corner + gap * 0.6, cy + corner + gap * 1.2)
-    return _finish(prims, [side, topv], (("Вид сбоку (резьба внизу)", "слева"), ("Вид сверху", "справа")))
-
-
-def draw_fitting_union(dims: Mapping[str, float], length: float | None = None) -> Drawing:
-    tube, db, l, ts = (dims[x] for x in ("tube", "db", "l", "ts"))
-    gap = 0.2 * max(db, l)
-    text = 0.03 * max(db, l) + 0.3
-    prims: list = []
-    prims += _rect(-db / 2, 0.0, db / 2, -l)
-    prims += _rect(-tube / 2, 0.0, tube / 2, -ts, HIDDEN) + _rect(-tube / 2, -l, tube / 2, -l + ts, HIDDEN)
-    _center_v(prims, 0, gap * 0.5, -l - gap * 0.5)
-    dim_h(prims, -db / 2, db / 2, 0.0, gap, f"D {num(db)}", text)
-    dim_v(prims, -l, 0.0, db / 2, db / 2 + gap, f"l {num(l)}", text)
-    side = (-db / 2 - gap * 0.6, -l - gap * 0.8, db / 2 + gap * 2.8, gap * 1.8)
-    cx = side[2] + gap + db / 2
-    cy = -l / 2
-    prims += [Circle(cx, cy, db / 2), Circle(cx, cy, tube / 2, HIDDEN)]
-    _center_h(prims, cx - db / 2 - gap * 0.5, cx + db / 2 + gap * 0.5, cy)
-    _center_v(prims, cx, cy - db / 2 - gap * 0.5, cy + db / 2 + gap * 0.5)
-    dim_h(prims, cx - tube / 2, cx + tube / 2, cy, cy + db / 2 + gap * 0.5, f"трубка {num(tube)}", text)
-    topv = (cx - db / 2 - gap * 0.6, cy - db / 2 - gap * 0.6, cx + db / 2 + gap * 0.6, cy + db / 2 + gap * 1.2)
-    return _finish(prims, [side, topv], (("Вид сбоку", "слева"), ("Вид с торца", "справа")))
-
-
 def draw_tslot_profile(dims: Mapping[str, float], length: float | None, fill: str | None = None) -> Drawing:
     """Сечение алюминиевого профиля с размерами (длина профиля указана в расшифровке, а не на чертеже)."""
     sec = _ps.section(dims)
@@ -960,7 +909,7 @@ DRAWERS = {"cap_screw": draw_cap_screw, "csk_screw": draw_csk_screw, "button_scr
            "insert_knurled": draw_insert, "standoff_hex": draw_standoff, "t_nut": draw_t_nut,
            "romb_nut": draw_romb_nut, "hammer_nut": draw_hammer_nut, "plate_nut2": draw_plate_nut2, "t_bolt": draw_t_bolt,
            "roller_wheel": draw_roller_wheel, "pulley": draw_pulley, "lead_screw": draw_lead_screw, "angle_profile": draw_angle_profile, "plate_poly": draw_plate_poly, "angle_bracket": draw_angle_bracket,
-           "leveling_foot": draw_leveling_foot, "fitting_male": draw_fitting_male, "fitting_union": draw_fitting_union, "tslot_profile": draw_tslot_profile}
+           "leveling_foot": draw_leveling_foot, "tslot_profile": draw_tslot_profile}
 
 # расшифровка букв размеров для подсказки в окне (буква, что это, ключ в таблице)
 LEGENDS: dict[str, list[tuple[str, str, str]]] = {
@@ -994,11 +943,6 @@ LEGENDS: dict[str, list[tuple[str, str, str]]] = {
                      ("tli", "наибольшая глубина резьбы в торце", "tli"), ("tlo", "длина штифта (0: гайка-гайка)", "tlo"),
                      ("L", "длина корпуса", "")],
     "t_nut": [("d", "резьба", "d"), ("P", "шаг резьбы", "P"), ("l", "длина", "l"), ("w", "ширина", "w"), ("h", "высота", "h")],
-    "fitting_male": [("dt", "наружный диаметр резьбы", "dt"), ("P", "шаг резьбы", "P"), ("a", "длина резьбы", "a"),
-                     ("s", "размер под ключ", "s"), ("hh", "высота шестигранника", "hh"), ("db", "диаметр корпуса", "db"),
-                     ("l", "общая длина", "l"), ("tube", "наружный диаметр трубки", "tube"), ("ts", "глубина гнезда под трубку", "ts")],
-    "fitting_union": [("tube", "наружный диаметр трубки", "tube"), ("db", "диаметр корпуса", "db"), ("l", "общая длина", "l"),
-                      ("ts", "глубина гнезда под трубку", "ts")],
     "nut_square": [("d", "диаметр резьбы", "d"), ("P", "шаг резьбы", "P"), ("s", "сторона квадрата", "s"),
                    ("m", "высота гайки", "m")],
     "set_screw": [("d", "диаметр резьбы", "d"), ("P", "шаг резьбы", "P"), ("dp", "диаметр конца (торца или вершины)", "dp"),

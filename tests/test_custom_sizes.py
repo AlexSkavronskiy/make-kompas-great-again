@@ -66,7 +66,7 @@ class CatalogCustomSizeTests(unittest.TestCase):
         self.assertTrue(self.c.standards["din-125-a"].supports_custom_diameter)       # шайба: диаметр d1
         self.assertFalse(self.c.standards["din-960"].supports_custom_diameter)        # мелкий шаг: метки «M8x1»
         self.assertFalse(self.c.standards["profile-20"].supports_custom_diameter)
-        self.assertFalse(self.c.standards["fitting-push-male"].supports_custom_diameter)
+        self.assertFalse(self.c.standards["standoff-hex-ff"].supports_custom_diameter)       # длина корпуса, а не ряд диаметров
 
     def test_lengths_for_a_custom_diameter_follow_the_nearest_row(self):
         std = self.c.standards["iso-7380-1"]

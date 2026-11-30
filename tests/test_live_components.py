@@ -296,21 +296,6 @@ class LiveComponentsTests(unittest.TestCase):
         self.check_saved(self.create("standoff-hex-ff", "M4", 16), threads=2)
         self.check_saved(self.create("standoff-hex-mf", "M4", 16), threads=2)
 
-    def test_pneumatic_fittings(self):
-        for size in ("Ø4 M5", "Ø6 G1/8", "Ø8 G1/2", "Ø10 G3/8", "Ø12 G1/4"):
-            with self.subTest(fitting=size):
-                r = self.create("fitting-push-male", size)
-                self.assertAlmostEqual(r.volume_mm3, r.expected_mm3, delta=r.expected_mm3 * 1e-6)
-                if size == "Ø6 G1/8":
-                    male = r
-        for size in ("Ø4", "Ø8", "Ø12"):
-            with self.subTest(union=size):
-                r = self.create("fitting-push-union", size)
-                self.assertAlmostEqual(r.volume_mm3, r.expected_mm3, delta=r.expected_mm3 * 1e-6)
-        self.assertEqual(male.path.name, "Фитинг (push-in) - Ø6 G1⁄8.m3d")
-        self.check_saved(male, threads=1)
-        self.assertEqual(self.sections_in_assembly(male.path), [30])             # «Прочие изделия»
-
     # --- алюминиевый профиль с T-пазами ----------------------------------------------------------------
     def test_tslot_profiles_build_with_exact_volume_material_and_colour(self):
         """Все сечения всех серий: объём сверяется с расчётом (внутри create_part), материал алюминий, цвет покрытия читается из файла."""

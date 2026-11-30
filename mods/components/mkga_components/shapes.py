@@ -864,63 +864,6 @@ def _tnut_build(part, dims, length):
     part.thread(bore / 2.0)
 
 
-# --- пневматический фитинг: прямой штуцер с наружной резьбой (push-in) ------------------------------------------------------
-# Центр шестигранника в плоскости XOZ: резьбовая часть вниз, цилиндрический корпус вверх, гнездо под трубку сверху.
-def _fitting_check(dims, length):
-    _need(dims, ("dt", "P", "a", "s", "hh", "db", "l", "tube", "ts"), "фитинг")
-    _positive(dims, ("dt", "P", "a", "s", "hh", "db", "l", "tube", "ts"))
-    if dims["db"] > dims["s"]:
-        raise ShapeError("корпус шире шестигранника")
-    if dims["l"] <= dims["a"] + dims["hh"] + 1.0:
-        raise ShapeError("общая длина l слишком мала для резьбы и шестигранника")
-    if dims["tube"] >= dims["db"] or dims["ts"] >= dims["l"] - dims["a"]:
-        raise ShapeError("гнездо под трубку не помещается в корпус")
-    if dims["dt"] >= dims["s"]:
-        raise ShapeError("резьба шире шестигранника")
-
-
-def _fitting_body_height(dims) -> float:
-    return dims["l"] - dims["a"] - dims["hh"]
-
-
-def _fitting_volume(dims, length):
-    return (hexagon_area(dims["s"]) * dims["hh"] + math.pi * (dims["dt"] / 2.0) ** 2 * dims["a"]
-            + math.pi * (dims["db"] / 2.0) ** 2 * _fitting_body_height(dims)
-            - math.pi * (dims["tube"] / 2.0) ** 2 * dims["ts"])
-
-
-def _fitting_build(part, dims, length):
-    hh, a, db, dt = dims["hh"], dims["a"], dims["db"], dims["dt"]
-    top = hh / 2.0 + _fitting_body_height(dims)
-    with part.sketch("XOZ") as sk:
-        sk.regular_polygon(6, across_flats=dims["s"])
-    part.extrude(sk, hh, direction="middle")
-    _revolve_profile(part, [(0.0, -hh / 2.0 + 0.3), (dt / 2.0, -hh / 2.0 + 0.3), (dt / 2.0, -hh / 2.0 - a), (0.0, -hh / 2.0 - a)])
-    _revolve_profile(part, [(0.0, hh / 2.0 - 0.3), (db / 2.0, hh / 2.0 - 0.3), (db / 2.0, top), (0.0, top)])
-    t = dims["tube"] / 2.0
-    _revolve_profile(part, [(0.0, top - dims["ts"]), (t, top - dims["ts"]), (t, top + 1.0), (0.0, top + 1.0)], cut=True)
-    part.thread(dt / 2.0)
-
-
-# --- пневматический фитинг: прямая муфта трубка-трубка -----------------------------------------------------------------------
-def _union_check(dims, length):
-    _need(dims, ("tube", "db", "l", "ts"), "муфта")
-    _positive(dims, ("tube", "db", "l", "ts"))
-    if dims["tube"] >= dims["db"] or 2.0 * dims["ts"] >= dims["l"]:
-        raise ShapeError("гнёзда под трубку не помещаются в корпус")
-
-
-def _union_volume(dims, length):
-    return math.pi * (dims["db"] / 2.0) ** 2 * dims["l"] - 2.0 * math.pi * (dims["tube"] / 2.0) ** 2 * dims["ts"]
-
-
-def _union_build(part, dims, length):
-    l, db, t, ts = dims["l"], dims["db"], dims["tube"] / 2.0, dims["ts"]
-    _revolve_profile(part, [(0.0, 0.0), (db / 2.0, 0.0), (db / 2.0, -l), (0.0, -l)])
-    _revolve_profile(part, [(0.0, -ts), (t, -ts), (t, 1.0), (0.0, 1.0)], cut=True)
-    _revolve_profile(part, [(0.0, -l + ts), (t, -l + ts), (t, -l - 1.0), (0.0, -l - 1.0)], cut=True)
-
-
 # --- алюминиевый профиль с T-пазами (сечение и длина) -------------------------------------------------------
 # Деталь: сечение (mkga_components/profile_section.py) выдавливается на длину по оси Z; сечение лежит в плоскости XOY
 # симметрично относительно начала координат. Объём = площадь сечения (точная формула) * длина.
@@ -1445,11 +1388,6 @@ SHAPES: dict[str, Shape] = {
                    _tnut_check, _tnut_volume, _tnut_build),
     "hammer_nut": Shape("hammer_nut", "Т-гайка «молоток» для паза профиля (тело со скосами, шейка, резьбовое отверстие)",
                         ("d", "P", "l", "w", "h"), False, "internal", _hnut_check, _hnut_volume, _hnut_build),
-    "fitting_male": Shape("fitting_male", "Пневматический фитинг: прямой штуцер push-in с наружной резьбой",
-                          ("dt", "P", "a", "s", "hh", "db", "l", "tube", "ts"), False, "external", _fitting_check,
-                          _fitting_volume, _fitting_build),
-    "fitting_union": Shape("fitting_union", "Пневматический фитинг: прямая муфта push-in трубка-трубка",
-                           ("tube", "db", "l", "ts"), False, "", _union_check, _union_volume, _union_build),
     "nut_hex": Shape("nut_hex", "Шестигранная гайка", ("d", "P", "s", "m", "dw"), False, "internal",
                      _nut_check, _nut_volume, _nut_build, volume_tol=3e-2, verify=_nut_verify),
     "romb_nut": Shape("romb_nut", "Ромб-гайка или ромб-сухарь (призма-параллелограмм с резьбовым отверстием)",
