@@ -676,6 +676,16 @@ class WindowTests(unittest.TestCase):
         plates = next(i for i in w.tree.get_children(profiles) if w._group_key(i) == "profiles/plates")
         self.assertEqual(len(w.tree.get_children(plates)), 5)
 
+    def test_drawing_gets_room_on_a_narrow_screen(self):
+        # Регресс CI (экран 1024 px): карточка параметров занимала почти пол-окна, холст чертежа получал ширину 1 px.
+        w = self.win
+        w._select_standard("din-912")
+        w.root.minsize(300, 300)
+        w.root.geometry("1000x760")                      # окно на всю ширину экрана 1024 px
+        self.pump(40)
+        self.assertGreater(w.canvas.winfo_width(), 100)  # чертёж виден
+        self.assertGreater(len(w.canvas.find_all()), 20)
+
     def test_subgroups_open_on_search_and_hold_matching_standards(self):
         w = self.win
         w.search_var.set("Т-болт")
@@ -910,7 +920,7 @@ class ModuleEntryTests(unittest.TestCase):
                 module.run(ctx)
         (_, catalog_arg), kwargs = run_app.call_args
         self.assertIn("din-912", catalog_arg.standards)
-        self.assertEqual(kwargs["version"], "0.13.1")
+        self.assertEqual(kwargs["version"], "0.13.2")
         self.assertEqual(kwargs["user_dir"], Path(ctx.data_dir) / "standards")
 
 

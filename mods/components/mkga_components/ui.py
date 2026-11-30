@@ -116,7 +116,8 @@ class ComponentsWindow(WindowBase):
         search.grid(row=1, column=0, sticky="ew", pady=(t.pad_small, t.pad_small))
         self.search_var.trace_add("write", lambda *_: self._fill_tree())
         self.tree = ttk.Treeview(card, show="tree", selectmode="browse", height=10)
-        self.tree.column("#0", width=t.px(310), stretch=True)
+        wide = self.root.winfo_screenwidth() >= t.px(1300)       # на узких экранах дерево уже, иначе чертёж сжимается до нуля
+        self.tree.column("#0", width=t.px(310 if wide else 262), stretch=True)
         self.tree.grid(row=2, column=0, sticky="nsew")
         sb = ttk.Scrollbar(card, orient="vertical", command=self.tree.yview)
         sb.grid(row=2, column=1, sticky="ns")
@@ -134,18 +135,18 @@ class ComponentsWindow(WindowBase):
         wrap = t.px(340)
         ttk.Label(card, text="Параметры", style="Card.Heading.TLabel").grid(row=0, column=0, sticky="w")
         head_buttons = ttk.Frame(card, style="CardInner.TFrame", padding=0)
-        head_buttons.grid(row=0, column=1, sticky="e")
+        head_buttons.grid(row=1, column=0, columnspan=2, sticky="w", pady=(t.px(4), 0))
         self.std_title = ttk.Label(card, style="Card.TLabel", wraplength=wrap, justify="left")
-        self.std_title.grid(row=1, column=0, columnspan=2, sticky="w", pady=(t.pad_small, 0))
+        self.std_title.grid(row=2, column=0, columnspan=2, sticky="w", pady=(t.pad_small, 0))
         self.std_aliases = ttk.Label(card, style="Card.Small.Muted.TLabel", wraplength=wrap, justify="left")
-        self.std_aliases.grid(row=2, column=0, columnspan=2, sticky="w")
+        self.std_aliases.grid(row=3, column=0, columnspan=2, sticky="w")
 
-        self.size_label, self.size_box = self._combo(card, 3, 0, "Типоразмер", self.size_var)
-        self.length_label, self.length_box = self._combo(card, 3, 1, "Длина, мм", self.length_var)
+        self.size_label, self.size_box = self._combo(card, 4, 0, "Типоразмер", self.size_var)
+        self.length_label, self.length_box = self._combo(card, 4, 1, "Длина, мм", self.length_var)
         self.length_hint = ttk.Label(card, textvariable=self.length_hint_var, style="Card.Small.Muted.TLabel",
                                      wraplength=wrap, justify="left")
-        self.length_hint.grid(row=5, column=0, columnspan=2, sticky="w", pady=(t.px(2), 0))
-        self.class_label, self.class_box = self._combo(card, 6, 0, "Класс прочности", self.class_var, span=2)
+        self.length_hint.grid(row=6, column=0, columnspan=2, sticky="w", pady=(t.px(2), 0))
+        self.class_label, self.class_box = self._combo(card, 7, 0, "Класс прочности", self.class_var, span=2)
         self.size_box.bind("<<ComboboxSelected>>", lambda e: self._on_size_changed())
         self.size_box.bind("<KeyRelease>", lambda e: self._on_size_changed())
         self.length_box.bind("<<ComboboxSelected>>", lambda e: self._params_changed())
@@ -153,7 +154,7 @@ class ComponentsWindow(WindowBase):
         self.class_box.bind("<<ComboboxSelected>>", lambda e: self._params_changed())
 
         self.std_verified = ttk.Label(card, style="Card.TLabel", wraplength=wrap, justify="left")
-        self.std_verified.grid(row=8, column=0, columnspan=2, sticky="w", pady=(t.pad, 0))
+        self.std_verified.grid(row=9, column=0, columnspan=2, sticky="w", pady=(t.pad, 0))
         self.fav_btn = ttk.Button(head_buttons, text="☆ В избранное", style="Card.Ghost.TButton", command=self._toggle_favorite)
         self.fav_btn.pack(side="left", padx=(0, t.px(4)))
         info = ttk.Button(head_buttons, text="Источник…", style="Card.Ghost.TButton", command=self._show_source)
@@ -161,7 +162,7 @@ class ComponentsWindow(WindowBase):
         names = ttk.Button(head_buttons, text="Свои имена…", style="Card.Ghost.TButton", command=self._edit_names)
         names.pack(side="left", padx=(t.px(4), 0))
         self._buttons += [self.fav_btn, info, names]
-        card.rowconfigure(9, weight=1)
+        card.rowconfigure(10, weight=1)
         return card
 
     def _combo(self, card, row: int, col: int, text: str, var: tk.StringVar, span: int = 1):
