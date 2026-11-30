@@ -51,5 +51,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${GITHUB_REF_NAME}" --draft --title "MKGA ${GITHUB_REF_NAME}" \
-            --notes "Неофициальный проект, с АСКОН не связан. Установка: docs/INSTALL.md. Контрольные суммы: SHA256SUMS.txt. Проверено на КОМПАС-3D v24 (полная версия); подробности и ограничения в CHANGELOG.md." \
+            --notes "Неофициальный проект, с АСКОН не связан. Установка: docs/INSTALL.md. Контрольные суммы: SHA256SUMS.txt. Проверено на КОМПАС-3D v24 и v25 (полные версии); подробности и ограничения в CHANGELOG.md." \
             build/MKGA-*-windows.zip build/SHA256SUMS.txt
