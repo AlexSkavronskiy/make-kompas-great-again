@@ -35,6 +35,7 @@ from ..installer import InstallError, install_from_registry, install_zip, list_i
 from ..launcher import start_mod
 from ..manifest import ManifestError
 from ..registry import RegistryEntry, RegistryError, load_registry
+from .. import updater
 from ..runner import ModContext
 from .base import WindowBase
 from .theme import palette_by_name
@@ -73,9 +74,14 @@ class HubWindow(WindowBase):
         remover: Callable[..., bool] = uninstall,
         state: dict | None = None,
         bundled: list[BundledMod] | None = None,
+        update_ops: updater.UpdateOps | None = None,
     ):
         self.mods_dir = Path(mods_dir)
         self.registry = registry
+        self._update_ops = update_ops          # None: обновления отключены (тесты, снимки)
+        self._update_release: updater.Release | None = None
+        self.update_started = False
+        self._mods_offered = False
         self.theme_name = theme_name
         self._loader, self._launcher = loader, launcher
         self._installer, self._zip_installer, self._remover = installer, zip_installer, remover
@@ -101,12 +107,15 @@ class HubWindow(WindowBase):
         for problem in self._bundled_problems:
             self.log(f"Поставка: {problem}", tag="error")
         self.register("catalog", self._on_catalog)
+        self.register("update_found", self._on_update_found)
+        self.register("update_prepared", self._on_update_prepared)
         self.register("mod_exit", self._on_mod_exit)
         self._build()
         self.search_var.set(state.get("query", ""))
         self.show_page(self._page)
         if not self.catalog_loaded:
             self.refresh_catalog()
+        self._start_update_logic(state)
 
     # =========================== построение ===========================================================
     def _build(self) -> None:
@@ -141,6 +150,7 @@ class HubWindow(WindowBase):
         ttk.Label(side, text="Make KOMPAS Great Again", style="Small.Muted.TLabel").grid(row=1, column=0, sticky="w")
         ttk.Label(side, text=f"Версия {stage_label(__version__)}", style="Small.Muted.TLabel").grid(
             row=2, column=0, sticky="w", pady=(0, t.pad))
+        self._build_update_widgets(side)
         self._nav: dict[str, ttk.Button] = {}
         for i, (key, text, icon) in enumerate(_PAGES):
             button = ttk.Button(side, text=self.label(text, icon), style="Nav.TButton",
@@ -156,6 +166,14 @@ class HubWindow(WindowBase):
         self._theme_btn = ttk.Button(side, text=f"Тема: {THEME_LABEL[self.theme_name]}", style="Ghost.TButton",
                                      command=self._cycle_theme)
         self._theme_btn.grid(row=14, column=0, sticky="ew", pady=(t.pad_small, 0))
+        if self._update_ops is not None:
+            ttk.Button(side, text="Проверить обновления", style="Ghost.TButton",
+                       command=lambda: self._check_updates(force=True)).grid(row=15, column=0, sticky="ew",
+                                                                              pady=(t.pad_small, 0))
+            self._auto_var = tk.BooleanVar(value=bool(self.ctx.settings.get("auto_update_check", True)))
+            ttk.Checkbutton(side, text="Искать обновления сами", variable=self._auto_var, style="TCheckbutton",
+                            command=lambda: self.ctx.settings.set("auto_update_check", bool(self._auto_var.get()))
+                            ).grid(row=16, column=0, sticky="w", pady=(t.pad_small, 0))
 
     def _build_mods_page(self, parent: tk.Misc) -> ttk.Frame:
         t, p = self.theme, self.theme.palette
@@ -454,6 +472,7 @@ class HubWindow(WindowBase):
             self.log(error, tag="error")
             self.set_status("Каталог недоступен")
         self.refresh_rows()
+        self._offer_mod_updates()
 
     # =========================== действия над модами ==================================================
     def _friendly(self, fn: Callable[[ModContext], None]) -> Callable[[ModContext], None]:
@@ -469,18 +488,48 @@ class HubWindow(WindowBase):
         if row is None or not row.can_install or self._busy:
             return
         entry = row.entry
+        self.run_in_background(self._friendly(lambda ctx: self._install_entry(ctx, entry)), "Установка")
+
+    def _install_entry(self, ctx: ModContext, entry: RegistryEntry) -> None:
+        """Установить или обновить мод из каталога или из поставки (рабочий поток). Данные мода (`data/<id>`) не затрагиваются."""
         bundle = self._bundled.get(entry.id) if entry.repo == BUNDLED_REPO else None
+        if bundle is not None:
+            ctx.log(f"Ставлю «{entry.name}» {entry.tag} из поставки (без сети) и проверяю хеш…", tag="muted")
+            manifest = self._zip_installer(bundle.path, self.mods_dir, expected_id=entry.id, expected_sha256=entry.sha256)
+        else:
+            ctx.log(f"Скачиваю «{entry.name}» {entry.tag} и проверяю хеш…", tag="muted")
+            manifest = self._installer(entry, self.mods_dir)
+        ctx.log(f"Установлено: {manifest.name} {manifest.version}", tag="ok")
+
+    def _offer_mod_updates(self) -> None:
+        """После загрузки каталога: если у установленных модов есть новые версии, предложить обновить их все сразу.
+
+        Не чаще раза за запуск; отказ запоминается для этого набора версий (напоминать будет только карточка мода).
+        Работает только в рабочем хабе (`update_ops` задан): тесты и снимки окон тихие.
+        """
+        if self._update_ops is None or self._mods_offered or self._busy:
+            return
+        due = [r for r in self.rows if r.state == UPDATE and r.is_installed and r.entry is not None]
+        if not due:
+            return
+        self._mods_offered = True
+        signature = ";".join(f"{r.id}={r.latest_tag}" for r in due)
+        listing = "\n".join(f"  • {r.name}: {r.installed_version} → {(r.latest_tag or '').lstrip('vV')}" for r in due)
+        if self.ctx.settings.get("mods_update_declined") == signature:
+            self.log("Есть новые версии модов (обновить: кнопка «Обновить» в карточке мода):\n" + listing, tag="muted")
+            return
+        if not messagebox.askyesno("Обновление модов", f"Есть новые версии установленных модов:\n\n{listing}\n\n"
+                                   "Обновить сейчас? Ваши данные мода (настройки, свои детали, имена) не затрагиваются; "
+                                   "закройте окна этих модов.", parent=self.root):
+            self.ctx.settings.set("mods_update_declined", signature)
+            return
+        entries = [r.entry for r in due]
 
         def work(ctx: ModContext) -> None:
-            if bundle is not None:
-                ctx.log(f"Ставлю «{entry.name}» {entry.tag} из поставки (без сети) и проверяю хеш…", tag="muted")
-                manifest = self._zip_installer(bundle.path, self.mods_dir, expected_id=entry.id, expected_sha256=entry.sha256)
-            else:
-                ctx.log(f"Скачиваю «{entry.name}» {entry.tag} и проверяю хеш…", tag="muted")
-                manifest = self._installer(entry, self.mods_dir)
-            ctx.log(f"Установлено: {manifest.name} {manifest.version}", tag="ok")
+            for entry in entries:
+                self._install_entry(ctx, entry)
 
-        self.run_in_background(self._friendly(work), "Установка")
+        self.run_in_background(self._friendly(work), "Обновление модов")
 
     def _install_from_file(self) -> None:
         if self._busy:
@@ -628,6 +677,153 @@ class HubWindow(WindowBase):
             self.log("Откройте КОМПАС: пункты появятся в меню «Приложения → Утилиты».", tag="muted")
         self.refresh_history()
 
+    # =========================== обновление хаба ======================================================
+    def _build_update_widgets(self, side: ttk.Frame) -> None:
+        """Сообщение «Доступна версия X» и кнопки (скрыты, пока обновления нет)."""
+        t = self.theme
+        self._upd_label = ttk.Label(side, text="", style="PillAccent.TLabel", anchor="center", wraplength=t.px(220))
+        self._upd_row = ttk.Frame(side)          # обе кнопки в одной строке: боковой панели не хватает высоты
+        self._upd_row.columnconfigure((0, 1), weight=1, uniform="upd")
+        self._upd_btn = ttk.Button(self._upd_row, text="Обновить…", style="Primary.TButton", command=self._update_clicked)
+        self._upd_skip = ttk.Button(self._upd_row, text="Пропустить", style="Ghost.TButton", command=self._skip_update)
+        self._upd_btn.grid(row=0, column=0, sticky="ew", padx=(0, t.px(2)))
+        self._upd_skip.grid(row=0, column=1, sticky="ew", padx=(t.px(2), 0))
+        self._upd_label.grid(row=6, column=0, sticky="ew", pady=(t.pad_small, 0))
+        self._upd_row.grid(row=7, column=0, sticky="ew", pady=(t.pad_small, 0))
+        for w in (self._upd_label, self._upd_row):
+            w.grid_remove()
+        self._buttons.append(self._upd_btn)
+
+    def _start_update_logic(self, state: dict | None) -> None:
+        """При запуске: показать найденное раньше и, если пора и не отключено, проверить заново (раз в сутки, в фоне)."""
+        if self._update_ops is None:
+            return
+        cached = (state or {}).get("update") or updater.release_from_dict(self.ctx.settings.get("update_release") or {})
+        if cached is not None and updater.is_newer(cached.version, __version__):
+            self._show_update(cached)
+        if os.environ.get("MKGA_NO_UPDATE_CHECK"):         # замеры и снимки окон: без обращения к сети
+            return
+        if self.ctx.settings.get("auto_update_check", True) and updater.due(self.ctx.settings.get("last_update_check")):
+            self._check_updates(force=False)
+
+    def _check_updates(self, force: bool) -> None:
+        if self._update_ops is None:
+            return
+        if force:
+            self.set_status("Проверяю обновления…")
+        ops = self._update_ops
+
+        def work() -> None:
+            try:
+                self.post("update_found", ops.check(), "", force)
+            except updater.UpdateError as e:
+                self.post("update_found", None, str(e), force)
+            except Exception as e:  # noqa: BLE001  проверка обновлений не должна ронять хаб
+                self.post("update_found", None, f"Не удалось проверить обновления: {type(e).__name__}: {e}", force)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_update_found(self, release: "updater.Release | None", error: str, force: bool) -> None:
+        if error:
+            self.log(error, tag="error" if force else "muted")
+            if force:
+                self.set_status("Обновления: не удалось проверить")
+            return
+        import time
+        self.ctx.settings.set("last_update_check", time.time())
+        if release is None:
+            self.ctx.settings.set("update_release", {})
+            self._hide_update()
+            if force:
+                self.log(f"Установлена последняя версия: {stage_label(__version__)}.", tag="ok")
+                self.set_status("Обновлений нет")
+            return
+        self.ctx.settings.set("update_release", updater.release_to_dict(release))
+        if force or self.ctx.settings.get("skipped_update") != release.version:
+            self._show_update(release)
+            self.log(f"Доступна новая версия: {stage_label(release.version)} (у вас {stage_label(__version__)}).", tag="ok")
+
+    def _show_update(self, release: "updater.Release") -> None:
+        self._update_release = release
+        self._upd_label.configure(text=f"Доступна версия {stage_label(release.version)}")
+        for w in (self._upd_label, self._upd_row):
+            w.grid()
+
+    def _hide_update(self) -> None:
+        self._update_release = None
+        for w in (self._upd_label, self._upd_row):
+            w.grid_remove()
+
+    def _skip_update(self) -> None:
+        if self._update_release is not None:
+            self.ctx.settings.set("skipped_update", self._update_release.version)
+            self.log(f"Версия {stage_label(self._update_release.version)} пропущена: напоминать не будем (кнопка «Проверить "
+                     "обновления» покажет её снова).", tag="muted")
+        self._hide_update()
+
+    def _update_clicked(self) -> None:
+        release, ops = self._update_release, self._update_ops
+        if release is None or ops is None or self._busy:
+            return
+        target = ops.app_dir()
+        if target is None:
+            messagebox.showinfo("Обновление", "Вы запускаете хаб из исходников, обновить его на месте нельзя.\n\n"
+                                f"Обновите репозиторий (git pull) или скачайте релиз: {release.page_url or 'GitHub'}",
+                                parent=self.root)
+            return
+        problem = ops.can_replace(target)
+        if problem:
+            messagebox.showwarning("Обновление", problem, parent=self.root)
+            return
+        size = f"{release.zip_size / 1048576:.0f} МБ" if release.zip_size else "около 20 МБ"
+        notes = updater.short_notes(release.notes)
+        text = (f"Установить MKGA {stage_label(release.version)} (сейчас {stage_label(__version__)})?\n\n"
+                + (f"{notes}\n\n" if notes else "")
+                + f"Будет скачано {size} с GitHub, проверена контрольная сумма, затем хаб закроется и откроется уже в новой "
+                  "версии. Ваши моды, настройки и свои детали не затрагиваются (они лежат в %APPDATA%\\MKGA). Прежняя версия "
+                  f"останется в папке «{target.name}.old».\n\nЗакройте окна модов перед тем, как согласиться: иначе обновление "
+                  "дождётся их закрытия.")
+        if not messagebox.askyesno("Обновление MKGA", text, parent=self.root):
+            return
+        self._set_busy(True)
+        self.set_status("Скачиваю обновление…")
+        self.log(f"Обновление до {stage_label(release.version)}: скачиваю и проверяю…", tag="muted")
+        last = [0.0]
+
+        def progress(done: int, total: int) -> None:
+            import time
+            if time.monotonic() - last[0] > 0.3:       # не засыпаем очередь сообщений
+                last[0] = time.monotonic()
+                self.set_status(f"Скачиваю обновление: {done * 100 // total}%" if total else "Скачиваю обновление…")
+
+        def work() -> None:
+            try:
+                self.post("update_prepared", ops.prepare(release, target, progress), "")
+            except updater.UpdateError as e:
+                self.post("update_prepared", None, str(e))
+            except Exception as e:  # noqa: BLE001
+                self.post("update_prepared", None, f"Обновление не удалось: {type(e).__name__}: {e}")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_update_prepared(self, prepared: "updater.Prepared | None", error: str) -> None:
+        self._set_busy(False)
+        if prepared is None:
+            self.log(error, tag="error")
+            self.log("Установленная версия не изменена.", tag="muted")
+            self.set_status("Обновление не удалось")
+            return
+        try:
+            log_path = self._update_ops.apply(prepared)
+        except updater.UpdateError as e:
+            self.log(str(e), tag="error")
+            self.log("Установленная версия не изменена.", tag="muted")
+            self.set_status("Обновление не удалось")
+            return
+        self.log(f"Обновление скачано и проверено. Хаб закрывается и откроется заново (журнал замены: {log_path}).", tag="ok")
+        self.update_started = True
+        self.close()
+
     # =========================== тема =================================================================
     def _cycle_theme(self) -> None:
         nxt = THEME_CYCLE[(THEME_CYCLE.index(self.theme_name) + 1) % len(THEME_CYCLE)]
@@ -640,7 +836,7 @@ class HubWindow(WindowBase):
         """Что сохранить при пересоздании окна (смена темы): страница, поиск, выбор, загруженный каталог."""
         return {"page": self._page, "query": self.search_var.get() if self.search_var else "",
                 "selected": self._selected, "entries": self.entries, "catalog_error": self.catalog_error,
-                "catalog_loaded": self.catalog_loaded}
+                "catalog_loaded": self.catalog_loaded, "update": self._update_release}
 
 
 def run_hub(registry: str, mods_dir: str | Path, store: BackupStore | None = None) -> None:
@@ -650,7 +846,8 @@ def run_hub(registry: str, mods_dir: str | Path, store: BackupStore | None = Non
     state: dict | None = None
     while True:
         theme_name = Settings(settings_path).get("theme", "system")
-        win = HubWindow(mods_dir=mods_dir, registry=registry, store=store, theme_name=theme_name, state=state)
+        win = HubWindow(mods_dir=mods_dir, registry=registry, store=store, theme_name=theme_name, state=state,
+                        update_ops=updater.UpdateOps())
         win.mainloop()
         if not win.restart_requested:
             break

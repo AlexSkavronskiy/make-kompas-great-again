@@ -58,7 +58,8 @@ def _open_target(target: str) -> None:
 
 def _measure(target: str, steps: int, shots: Path | None, exe: Path | None) -> dict:
     """Один замер в отдельном процессе (чистый Tk на каждую цель)."""
-    env = dict(os.environ, PYTHONIOENCODING="utf-8", MKGA_BENCH_RESIZE=target, MKGA_BENCH_STEPS=str(steps))
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", MKGA_BENCH_RESIZE=target, MKGA_BENCH_STEPS=str(steps),
+               MKGA_NO_UPDATE_CHECK="1")
     if shots:
         env["MKGA_BENCH_SHOTS"] = str(shots)
     if exe:
