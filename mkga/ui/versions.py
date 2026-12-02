@@ -119,7 +119,7 @@ class VersionsWindow(WindowBase):
         self.tree.bind("<<TreeviewOpen>>", lambda _e: self._on_open())
 
         # Заглушка поверх дерева: нет git, папка не репозиторий, ошибка (с кнопкой действия).
-        self.notice = ttk.Frame(card, style="Card.TFrame", padding=t.pad)
+        self.notice = ttk.Frame(card, style="CardInner.TFrame", padding=t.pad)
         self.notice.columnconfigure(0, weight=1)
         self.notice_text = ttk.Label(self.notice, style="Card.TLabel", wraplength=t.px(280), justify="left")
         self.notice_text.grid(row=0, column=0, sticky="ew")
@@ -162,7 +162,7 @@ class VersionsWindow(WindowBase):
         card.grid(row=2, column=0, sticky="nsew")
         card.columnconfigure(0, weight=1)
         card.rowconfigure(0, weight=1)
-        self.text_box = ttk.Frame(card, style="Card.TFrame")
+        self.text_box = ttk.Frame(card, style="CardInner.TFrame")
         self.text_box.grid(row=0, column=0, sticky="nsew")
         self.text_box.columnconfigure(0, weight=1)
         self.text_box.rowconfigure(0, weight=1)
@@ -180,7 +180,7 @@ class VersionsWindow(WindowBase):
         self.text.tag_configure("del", foreground=p.error)
         self.text.tag_configure("muted", foreground=p.muted)
 
-        self.images = ttk.Frame(card, style="Card.TFrame")
+        self.images = ttk.Frame(card, style="CardInner.TFrame")
         self.images.columnconfigure((0, 1), weight=1, uniform="img")
         self.images.rowconfigure(1, weight=1)
         self._img_caption: list[ttk.Label] = []
