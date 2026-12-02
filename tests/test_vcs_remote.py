@@ -67,6 +67,19 @@ class CredentialTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.roundtrip(FileCredentialStore(os.path.join(tmp, "c.json")))
 
+    def test_quick_account_switch_per_site(self):
+        store = MemoryCredentialStore()
+        ivan = Account(kind=GITHUB, host="github.com", login="ivan", web_url="https://github.com")
+        petr = Account(kind=GITHUB, host="github.com", login="petr", web_url="https://github.com")
+        store.save(ivan, Secret("t-ivan"))
+        store.save(petr, Secret("t-petr"))                     # новый вход становится основным
+        self.assertEqual(store.load("github.com")[1].token, "t-petr")
+        store.set_active("github.com", "ivan")
+        self.assertEqual(store.load("github.com")[0].login, "ivan")
+        self.assertEqual(store.load("github.com")[1].token, "t-ivan")
+        self.assertEqual([a.active for a in store.accounts()], [True, False])
+        self.assertEqual(store.load("github.com", "petr")[1].token, "t-petr")   # секрет не потерялся
+
     def test_secret_repr_hides_token(self):
         self.assertNotIn(TOKEN, repr(Secret(TOKEN)))
         self.assertNotIn(TOKEN, str(Secret(TOKEN, "refresh")))

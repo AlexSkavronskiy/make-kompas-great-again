@@ -1,4 +1,4 @@
-"""Мод «Версии проекта» (A07, `mods/versions/mkga_versions/ui.py`): настоящий git, фейковый КОМПАС, диалоги подменены.
+"""Мод «GitCAD» (A07, `mods/versions/mkga_versions/ui.py`): настоящий git, фейковый КОМПАС, диалоги подменены.
 
 Нужны дисплей (tkinter) и git; без них тесты пропускаются (CI без дисплея).
 """
@@ -310,7 +310,7 @@ class RemoteWindowTests(ProjectCase):
         win.push()
         self.idle()
         self.assertIn("Отправлено на сервер: ветка main", self.logged())
-        self.assertIn("синхронно с сервером", win.server_var.get())
+        self.assertIn("синхронно", win.server_var.get())
         self.part("Ось.m3d", 5, 60)
         self.repo.commit("Ось")
         win.refresh()
@@ -533,6 +533,53 @@ class RemoteWindowTests(ProjectCase):
             win.delete_branch("эскиз")
             self.idle()
         self.assertEqual([b.name for b in self.sync.branches()], ["main"])
+
+    def test_project_menu_recent_and_close(self):
+        other = self.tmp / "Другой проект"
+        other.mkdir()
+        win = self.open()
+        self.assertEqual(win.root.title(), f"GitCAD: MKGA — {self.project.name}")
+        self.assertEqual(win.folder_btn.cget("text"), "Проект  ▾")
+        win.set_folder(other)
+        self.idle()
+        self.assertEqual(win.state, "norepo")
+        menu = win.project_menu()
+        labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1) if menu.type(i) != "separator"]
+        self.assertTrue(labels[0].startswith(self.project.name))             # недавний проект первым
+        self.assertIn("Закрыть проект", labels)
+        menu.invoke(0)                                                        # вернуться к прежнему проекту
+        self.idle()
+        self.assertEqual((win.folder, win.state), (self.project, "ready"))
+        win.close_project()
+        self.idle()
+        self.assertEqual((win.folder, win.state), (None, "nofolder"))
+        self.assertEqual(win.ctx.settings.get("folder"), "")
+        self.assertEqual(win.root.title(), "GitCAD: MKGA")
+        self.assertEqual(win.recent_projects()[:2], [self.project, other])
+
+    def test_quick_account_switch_from_server_menu(self):
+        from mkga.vcs.credentials import Account, Secret
+        for login in ("ivan", "petr"):
+            self.creds.save(Account(kind="github", host="github.com", login=login, web_url="https://github.com"),
+                            Secret(f"t-{login}"))
+        self.sync.set_remote("https://github.com/ivan/proekt.git")
+        win = self.open()
+        self.assertIn("GitHub: petr", win.folder_var.get())                    # последний вход основной
+        self.assertIn("ivan/proekt", win.server_var.get())
+        menu = win.server_menu()
+        index = next(i for i in range(menu.index("end") + 1)
+                     if menu.type(i) == "cascade" and "Аккаунт на github.com" in menu.entrycget(i, "label"))
+        sub = win.root.nametowidget(menu.entrycget(index, "menu"))
+        labels = [sub.entrycget(i, "label") for i in range(sub.index("end") + 1) if sub.type(i) != "separator"]
+        self.assertEqual(labels, ["     ivan", "✓  petr", "Войти другим аккаунтом…"])
+        sub.invoke(0)
+        self.assertEqual(self.creds.load("github.com")[0].login, "ivan")
+        self.assertIn("GitHub: ivan", win.folder_var.get())
+        from mkga.vcs.remote import parse_remote_url
+        dialog = win.login_other(parse_remote_url("https://github.com/ivan/proekt"))
+        self.assertTrue(dialog.force_login)
+        dialog.next()
+        self.assertEqual(dialog.step, 1)                                       # вход заново, а не пропуск
 
     def test_dialogs_fit_small_screen(self):
         from mkga.ui.bench import find_clipped_widgets

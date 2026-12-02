@@ -1,4 +1,4 @@
-"""Окна сервера для мода «Версии проекта» (задача A11): подключение к GitHub / GitLab, получение проекта с сайта,
+"""Окна сервера для мода «GitCAD» (задача A11): подключение к GitHub / GitLab, получение проекта с сайта,
 учётные записи, новый запрос на слияние и выбор версий при конфликте.
 
 Все окна это `Dialog` поверх главного окна мода (`VersionsWindow`): тема та же, размеры через `theme.px`, сеть и git
@@ -118,11 +118,13 @@ class ConnectDialog(Dialog):
     `login_only=True`: только вход (для «Получить проект с сайта» и «Учётные записи»), затем `on_login(account)`.
     """
 
-    def __init__(self, win, *, login_only: bool = False, on_login=None):
+    def __init__(self, win, *, login_only: bool = False, on_login=None, force_login: bool = False,
+                 web_url: str | None = None):
         super().__init__(win, "Подключить к GitHub / GitLab" if not login_only else "Вход в GitHub / GitLab",
                          (640, 560))
         self.login_only = login_only
         self.on_login = on_login
+        self.force_login = force_login
         self.provider = None
         self.account: Account | None = None
         self.repos: list = []
@@ -135,6 +137,12 @@ class ConnectDialog(Dialog):
         self._build()
         for var in (self.token_var, self.repo_name_var, self.url_var, self.server_var):
             var.trace_add("write", lambda *_a: self.update())
+        if web_url:                                   # «Войти другим аккаунтом» для сайта проекта
+            host = web_url.split("://", 1)[-1]
+            key = "github" if host == "github.com" else "gitlab" if host == "gitlab.com" else "server"
+            self.service_var.set(key)
+            if key == "server":
+                self.server_var.set(web_url)
         self.show_step(0)
         self.fit()
 
@@ -302,7 +310,7 @@ class ConnectDialog(Dialog):
         server = self.service_var.get() == "server"
         self.server_entry.state(["!disabled"] if server else ["disabled"])
         if self.step == 0:
-            known = self._known_account()
+            known = None if self.force_login else self._known_account()
             self.known_var.set(f"Вход уже выполнен: {known.login}. «Далее» сразу к выбору репозитория." if known
                                else "")
         _enable(self.back_btn, self.step > 0 and not busy)
@@ -361,7 +369,7 @@ class ConnectDialog(Dialog):
             except RemoteError as e:
                 self.win.log(str(e), tag="error")
                 return
-            known = self._known_account()
+            known = None if self.force_login else self._known_account()
             if known is not None and not self.login_only:
                 self.account = known
                 self.show_step(2)

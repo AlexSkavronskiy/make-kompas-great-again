@@ -1,7 +1,7 @@
 """Сервер и ветки репозитория проекта (задача A11): отправить, получить, получить проект с сайта, ветки, конфликты.
 
 Нормативно: `docs/tasks/A11-remote-repositories.md`, шаги 1-2 и 4; `docs/PRINCIPLES.md`, п. 1. Логика без интерфейса,
-её вызывает окно мода «Версии проекта» (`mods/versions`) и команды `python -m mkga vcs ...`.
+её вызывает окно мода «GitCAD» (`mods/versions`) и команды `python -m mkga vcs ...`.
 
 **Файлы пользователя меняются только через сессию отката.** Всё, что переписывает рабочую папку (`pull`,
 переключение и слияние веток, выбор версии в конфликте, отмена слияния), идёт по одной схеме:
@@ -91,7 +91,7 @@ class SyncState:
         if self.upstream is None:
             return "ветка ещё не на сервере"
         if not self.ahead and not self.behind:
-            return "синхронно с сервером"
+            return "синхронно"
         parts = []
         if self.ahead:
             parts.append(f"↑{self.ahead}")

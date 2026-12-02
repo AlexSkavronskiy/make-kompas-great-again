@@ -1,4 +1,4 @@
-"""Окно мода «Версии проекта» (задачи A07, A11): папка проекта как панель Source Control в VS Code.
+"""Окно мода «GitCAD» (id `versions`, задачи A07, A11): папка проекта как панель Source Control в VS Code.
 
 Слева дерево «Изменения» (новые, изменённые, удалённые файлы на диске) и «История» (фиксации, раскрываются в файлы),
 под ним поле сообщения и «Зафиксировать». Справа различия выбранного файла: вкладки «Сводка», «Рецепт», «Картинки»
@@ -21,7 +21,7 @@
   (только по согласию, `mkga.vcs.git.ensure_git`), без КОМПАСа работает всё, кроме чтения деталей.
 
 Логика без интерфейса в ядре: `mkga/vcs/view.py`, `mkga/vcs/sync.py`, `mkga/vcs/remote.py`. Здесь только окно.
-Папка проекта выбирается в окне («Папка…») и запоминается в настройках мода.
+Проект выбирается в меню «Проект ▾» (недавние, открыть папку, получить с сайта, закрыть) и запоминается в настройках мода.
 """
 
 from __future__ import annotations
@@ -50,6 +50,8 @@ TABS = (("summary", "Сводка"), ("recipe", "Рецепт"), ("images", "К�
 PAGES = (("changes", "Изменения"), ("requests", "Запросы на слияние"))
 IMAGE_BOX = 300          # картинка версии вписывается в квадрат этого размера (логические px)
 HISTORY_LIMIT = 100
+RECENT_LIMIT = 8         # сколько недавних проектов помнит меню «Проект»
+MOD_TITLE = "GitCAD"
 
 
 class VersionsWindow(WindowBase):
@@ -91,6 +93,8 @@ class VersionsWindow(WindowBase):
                               ("requests", self._on_requests), ("requests_reload", self.load_requests)):
             self.register(kind, handler)
         self._build()
+        if self.folder is not None and not folder_label:
+            self._remember(self.folder)
         self.refresh()
         if auto_kompas:
             self._queued.append(self.check_kompas)
@@ -106,13 +110,13 @@ class VersionsWindow(WindowBase):
         head = ttk.Frame(root, padding=(t.pad, t.pad, t.pad, 0))
         head.grid(row=0, column=0, sticky="ew")
         head.columnconfigure(0, weight=1)
-        ttk.Label(head, text="Версии проекта", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(head, text=MOD_TITLE, style="Title.TLabel").grid(row=0, column=0, sticky="w")
         self.folder_var = tk.StringVar(value=self._folder_text())
         ttk.Label(head, textvariable=self.folder_var, style="Small.Muted.TLabel").grid(row=1, column=0, sticky="w")
         pill, check = self.build_kompas_pill(head)
         pill.grid(row=0, column=1, rowspan=2, padx=(t.pad, t.pad_small))
         check.grid(row=0, column=2, rowspan=2)
-        self.folder_btn = ttk.Button(head, text="Папка…", style="Ghost.TButton", command=self.choose_folder)
+        self.folder_btn = ttk.Button(head, text="Проект  ▾", style="Ghost.TButton", command=self.show_project_menu)
         self.folder_btn.grid(row=0, column=3, rowspan=2, padx=(t.pad_small, 0))
         self.refresh_btn = ttk.Button(head, text=self.label("Обновить", "refresh"), style="Ghost.TButton",
                                       command=self.refresh)
@@ -446,12 +450,77 @@ class VersionsWindow(WindowBase):
 
     # =========================== папка проекта ========================================================
     def _title_text(self) -> str:
-        return f"Версии проекта: MKGA — {self.folder.name or self.folder}" if self.folder else "Версии проекта: MKGA"
+        return f"{MOD_TITLE}: MKGA — {self.folder.name or self.folder}" if self.folder else f"{MOD_TITLE}: MKGA"
 
     def _folder_text(self) -> str:
-        if self._fixed_label:
-            return self._fixed_label
-        return str(self.folder) if self.folder else "Папка проекта не выбрана"
+        text = self._fixed_label or (str(self.folder) if self.folder else "Проект не открыт")
+        account = self._account_text()
+        return f"{text}   ·   {account}" if account else text
+
+    def _account_text(self) -> str:
+        """«GitHub: ivan» для сайта, где лежит проект (основной вход для этого сайта)."""
+        st = self.sync_state
+        if st is None or not st.remote_url:
+            return ""
+        try:
+            ref = parse_remote_url(st.remote_url)
+            found = self.credentials.load(ref.host)
+        except (RemoteError, CredentialError):
+            return ""
+        if found is None:
+            return f"{ref.host}: вход не выполнен"
+        account = found[0]
+        return f"{'GitHub' if account.kind == 'github' else 'GitLab'}: {account.login}"
+
+    def recent_projects(self) -> list[Path]:
+        """Недавние проекты (из настроек мода), существующие папки, новые первыми."""
+        items = self.ctx.settings.get("recent", []) or []
+        out = []
+        for item in items:
+            path = Path(str(item))
+            if path.is_dir() and path not in out:
+                out.append(path)
+        return out[:RECENT_LIMIT]
+
+    def _remember(self, folder: Path) -> None:
+        items = [str(folder)] + [str(p) for p in self.recent_projects() if p != folder]
+        self.ctx.settings.set("recent", items[:RECENT_LIMIT])
+
+    def project_menu(self) -> tk.Menu:
+        """Меню «Проект»: недавние, открыть папку, получить с сайта, закрыть проект."""
+        menu = self._menu()
+        recent = [p for p in self.recent_projects() if p != self.folder]
+        for path in recent:
+            menu.add_command(label=f"{path.name}   ({path.parent})", command=lambda f=path: self.set_folder(f))
+        if recent:
+            menu.add_separator()
+        menu.add_command(label="Открыть папку проекта…", command=self.choose_folder)
+        menu.add_command(label="Получить проект с сайта…", command=self.open_clone)
+        menu.add_separator()
+        menu.add_command(label="Закрыть проект", command=self.close_project,
+                         state="normal" if self.folder is not None else "disabled")
+        return menu
+
+    def show_project_menu(self) -> None:
+        if not self._busy:
+            self._post_menu(self.project_menu(), self.folder_btn)
+
+    def close_project(self) -> None:
+        """Закрыть проект: окно возвращается к выбору (файлы и репозиторий не трогаются)."""
+        if self._busy or self.folder is None:
+            return
+        self.folder = None
+        self._fixed_label = None
+        self.ctx.settings.set("folder", "")
+        self.sync_state, self.branch_list = None, []
+        self.folder_var.set(self._folder_text())
+        self.root.title(self._title_text())
+        self._cache.clear()
+        self.selected = None
+        self.message_var.set("")
+        self._on_requests([], "")
+        self.show_page("changes")
+        self.refresh()
 
     def choose_folder(self) -> None:
         """Выбрать папку проекта (запоминается в настройках мода)."""
@@ -467,6 +536,8 @@ class VersionsWindow(WindowBase):
         self.folder = Path(folder).expanduser()
         self._fixed_label = None
         self.ctx.settings.set("folder", str(self.folder))
+        self._remember(self.folder)
+        self.sync_state, self.branch_list = None, []
         self.folder_var.set(self._folder_text())
         self.root.title(self._title_text())
         self._cache.clear()
@@ -900,7 +971,9 @@ class VersionsWindow(WindowBase):
     def _on_sync(self, state: SyncState, branches: list) -> None:
         was_merging = self.sync_state is not None and self.sync_state.merging
         self.sync_state, self.branch_list = state, branches
+        self.folder_var.set(self._folder_text())
         self._update_buttons()
+        self.root.after_idle(self.fit_min_size)    # длинная плашка сервера: окно не должно обрезать кнопки
         if state.merging and not was_merging and not self._dialogs:
             self.log("Слияние не закончено: нажмите «Выбрать версии…», чтобы решить, какие файлы оставить.",
                      tag="error")
@@ -936,15 +1009,14 @@ class VersionsWindow(WindowBase):
 
     @staticmethod
     def _server_name(url: str | None) -> str:
-        """Короткое имя сервера для плашки: `github.com/ivan/proekt` или имя папки-хранилища."""
+        """Короткое имя сервера для плашки: `ivan/proekt` (сайт и вход в строке под заголовком) или имя папки."""
         if not url:
             return ""
         try:
-            ref = parse_remote_url(url)
-            name = f"{ref.host}/{ref.path}"
+            name = parse_remote_url(url).path
         except RemoteError:
             name = Path(url).name or url
-        return name if len(name) <= 32 else "…" + name[-31:]
+        return name if len(name) <= 26 else "…" + name[-25:]
 
     def _reload_sync(self) -> None:
         if self.state != "ready" or self._closing or self.folder is None:
@@ -988,12 +1060,50 @@ class VersionsWindow(WindowBase):
                          state="normal" if connected else "disabled")
         menu.add_separator()
         menu.add_command(label="Получить проект с сайта…", command=self.open_clone)
+        self._add_account_menu(menu, st)
         menu.add_command(label="Учётные записи…", command=self.open_accounts)
         menu.add_separator()
         self._auto_var = tk.BooleanVar(master=self.root, value=bool(self.ctx.settings.get("auto_check_server", False)))
         menu.add_checkbutton(label="Проверять сервер при открытии окна", variable=self._auto_var,
                              command=lambda: self.ctx.settings.set("auto_check_server", bool(self._auto_var.get())))
         return menu
+
+    def _add_account_menu(self, menu: tk.Menu, st) -> None:
+        """Быстрая смена аккаунта для сайта проекта: «✓ ivan», «petr», «Войти другим аккаунтом…»."""
+        try:
+            ref = parse_remote_url(st.remote_url) if st is not None and st.remote_url else None
+            accounts = [a for a in self.credentials.accounts() if ref is not None and a.host == ref.host]
+        except (RemoteError, CredentialError):
+            ref, accounts = None, []
+        if ref is None:
+            return
+        sub = self._menu()
+        active = self.credentials.load(ref.host)
+        current = active[0].login if active else None
+        for account in accounts:
+            sub.add_command(label=("✓  " if account.login == current else "     ") + account.login,
+                            command=lambda a=account: self.switch_account(a))
+        if accounts:
+            sub.add_separator()
+        sub.add_command(label="Войти другим аккаунтом…", command=lambda: self.login_other(ref))
+        menu.add_cascade(label=f"Аккаунт на {ref.host}" + (f": {current}" if current else ""), menu=sub)
+
+    def switch_account(self, account) -> None:
+        """Сделать аккаунт основным для сайта: им пойдут «Отправить», «Получить» и запросы на слияние."""
+        try:
+            self.credentials.set_active(account.host, account.login)
+        except CredentialError as e:
+            self.log(str(e), tag="error")
+            return
+        self.log(f"Аккаунт для {account.host}: {account.login}.", tag="ok")
+        self.folder_var.set(self._folder_text())
+
+    def login_other(self, ref) -> None:
+        def done(account) -> None:
+            self.folder_var.set(self._folder_text())
+
+        return remote_ui.ConnectDialog(self, login_only=True, on_login=done, force_login=True,
+                                       web_url=f"{ref.scheme}://{ref.host}")
 
     def show_server_menu(self) -> None:
         self._post_menu(self.server_menu(), self.server_btn)

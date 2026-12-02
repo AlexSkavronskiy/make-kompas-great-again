@@ -1,4 +1,4 @@
-"""Учётные записи GitHub и GitLab для мода «Версии проекта» (задача A11).
+"""Учётные записи GitHub и GitLab для мода «GitCAD» (задача A11).
 
 Токен доступа хранится **только в Диспетчере учётных данных Windows** (Credential Manager, `CredWriteW` /
 `CredReadW` / `CredEnumerateW` / `CredDeleteW` через `ctypes`), запись с именем `MKGA:vcs:<хост>:<логин>`.
@@ -22,7 +22,7 @@ import json
 import os
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 #: Префикс имён записей в Диспетчере учётных данных.
@@ -44,6 +44,7 @@ class Account:
     login: str
     web_url: str         # https://github.com, https://gitlab.com, https://git.company.ru
     method: str = "token"    # token | device
+    active: bool = field(default=False, compare=False)   # этот вход git и окно берут для сайта по умолчанию
 
     @property
     def title(self) -> str:
@@ -96,7 +97,7 @@ def _account_from(comment: str, host: str, login: str) -> Account:
         data = {}
     kind = data.get("kind") or (GITHUB if host == "github.com" else GITLAB)
     return Account(kind=kind, host=host, login=login, web_url=data.get("web_url") or f"https://{host}",
-                   method=data.get("method") or "token")
+                   method=data.get("method") or "token", active=bool(data.get("active")))
 
 
 def _comment(account: Account) -> str:
@@ -119,10 +120,24 @@ class CredentialStore:
         raise NotImplementedError
 
     # --- общее ------------------------------------------------------------------------
-    def save(self, account: Account, secret: Secret) -> None:
-        """Сохранить или заменить учётную запись хоста и логина."""
+    def save(self, account: Account, secret: Secret, *, make_active: bool = True) -> None:
+        """Сохранить или заменить учётную запись хоста и логина; новый вход становится основным для сайта."""
         _check(account, secret)
         self._write(target_name(account.host, account.login), account.login, _comment(account), _secret_json(secret))
+        if make_active:
+            self.set_active(account.host, account.login)
+
+    def set_active(self, host: str, login: str) -> None:
+        """Быстрая смена аккаунта: этот логин становится основным для сайта (его берут git и окно)."""
+        host = host.lower()
+        for target, user, comment, blob in self._read_all():
+            if target[len(PREFIX):].rsplit(":", 1)[0] != host:
+                continue
+            account = _account_from(comment, host, user)
+            want = user == login
+            if account.active != want:
+                account.active = want
+                self._write(target, user, _comment(account), blob)
 
     def accounts(self) -> list[Account]:
         """Все учётные записи MKGA (без токенов), по хосту и логину."""
@@ -135,16 +150,20 @@ class CredentialStore:
     def load(self, host: str, login: str | None = None) -> tuple[Account, Secret] | None:
         """Учётная запись хоста (и логина, если задан) с секретом или None."""
         host = host.lower()
+        found = []
         for target, user, comment, blob in self._read_all():
             t_host = target[len(PREFIX):].rsplit(":", 1)[0]
             if t_host != host or (login and user != login):
                 continue
             try:
-                return _account_from(comment, t_host, user), _secret_from(blob)
+                found.append((_account_from(comment, t_host, user), _secret_from(blob)))
             except (ValueError, KeyError, TypeError):
                 raise CredentialError(f"запись {target} в Диспетчере учётных данных повреждена: войдите заново") \
                     from None
-        return None
+        if not found:
+            return None
+        found.sort(key=lambda pair: (not pair[0].active, pair[0].login))     # основной вход первым
+        return found[0]
 
     def delete(self, host: str, login: str) -> bool:
         """Удалить запись («Выйти»). True, если она была."""

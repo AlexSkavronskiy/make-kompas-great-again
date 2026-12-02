@@ -294,7 +294,7 @@ def _cmd_pull(args) -> int:
     if result.kind == CONFLICTS:
         for path in result.conflicts:
             print(f"  конфликт: {path}")
-        print("Выберите версии в моде «Версии проекта» (окно конфликтов) или отмените: git merge --abort")
+        print("Выберите версии в моде «GitCAD» (окно конфликтов) или отмените: git merge --abort")
         return 1
     return 0
 

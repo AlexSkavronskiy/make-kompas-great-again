@@ -92,7 +92,7 @@ class RemoteTests(SyncCase):
     def test_first_push_sets_upstream_and_state(self):
         state = self.sa.state()
         self.assertEqual((state.branch, state.upstream, state.ahead, state.behind), ("main", "origin/main", 0, 0))
-        self.assertEqual(state.text(), "синхронно с сервером")
+        self.assertEqual(state.text(), "синхронно")
         self.write(self.a, "Ось.m3d", b"AXIS")
         self.a.commit("Ось")
         self.assertEqual(self.sa.state().text(), "↑1")

@@ -78,7 +78,7 @@ def _demo(dark: bool):
 
 
 def _versions(dark: bool):
-    """Окно мода «Версии проекта» на проекте из двух фиксаций и правок на диске (нужен git). Даты, автор и id фиксаций постоянны."""
+    """Окно мода «GitCAD» на проекте из двух фиксаций и правок на диске (нужен git). Даты, автор и id фиксаций постоянны."""
     import json
     import os
     from mkga.core.fake import make_fake_kompas
@@ -146,7 +146,7 @@ class _DialogShot:
 
 
 def _versions_remote(view_name: str, dark: bool):
-    """Мод «Версии проекта» с сервером (A11), без сети: «сервер» это голый репозиторий в папке, адрес потом
+    """Мод «GitCAD» с сервером (A11), без сети: «сервер» это голый репозиторий в папке, адрес потом
     заменяется на https://github.com/ivan/proekt.git. Даты, автор и id фиксаций постоянны."""
     import os
     from mkga.core.fake import make_fake_kompas
