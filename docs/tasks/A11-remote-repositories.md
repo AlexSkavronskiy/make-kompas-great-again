@@ -1,6 +1,9 @@
 # A11. Контроль версий, часть 3: GitHub, GitLab, ветки и запросы на слияние прямо в моде
 
-**Статус:** не начато (решения владельца приняты 02.12.2026). **Нужен КОМПАС:** для картинок и сводок в окне конфликтов
+**Статус:** сделано 02.12.2026 (ядро `mkga/vcs/sync.py`, `remote.py`, `credentials.py`, мод «Версии проекта» 0.2.0), проверено
+автотестами без сети и снимками окон; **не выполнено:** шаг 0 (регистрация приложений MKGA, делает владелец, инструкция в
+[../VCS.md](../VCS.md), раздел «Приложения MKGA на GitHub и GitLab»; пока `remote_apps.json` без Client ID, вход только
+токеном) и живая проверка на настоящих GitHub и GitLab.com (нет входа владельца). Отчёт в конце файла. **Нужен КОМПАС:** для картинок и сводок в окне конфликтов
 (остальное без него). **Человек:** регистрация приложения MKGA на GitHub и GitLab.com (шаг 0, один раз), проверка на своих
 аккаунтах. **Зависит от:** A06, A07 (мод `mods/versions`).
 **Нормативно:** этот файл и [../AI_AND_VERSIONS.md](../AI_AND_VERSIONS.md), раздел 2 (решение 5) и 5.5. Принципы
@@ -114,3 +117,38 @@
 - MinGit не содержит Git Credential Manager: поэтому свой помощник, а не GCM.
 - `git checkout`/`git switch`/`git merge` меняют файлы мимо сессии: только по схеме шага 2 (track до, commit после).
 - Не логировать заголовки HTTP и адреса с токенами; в адрес remote токен не вписывать (`https://x:TOKEN@...` запрещено).
+
+## Отчёт исполнителя (02.12.2026)
+
+Сделано:
+
+- `mkga/vcs/credentials.py`: Диспетчер учётных данных Windows через `ctypes` (`MKGA:vcs:<хост>:<логин>`, секрет JSON с
+  токеном и `refresh_token`, открытая часть в `Comment`), хранилище в памяти (не Windows) и в файле только для тестов
+  (`MKGA_TEST_CREDENTIALS_FILE`). `Secret.__repr__` скрывает токен.
+- `mkga/vcs/remote.py`: `GitHubProvider`, `GitLabProvider(base_url)`: Device Flow (интервал, `slow_down`, отказ, срок,
+  отмена), `refresh` для GitLab, `whoami`, `create_repo` (имя транслитерируется в допустимое, приватный по умолчанию),
+  `list_repos`, PR/MR (создать, список со статусом проверок, слить), `RemoteError` по-русски без токена; `remote_apps.json`
+  с пустыми Client ID (кнопка входа по коду скрыта).
+- `mkga/vcs/sync.py`: `Sync` с `set_remote` (https без логина и пароля или папка), `fetch`, `ahead_behind`, `push` (без
+  `--force`, отказ сервера: «сначала получите»), `push_warnings` (файлы больше 100 МБ, репозиторий больше 1 ГБ), `pull`,
+  `clone`, ветки (`branches`, `create_branch`, `switch_branch`, `merge_branch`, `delete_branch` только слитой,
+  `delete_remote_branch`), конфликты (`conflict_items`, `resolve_conflicts` mine/theirs/both со сводками, `abort_merge`).
+  Всё, что меняет рабочую папку, идёт через `_guarded`: track затрагиваемых файлов (`git diff --name-only HEAD <цель>`),
+  команда git, commit сессии; при ошибке `merge --abort`, откат сессии, `reset --mixed` к прежней версии. Отказ при
+  незафиксированных изменениях (`DirtyError`) и открытых в КОМПАС файлах (`OpenFilesError`).
+- git получает токен через `-c credential.helper= -c credential.helper=<mkga-cli.exe vcs credential>`; сетевые команды
+  через `run_git_stream` (прогресс строками, «Отмена», таймаут 30 минут, без окна консоли).
+- `mkga/vcs/cli.py`: `vcs remote|fetch|push|pull|clone|branch|login|accounts|logout|credential`.
+- Мод «Версии проекта» 0.2.0: шапка с веткой и сервером, «Получить»/«Отправить», «Сервер…», мастер подключения, получение
+  проекта с сайта, учётные записи, страница запросов на слияние, окно конфликтов (`mods/versions/mkga_versions/remote_ui.py`).
+
+Проверено (Windows, git 2.51, без сети): `tests/test_vcs_sync.py` (22), `tests/test_vcs_remote.py` (19),
+`tests/test_versions_window.py` (12 новых тестов окна), снимки `versions-remote-*_s200_{light,dark}` без обрезания;
+1366x768 проверено подменой экрана. Токен проверен на утечки тестом с настоящим `git http-backend`.
+
+Не проверено: шаг 0 и живые GitHub/GitLab.com (вход по коду и токеном, приватный репозиторий, отправка, получение на втором
+компьютере, ветка, запрос на слияние, конфликт детали), свой GitLab-сервер, картинки в окне конфликтов на живом КОМПАС,
+помощник учётных данных из собранного exe при запуске из `MKGA.exe`.
+
+Ограничения: нет SSH-адресов (только https и токен), нет Git LFS, нет `rebase`/`stash`; отмена получения в «Истории
+изменений» возвращает файлы, но не историю git.
