@@ -15,7 +15,6 @@ from unittest import mock
 from mkga.core.fake import make_fake_kompas
 from mkga.core.model3d import Part
 from mkga.core.safe_io import BackupStore
-from mkga.launcher import versions_command
 from mkga.vcs import view
 from mkga.vcs.git import find_git
 from mkga.vcs.repo import Repo
@@ -185,28 +184,40 @@ class DiffTests(ProjectCase):
         by_bytes.assert_called_once()
 
 
-class CommandTests(unittest.TestCase):
-    def test_versions_command_from_sources(self):
-        with mock.patch("sys.frozen", False, create=True):
-            cmd = versions_command("C:/m/mods", "C:/Проект", "dark")
-        self.assertEqual(cmd[1:3], ["-m", "mkga"])
-        self.assertEqual(cmd[3:], ["--mods-dir", "C:/m/mods", "vcs", "gui", "C:/Проект", "--theme", "dark"])
+class GitLaunchTests(unittest.TestCase):
+    """git без окна консоли и повтор чтения, прерванного снаружи (0xC000013A, ошибка из окна в собранном exe)."""
 
-    def test_versions_command_frozen(self):
-        with mock.patch("sys.frozen", True, create=True):
-            cmd = versions_command("m", "p")
-        self.assertEqual(cmd[1:], ["--mods-dir", "m", "vcs", "gui", "p", "--theme", "system"])
+    def run_git(self, codes, read_only):
+        from mkga.vcs import git as gitmod
+        calls = []
 
-    def test_cli_registers_gui(self):
-        from mkga.__main__ import build_parser
-        args = build_parser().parse_args(["vcs", "gui", "папка", "--theme", "light", "--fake-kompas"])
-        self.assertEqual((args.folder, args.theme, args.fake_kompas), (Path("папка"), "light", True))
+        def fake_run(argv, **kw):
+            calls.append(kw)
+            return mock.Mock(returncode=codes[len(calls) - 1], stdout=b"ok", stderr=b"")
 
-    def test_cli_gui_refuses_missing_folder(self):
-        from mkga.__main__ import main
-        with mock.patch("mkga.ui.versions.run_versions") as run:
-            self.assertEqual(main(["vcs", "gui", str(Path(tempfile.gettempdir()) / "нет-такой-папки-mkga")]), 1)
-        run.assert_not_called()
+        exe = Path(tempfile.mkdtemp()) / "git.exe"
+        exe.write_bytes(b"")
+        with mock.patch.object(gitmod.subprocess, "run", side_effect=fake_run):
+            try:
+                return gitmod.run_git(".", "status", git=exe, read_only=read_only), calls
+            except gitmod.VcsError as e:
+                return e, calls
+
+    def test_git_runs_without_console_window(self):
+        result, calls = self.run_git([0], read_only=True)
+        self.assertEqual(result, b"ok")
+        if os.name == "nt":
+            self.assertEqual(calls[0]["creationflags"], 0x08000000)
+
+    def test_interrupted_read_is_retried_once(self):
+        result, calls = self.run_git([0xC000013A, 0], read_only=True)
+        self.assertEqual((result, len(calls)), (b"ok", 2))
+
+    def test_interrupted_write_is_not_retried_and_explained(self):
+        result, calls = self.run_git([0xC000013A], read_only=False)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("0xC000013A", str(result))
+        self.assertIn("файлы не тронуты", str(result))
 
 
 if __name__ == "__main__":

@@ -78,7 +78,7 @@ def _demo(dark: bool):
 
 
 def _versions(dark: bool):
-    """Окно «Версии» на проекте из двух фиксаций и правок на диске (нужен git). Даты, автор и id фиксаций постоянны."""
+    """Окно мода «Версии проекта» на проекте из двух фиксаций и правок на диске (нужен git). Даты, автор и id фиксаций постоянны."""
     import json
     import os
     from mkga.core.fake import make_fake_kompas
@@ -86,7 +86,8 @@ def _versions(dark: bool):
     from mkga.core.safe_io import BackupStore
     from mkga.runner import ModContext
     from mkga.ui.theme import DARK, LIGHT
-    from mkga.ui.versions import VersionsWindow
+    sys.path.insert(0, str(ROOT / "mods" / "versions"))
+    from mkga_versions.ui import VersionsWindow
     from mkga.vcs.repo import Repo
     from mkga.vcs.view import summarize_file
 

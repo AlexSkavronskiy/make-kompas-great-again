@@ -1,4 +1,4 @@
-"""Окно «Версии» (задача A07): папка проекта как панель Source Control в VS Code.
+"""Окно мода «Версии проекта» (задача A07): папка проекта как панель Source Control в VS Code.
 
 Слева дерево «Изменения» (новые, изменённые, удалённые файлы на диске) и «История» (фиксации, раскрываются в файлы),
 под ним поле сообщения и «Зафиксировать». Справа различия выбранного файла: вкладки «Сводка», «Рецепт», «Картинки»
@@ -13,7 +13,8 @@
 - git, КОМПАС и картинки работают в рабочем потоке, окно не зависает; без git окно предлагает скачать MinGit
   (только по согласию, `mkga.vcs.git.ensure_git`), без КОМПАСа работает всё, кроме чтения деталей.
 
-Логика без интерфейса: `mkga/vcs/view.py`. Запуск: `python -m mkga vcs gui <папка>` или кнопка «Версии проекта…» в хабе.
+Логика без интерфейса в ядре: `mkga/vcs/view.py` (git, сводки, рецепты, картинки; ею же пользуется MCP). Здесь только окно.
+Папка проекта выбирается в окне («Папка…») и запоминается в настройках мода.
 """
 
 from __future__ import annotations
@@ -23,13 +24,15 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from ..core.kompas import KompasError
-from ..runner import ModContext
-from ..vcs import view
-from ..vcs.git import VcsError, ensure_git, find_git
-from ..vcs.repo import Repo
-from .base import WindowBase
-from .theme import LIGHT, Palette
+from tkinter import filedialog
+
+from mkga.core.kompas import KompasError
+from mkga.runner import ModContext
+from mkga.ui.base import WindowBase
+from mkga.ui.theme import LIGHT, Palette
+from mkga.vcs import view
+from mkga.vcs.git import VcsError, ensure_git, find_git
+from mkga.vcs.repo import Repo
 
 TABS = (("summary", "Сводка"), ("recipe", "Рецепт"), ("images", "Картинки"))
 IMAGE_BOX = 300          # картинка версии вписывается в квадрат этого размера (логические px)
@@ -37,15 +40,16 @@ HISTORY_LIMIT = 100
 
 
 class VersionsWindow(WindowBase):
-    def __init__(self, ctx: ModContext, folder: str | Path, *, palette: Palette = LIGHT, git: str | Path | None = None,
-                 folder_label: str | None = None, auto_kompas: bool = True):
-        self.folder = Path(folder).expanduser()
+    def __init__(self, ctx: ModContext, folder: str | Path | None = None, *, palette: Palette = LIGHT,
+                 git: str | Path | None = None, folder_label: str | None = None, auto_kompas: bool = True,
+                 ask_folder=None):
+        self.folder = Path(folder).expanduser() if folder else None
         self._git = Path(git) if git is not None else None
-        self._folder_label = folder_label or str(self.folder)
+        self._fixed_label = folder_label                # подпись папки вместо пути (снимки окна)
         self._auto_kompas = auto_kompas
-        super().__init__(ctx, f"MKGA: версии — {self.folder.name or self.folder}", size=(1180, 720),
-                         min_size=(940, 560), palette=palette)
-        self.state = "loading"                       # loading | nogit | norepo | ready | error
+        self._ask_folder = ask_folder or filedialog.askdirectory
+        super().__init__(ctx, self._title_text(), size=(1180, 720), min_size=(940, 560), palette=palette)
+        self.state = "loading"                       # loading | nofolder | nogit | norepo | ready | error
         self.items: dict[str, view.FileItem] = {}    # iid дерева -> файл
         self._commit_iids: dict[str, str] = {}       # iid дерева -> id коммита (ещё не раскрытые)
         self._loaded_commits: dict[str, str] = {}    # iid дерева -> id коммита (файлы уже загружены)
@@ -77,14 +81,17 @@ class VersionsWindow(WindowBase):
         head.grid(row=0, column=0, sticky="ew")
         head.columnconfigure(0, weight=1)
         ttk.Label(head, text="Версии проекта", style="Title.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(head, text=self._folder_label, style="Small.Muted.TLabel").grid(row=1, column=0, sticky="w")
+        self.folder_var = tk.StringVar(value=self._folder_text())
+        ttk.Label(head, textvariable=self.folder_var, style="Small.Muted.TLabel").grid(row=1, column=0, sticky="w")
         pill, check = self.build_kompas_pill(head)
         pill.grid(row=0, column=1, rowspan=2, padx=(t.pad, t.pad_small))
         check.grid(row=0, column=2, rowspan=2)
+        self.folder_btn = ttk.Button(head, text="Папка…", style="Ghost.TButton", command=self.choose_folder)
+        self.folder_btn.grid(row=0, column=3, rowspan=2, padx=(t.pad_small, 0))
         self.refresh_btn = ttk.Button(head, text=self.label("Обновить", "refresh"), style="Ghost.TButton",
                                       command=self.refresh)
-        self.refresh_btn.grid(row=0, column=3, rowspan=2, padx=(t.pad_small, 0))
-        self._buttons.append(self.refresh_btn)
+        self.refresh_btn.grid(row=0, column=4, rowspan=2, padx=(t.pad_small, 0))
+        self._buttons += [self.folder_btn, self.refresh_btn]
 
         body = ttk.Frame(root, padding=(t.pad, t.pad, t.pad, 0))
         body.grid(row=1, column=0, sticky="nsew")
@@ -227,6 +234,36 @@ class VersionsWindow(WindowBase):
     def _repo(self) -> Repo:
         return Repo(self.folder, git=self._git)
 
+    # =========================== папка проекта ========================================================
+    def _title_text(self) -> str:
+        return f"Версии проекта: MKGA — {self.folder.name or self.folder}" if self.folder else "Версии проекта: MKGA"
+
+    def _folder_text(self) -> str:
+        if self._fixed_label:
+            return self._fixed_label
+        return str(self.folder) if self.folder else "Папка проекта не выбрана"
+
+    def choose_folder(self) -> None:
+        """Выбрать папку проекта (запоминается в настройках мода)."""
+        if self._busy:
+            return
+        initial = str(self.folder) if self.folder and self.folder.is_dir() else str(Path.home())
+        chosen = self._ask_folder(parent=self.root, title="Папка проекта с деталями", initialdir=initial,
+                                  mustexist=True)
+        if chosen:
+            self.set_folder(chosen)
+
+    def set_folder(self, folder: str | Path) -> None:
+        self.folder = Path(folder).expanduser()
+        self._fixed_label = None
+        self.ctx.settings.set("folder", str(self.folder))
+        self.folder_var.set(self._folder_text())
+        self.root.title(self._title_text())
+        self._cache.clear()
+        self.selected = None
+        self.message_var.set("")
+        self.refresh()
+
     def _work_dir(self) -> Path:
         return Path(self.ctx.data_dir) / "tmp"
 
@@ -242,6 +279,12 @@ class VersionsWindow(WindowBase):
     def refresh(self) -> None:
         """Перечитать изменения и историю (git в рабочем потоке)."""
         def load(_ctx: ModContext) -> None:
+            if self.folder is None:
+                self.post("loaded", "nofolder", None, [])
+                return
+            if not self.folder.is_dir():
+                self.post("loaded", "error", f"папки нет: {self.folder}", [])
+                return
             if self._git is None:
                 self._git = find_git()
             if self._git is None:
@@ -270,6 +313,9 @@ class VersionsWindow(WindowBase):
         self._cache = {k: v for k, v in self._cache.items() if not k[0].startswith("work:")}
         if state != "ready":
             texts = {
+                "nofolder": ("Выберите папку проекта с деталями. Её содержимое не меняется, пока вы сами не нажмёте "
+                             "«Создать репозиторий», «Зафиксировать» или «Вернуть этот файл».",
+                             "Выбрать папку…", self.choose_folder),
                 "nogit": ("Git не найден. Он нужен, чтобы хранить версии деталей. Поставьте Git for Windows или "
                           "разрешите MKGA скачать MinGit (адрес и размер будут показаны до скачивания).",
                           "Скачать MinGit…", self.install_git),
@@ -472,7 +518,7 @@ class VersionsWindow(WindowBase):
         self.images.grid(row=0, column=0, sticky="nsew")
 
     def _photo(self, data: bytes) -> tk.PhotoImage | None:
-        from .confirm_window import subsample_factor
+        from mkga.ui.confirm_window import subsample_factor
         try:
             photo = tk.PhotoImage(master=self.root, data=base64.b64encode(data).decode("ascii"))
         except tk.TclError:
@@ -532,8 +578,15 @@ class VersionsWindow(WindowBase):
         def work(ctx: ModContext) -> None:
             kompas = self._kompas_or_none(ctx)
             skipped: list[str] = []
+            parts = [p for p in self.status.new + self.status.modified if p.lower().endswith(".m3d")]
+            done = [0]
+            if kompas is not None and parts:
+                ctx.log(f"Читаю сводки деталей: {len(parts)} шт. (КОМПАС открывает каждую скрыто, только для "
+                        "чтения; на большом проекте это займёт время).", tag="muted")
 
             def summarizer(path: Path):
+                done[0] += 1
+                self.set_status(f"Сводка детали {done[0]} из {len(parts)}: {path.name}")
                 try:
                     return view.summarize_file(kompas, path, self._work_dir())
                 except (KompasError, OSError) as e:
@@ -571,7 +624,7 @@ class VersionsWindow(WindowBase):
             target = repo.folder / repo.checked_path(item.path)
             kompas = self._kompas_or_none(ctx) if item.is_part else None
             if kompas is not None:
-                from ..core import api5
+                from mkga.core import api5
                 try:
                     is_open = api5.is_open(kompas, target)
                 except KompasError:
@@ -621,14 +674,8 @@ class VersionsWindow(WindowBase):
         super().close()
 
 
-def run_versions(folder: str | Path, data_dir: str | Path, *, theme_name: str = "system",
-                 fake_kompas: bool = False) -> None:
-    """Открыть окно «Версии» для папки (команда `python -m mkga vcs gui`)."""
-    from ..core.fake import make_fake_kompas
-    from ..core.safe_io import BackupStore
-    from .theme import palette_by_name
-
-    connect = make_fake_kompas if fake_kompas else None
-    ctx = ModContext(mod_dir=Path(__file__).parent, data_dir=Path(data_dir), backups=BackupStore(),
-                     mod_id="versions", connect=connect)
-    VersionsWindow(ctx, folder, palette=palette_by_name(theme_name)).mainloop()
+def run_app(ctx: ModContext) -> None:
+    """Открыть окно мода: последняя папка проекта из настроек мода (если она ещё есть), иначе выбор папки."""
+    last = ctx.settings.get("folder")
+    folder = Path(last) if last and Path(last).is_dir() else None
+    VersionsWindow(ctx, folder).mainloop()

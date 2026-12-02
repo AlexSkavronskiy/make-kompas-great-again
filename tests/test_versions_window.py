@@ -1,10 +1,11 @@
-"""Окно «Версии» (A07, `mkga/ui/versions.py`): настоящий git, фейковый КОМПАС, диалоги подменены.
+"""Мод «Версии проекта» (A07, `mods/versions/mkga_versions/ui.py`): настоящий git, фейковый КОМПАС, диалоги подменены.
 
 Нужны дисплей (tkinter) и git; без них тесты пропускаются (CI без дисплея).
 """
 
 import gc
 import os
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -12,6 +13,10 @@ from unittest import mock
 from tests.test_ui import display_available
 from tests.test_versions_view import GIT, ProjectCase
 
+MOD_DIR = Path(__file__).resolve().parent.parent / "mods" / "versions"
+if str(MOD_DIR) not in sys.path:
+    sys.path.insert(0, str(MOD_DIR))
+UI = "mkga_versions.ui"
 needs = unittest.skipUnless(display_available() and GIT is not None, "нужны дисплей для tkinter и git")
 
 
@@ -30,7 +35,7 @@ class VersionsWindowTests(ProjectCase):
 
     def open(self, folder=None, git=GIT, **kw):
         from mkga.runner import ModContext
-        from mkga.ui.versions import VersionsWindow
+        from mkga_versions.ui import VersionsWindow
         ctx = ModContext(mod_dir=self.tmp, data_dir=self.tmp / "data", backups=self.store, mod_id="versions",
                          connect=lambda: self.kompas)
         self.win = VersionsWindow(ctx, folder or self.project, git=git, **kw)
@@ -112,7 +117,7 @@ class VersionsWindowTests(ProjectCase):
         changed = (self.project / "Втулка.m3d").read_bytes()
         win = self.open()
         self.select("Втулка.m3d")
-        with mock.patch("mkga.ui.versions.messagebox.askyesno", return_value=True):
+        with mock.patch(f"{UI}.messagebox.askyesno", return_value=True):
             win.restore_selected()
             self.idle()
         self.assertEqual((self.project / "Втулка.m3d").read_bytes(), committed)
@@ -126,7 +131,7 @@ class VersionsWindowTests(ProjectCase):
         changed = (self.project / "Втулка.m3d").read_bytes()
         win = self.open()
         self.select("Втулка.m3d")
-        with mock.patch("mkga.ui.versions.messagebox.askyesno", return_value=True), \
+        with mock.patch(f"{UI}.messagebox.askyesno", return_value=True), \
                 mock.patch("mkga.core.api5.is_open", return_value=True):
             win.restore_selected()
             self.idle()
@@ -138,7 +143,7 @@ class VersionsWindowTests(ProjectCase):
         changed = (self.project / "Втулка.m3d").read_bytes()
         win = self.open()
         self.select("Втулка.m3d")
-        with mock.patch("mkga.ui.versions.messagebox.askyesno", return_value=False):
+        with mock.patch(f"{UI}.messagebox.askyesno", return_value=False):
             win.restore_selected()
             self.idle()
         self.assertEqual((self.project / "Втулка.m3d").read_bytes(), changed)
@@ -156,14 +161,14 @@ class VersionsWindowTests(ProjectCase):
         win = self.open(folder)
         self.assertEqual(win.state, "norepo")
         self.assertEqual(win.notice_btn.cget("text"), "Создать репозиторий проекта")
-        with mock.patch("mkga.ui.versions.messagebox.askyesno", return_value=True):
+        with mock.patch(f"{UI}.messagebox.askyesno", return_value=True):
             win.init_repo()
             self.idle()
         self.assertTrue((folder / ".git").is_dir())
         self.assertEqual(win.state, "ready")
 
     def test_without_git_offers_download_and_changes_nothing(self):
-        with mock.patch("mkga.ui.versions.find_git", return_value=None):
+        with mock.patch(f"{UI}.find_git", return_value=None):
             win = self.open(git=None)
         self.assertEqual(win.state, "nogit")
         self.assertEqual(win.notice_btn.cget("text"), "Скачать MinGit…")
@@ -188,32 +193,61 @@ class VersionsWindowTests(ProjectCase):
                 gc.collect()
 
 
-@unittest.skipUnless(display_available(), "нет дисплея для tkinter")
-class HubVersionsButtonTests(unittest.TestCase):
-    def test_button_remembers_folder_and_launches_window_process(self):
-        import tempfile
-        from mkga.core.safe_io import BackupStore
-        from mkga.ui.hub import HubWindow
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            project = base / "Проект"
-            project.mkdir()
-            launched = []
-            win = HubWindow(mods_dir=base / "mods", registry="demo", store=BackupStore(base / "b"), theme_name="dark",
-                            loader=lambda _s: [], bundled=[], state={"catalog_loaded": True},
-                            versions_launcher=lambda *a, **k: launched.append((a, k)),
-                            ask_folder=lambda **k: str(project))
-            try:
-                win.open_versions()
-                self.assertEqual(launched[0][0], (base / "mods", str(project), "dark"))
-                self.assertEqual(win.ctx.settings.get("versions_folder"), str(project))
-                launched.clear()
-                win._ask_folder = lambda **k: ""                      # отмена выбора: ничего не запускается
-                win.open_versions()
-                self.assertEqual(launched, [])
-            finally:
-                win.close()
-                gc.collect()
+@needs
+class ModTests(ProjectCase):
+    """Мод целиком: манифест, выбор папки в окне, запоминание папки."""
+
+    def tearDown(self):
+        gc.collect()
+
+    def test_manifest_is_valid_and_guard_finds_no_writes(self):
+        from mkga.guard import check_path, violations
+        from mkga.manifest import load_manifest
+        manifest = load_manifest(MOD_DIR)
+        self.assertEqual((manifest.id, manifest.kind), ("versions", "app"))
+        self.assertEqual(violations(check_path(MOD_DIR)), [])
+
+    def test_window_without_folder_asks_for_one_and_remembers_it(self):
+        from mkga.runner import ModContext
+        from mkga_versions.ui import VersionsWindow
+        self.build_history()
+        ctx = ModContext(mod_dir=MOD_DIR, data_dir=self.tmp / "data", backups=self.store, mod_id="versions",
+                         connect=lambda: self.kompas)
+        win = VersionsWindow(ctx, None, git=GIT, auto_kompas=False, ask_folder=lambda **k: str(self.project))
+        try:
+            win.wait_idle(20)
+            self.assertEqual(win.state, "nofolder")
+            self.assertEqual(win.notice_btn.cget("text"), "Выбрать папку…")
+            win.choose_folder()
+            win.wait_idle(20)
+            win.root.update()
+            win.wait_idle(20)
+            self.assertEqual(win.state, "ready")
+            self.assertEqual(ctx.settings.get("folder"), str(self.project))
+            self.assertIn(self.project.name, win.root.title())
+            self.assertEqual(len(win.history), 2)
+        finally:
+            win.close()
+
+    def test_run_app_opens_last_folder(self):
+        from mkga.runner import ModContext
+        import mkga_versions.ui as ui
+        ctx = ModContext(mod_dir=MOD_DIR, data_dir=self.tmp / "data", backups=self.store, mod_id="versions")
+        ctx.settings.set("folder", str(self.project))
+        opened = []
+
+        class Fake:
+            def __init__(self, c, folder):
+                opened.append(folder)
+
+            def mainloop(self):
+                pass
+
+        with mock.patch.object(ui, "VersionsWindow", Fake):
+            ui.run_app(ctx)
+            ctx.settings.set("folder", str(self.tmp / "нет такой папки"))
+            ui.run_app(ctx)
+        self.assertEqual(opened, [self.project, None])
 
 
 if __name__ == "__main__":

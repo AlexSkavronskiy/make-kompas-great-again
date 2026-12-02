@@ -100,8 +100,18 @@ def _command_hint(folder: Path, args) -> str:
     return f'git -C "{folder}" ' + " ".join(str(a) for a in args)
 
 
+#: Без консоли: из программы без окна консоли (MKGA.exe, хаб из меню КОМПАС) иначе каждый вызов git открывает своё
+#: окно консоли, а закрытие такого окна обрывает git с кодом 0xC000013A (STATUS_CONTROL_C_EXIT).
+_CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+#: Код выхода «консоль закрыта / Ctrl+C» (0xC000013A): git прерван снаружи, а не отказал.
+INTERRUPTED = 0xC000013A
+
+
 def _git_error(folder: Path, args, returncode: int, stderr: bytes, stdout: bytes) -> VcsError:
     text = (stderr or stdout).decode("utf-8", "replace").strip()
+    if returncode & 0xFFFFFFFF == INTERRUPTED:          # вывод при этом обрывочный, по нему не судим
+        return VcsError("git прерван снаружи (код 0xC000013A: закрыто окно консоли или нажато Ctrl+C), "
+                        f"файлы не тронуты. Повторите действие. Проверить самому: {_command_hint(folder, args)}")
     if "index.lock" in text:
         lock = folder / ".git" / "index.lock"
         return VcsError(
@@ -130,13 +140,18 @@ def run_git(repo: str | Path, *args, input: bytes | str | None = None, read_only
     argv = [str(exe), "-C", str(folder), "-c", "core.quotepath=false", "-c", "core.longpaths=true",
             *(str(a) for a in args)]
     data = input.encode("utf-8") if isinstance(input, str) else input
-    try:
-        proc = subprocess.run(argv, input=data, capture_output=True, shell=False, timeout=TIMEOUT,
-                              env=dict(_run_env(read_only, env)), cwd=None)
-    except subprocess.TimeoutExpired:
-        raise VcsError(f"git не ответил за {TIMEOUT} секунд: команда прервана (файлы не тронуты)") from None
-    except OSError as e:
-        raise VcsError(f"не удалось запустить git ({exe}): {e}") from None
+    # Чтение, прерванное снаружи (0xC000013A), безопасно повторить один раз; запись не повторяется.
+    for attempt in range(2 if read_only else 1):
+        try:
+            proc = subprocess.run(argv, input=data, capture_output=True, shell=False, timeout=TIMEOUT,
+                                  env=dict(_run_env(read_only, env)), cwd=None, stdin=None if data is not None
+                                  else subprocess.DEVNULL, creationflags=_CREATE_NO_WINDOW)
+        except subprocess.TimeoutExpired:
+            raise VcsError(f"git не ответил за {TIMEOUT} секунд: команда прервана (файлы не тронуты)") from None
+        except OSError as e:
+            raise VcsError(f"не удалось запустить git ({exe}): {e}") from None
+        if proc.returncode & 0xFFFFFFFF != INTERRUPTED:
+            break
     if proc.returncode != 0:
         raise _git_error(folder, args, proc.returncode, proc.stderr, proc.stdout)
     return proc.stdout
@@ -147,6 +162,7 @@ def git_version(git: str | Path) -> str:
     exe = Path(git)
     try:
         proc = subprocess.run([str(exe), "--version"], capture_output=True, shell=False, timeout=30,
+                              creationflags=_CREATE_NO_WINDOW,
                               env=dict(_run_env(True)))
     except (OSError, subprocess.SubprocessError) as e:
         raise VcsError(f"не удалось запустить git ({exe}): {e}") from None
