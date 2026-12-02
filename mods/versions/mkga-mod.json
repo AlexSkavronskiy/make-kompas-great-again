@@ -1,13 +1,26 @@
 {
   "id": "versions",
   "name": "Версии проекта",
-  "version": "0.1.0",
-  "description": "Контроль версий папки с деталями на обычном git, как Source Control в VS Code: изменения и история, фиксация со сводками деталей, различия по сводке, рецепту и картинкам «было/стало», возврат файла с откатом.",
+  "version": "0.2.0",
+  "description": "Контроль версий папки с деталями на обычном git, как Source Control в VS Code: изменения и история, фиксация со сводками деталей, различия по сводке, рецепту и картинкам «было/стало», возврат файла с откатом; GitHub и GitLab прямо в окне: вход через браузер или токеном, отправить и получить, ветки, запросы на слияние, выбор версий детали при конфликте.",
   "author": "MKGA contributors",
   "license": "MIT",
   "kind": "app",
   "entry": "main.py",
-  "kompas_versions": [24, 25],
-  "tags": ["versions", "git", "history", "diff", "vcs"],
-  "requires": ["pywin32"]
+  "kompas_versions": [
+    24,
+    25
+  ],
+  "tags": [
+    "versions",
+    "git",
+    "history",
+    "diff",
+    "vcs",
+    "github",
+    "gitlab"
+  ],
+  "requires": [
+    "pywin32"
+  ]
 }

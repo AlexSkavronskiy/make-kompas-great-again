@@ -36,6 +36,13 @@ from .repo import ATTRIBUTES_FILE, SERVICE_DIR, SUMMARIES_DIR, LogEntry, Repo, S
 #: Сторона сравнения «файл на диске сейчас» (не ссылка git).
 WORKTREE = ":worktree:"
 HEAD = "HEAD"
+#: Пришедшая версия во время слияния (с сервера или из другой ветки): окно конфликтов сравнивает HEAD и её.
+MERGE_HEAD = "MERGE_HEAD"
+
+
+def conflict_item(path: str) -> "FileItem":
+    """Файл с конфликтом слияния: «было» это моя версия (HEAD), «стало» пришедшая (MERGE_HEAD)."""
+    return FileItem(path=path, kind=MODIFIED, before=HEAD, after=MERGE_HEAD, commit="merge")
 
 NEW, MODIFIED, DELETED = "new", "modified", "deleted"
 MARKS = {NEW: "+", MODIFIED: "~", DELETED: "−"}
@@ -117,6 +124,8 @@ def side_label(ref: str | None) -> str:
         return "сейчас на диске"
     if ref == HEAD:
         return "последняя фиксация"
+    if ref == MERGE_HEAD:
+        return "пришедшая версия"
     if ref.endswith("^"):
         return f"до {ref[:-1][:7]}"
     return f"версия {ref[:7]}"

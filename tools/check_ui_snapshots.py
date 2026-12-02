@@ -131,6 +131,126 @@ def _versions(dark: bool):
     return win, (1180, 720)
 
 
+class _DialogShot:
+    """Окно сервера мода «Версии» (Toplevel) как сценарий снимка: снимается само окно, главное закрывается вместе с ним."""
+
+    def __init__(self, win, dialog):
+        self.win, self.dialog = win, dialog
+        self.root, self.theme, self.scrolling = dialog.top, win.theme, False
+
+    def fit_min_size(self):
+        self.dialog.fit()
+
+    def close(self):
+        self.win.close()
+
+
+def _versions_remote(view_name: str, dark: bool):
+    """Мод «Версии проекта» с сервером (A11), без сети: «сервер» это голый репозиторий в папке, адрес потом
+    заменяется на https://github.com/ivan/proekt.git. Даты, автор и id фиксаций постоянны."""
+    import os
+    from mkga.core.fake import make_fake_kompas
+    from mkga.core.model3d import Part
+    from mkga.core.safe_io import BackupStore
+    from mkga.runner import ModContext
+    from mkga.ui.theme import DARK, LIGHT
+    sys.path.insert(0, str(ROOT / "mods" / "versions"))
+    from mkga_versions.ui import VersionsWindow
+    from mkga.vcs.credentials import Account, MemoryCredentialStore, Secret
+    from mkga.vcs.git import run_git
+    from mkga.vcs.remote import PullRequest, make_provider
+    from mkga.vcs.repo import Repo
+    from mkga.vcs.sync import Sync
+    from mkga.vcs.view import summarize_file
+
+    tmp = Path(tempfile.mkdtemp(prefix="mkga-snap-"))
+    (tmp / "gitconfig").write_text("[user]\n\tname = Иван\n\temail = ivan@example.org\n", encoding="utf-8")
+    os.environ.update(GIT_AUTHOR_DATE="2026-12-01T10:00:00+03:00", GIT_COMMITTER_DATE="2026-12-01T10:00:00+03:00",
+                      GIT_CONFIG_GLOBAL=str(tmp / "gitconfig"), GIT_CONFIG_NOSYSTEM="1")
+    kompas = make_fake_kompas()
+    store = BackupStore(tmp / "backups", trash=lambda p: p.unlink())
+    server = tmp / "server.git"
+    run_git(tmp, "init", "--bare", "-b", "main", str(server))
+
+    def part(folder, name, radius, depth):
+        with Part.new(kompas) as p:
+            with p.sketch("XOY") as sk:
+                sk.circle(0, 0, radius)
+            p.extrude(sk, depth)
+            with store.begin("snapshot", "деталь") as session:
+                p.save_as(session, folder / name)
+        with open(folder / name, "ab") as f:            # фейк пишет одинаковые байты: метка версии для git
+            f.write(f"#{radius}x{depth}".encode())
+
+    summarize = lambda path: summarize_file(kompas, path, tmp / "work")
+    a = Repo(tmp / "Проект").init(store=store)
+    part(a.folder, "Втулка.m3d", 10, 20), part(a.folder, "Шайба.m3d", 8, 2)
+    a.commit("Первая версия", summarizer=summarize)
+    sa = Sync(a)
+    sa.set_remote(str(server))
+    sa.push()
+    b = Sync.clone(str(server), tmp / "Второй компьютер")
+    b.init(store=store)
+    part(b.folder, "Втулка.m3d", 12, 20)
+    b.commit("Втулка: диаметр 24", summarizer=summarize)
+    Sync(b).push()
+    part(a.folder, "Втулка.m3d", 10, 30)
+    a.commit("Втулка: длина 30", summarizer=summarize)
+    project = a.folder
+    if view_name == "conflicts":
+        Sync(a).pull(store)                              # обе стороны изменили втулку: нужен выбор
+    else:
+        sa.fetch()
+        sa.create_branch("dlina-30")
+        sa.switch_branch("main", store)
+    run_git(project, "remote", "set-url", "origin", "https://github.com/ivan/proekt.git")
+    creds = MemoryCredentialStore()
+    creds.save(Account(kind="github", host="github.com", login="ivan", web_url="https://github.com"), Secret("x"))
+    factory = lambda kind, web, token: make_provider(kind, web, token, client_id="Iv1.example0000")
+    ctx = ModContext(mod_dir=tmp, data_dir=tmp / "data", backups=store, mod_id="versions", connect=lambda: kompas)
+    win = VersionsWindow(ctx, project, palette=DARK if dark else LIGHT, folder_label=r"C:\Проекты\Проект",
+                         auto_kompas=False, credentials=creds if view_name != "login" else MemoryCredentialStore(),
+                         provider_factory=factory, open_url=lambda url: None)
+    win.wait_idle(20)
+    if view_name == "header":
+        iid = next(i for i, item in win.items.items() if item.path == "Втулка.m3d") if win.items else None
+        if iid:
+            win.tree.selection_set(iid)
+        win.root.update()
+        win.wait_idle(20)
+        return win, (1180, 720)
+    if view_name == "requests":
+        win.show_page("requests")
+        win._on_requests([
+            PullRequest(12, "Втулка: длина 30", "dlina-30", "main", "ivan", "https://github.com/ivan/proekt/pull/12",
+                        checks="success"),
+            PullRequest(11, "Новая ось для привода", "os-privoda", "main", "petr",
+                        "https://github.com/ivan/proekt/pull/11", checks="pending"),
+            PullRequest(9, "Шайба из нержавейки", "shayba-nerzh", "main", "anna",
+                        "https://github.com/ivan/proekt/pull/9", checks="", draft=True)], "GitHub, ivan/proekt")
+        win.req_tree.selection_set("pr0")
+        win.root.update()
+        return win, (1180, 720)
+    if view_name == "login":
+        dialog = win.open_connect()
+        dialog.next()
+        return _DialogShot(win, dialog), (640, 600)
+    if view_name == "repo":
+        dialog = win.open_connect()
+        dialog.next()                                    # вход уже есть: сразу шаг «Репозиторий»
+        return _DialogShot(win, dialog), (640, 560)
+    win.open_conflicts()
+    for _ in range(5):
+        win.root.update()
+        win.wait_idle(20)
+    dialog = next(d for d in win._dialogs)
+    dialog.choose("Втулка.m3d", "both")
+    for _ in range(5):
+        win.root.update()
+        win.wait_idle(20)
+    return _DialogShot(win, dialog), (1040, 640)
+
+
 def longest_legend_standard() -> str:
     """Стандарт с самой длинной расшифровкой чертежа (самое тесное место окна каталога)."""
     sys.path.insert(0, str(MOD_DIR))
@@ -152,6 +272,8 @@ def scenarios() -> dict:
             out[f"hub-{page}_{theme}"] = lambda page=page, dark=dark: _hub(page, dark)
         out[f"demo_{theme}"] = lambda dark=dark: _demo(dark)
         out[f"versions_{theme}"] = lambda dark=dark: _versions(dark)
+        for view_name in ("header", "requests", "login", "repo", "conflicts"):
+            out[f"versions-remote-{view_name}_{theme}"] = lambda v=view_name, dark=dark: _versions_remote(v, dark)
     return out
 
 

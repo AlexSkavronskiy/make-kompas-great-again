@@ -250,5 +250,310 @@ class ModTests(ProjectCase):
         self.assertEqual(opened, [self.project, None])
 
 
+@needs
+class RemoteWindowTests(ProjectCase):
+    """A11 в окне: «сервер» это голый репозиторий в папке, сайты GitHub и GitLab подставные (`tests/fake_servers.py`)."""
+
+    def setUp(self):
+        super().setUp()
+        from mkga.vcs.credentials import MemoryCredentialStore
+        from mkga.vcs.git import run_git
+        from mkga.vcs.sync import Sync
+        self.build_history()
+        self.server = self.tmp / "server.git"
+        run_git(self.tmp, "init", "--bare", "-b", "main", str(self.server), git=GIT)
+        self.creds = MemoryCredentialStore()
+        self.opened_urls = []
+        self.sync = Sync(self.repo)
+        self.win = None
+
+    def tearDown(self):
+        if self.win is not None:
+            self.win.close()
+            self.win = None
+        gc.collect()
+
+    def open(self, folder=None, factory=None, **kw):
+        from mkga.runner import ModContext
+        from mkga_versions.ui import VersionsWindow
+        ctx = ModContext(mod_dir=self.tmp, data_dir=self.tmp / "data", backups=self.store, mod_id="versions",
+                         connect=lambda: self.kompas)
+        self.win = VersionsWindow(ctx, folder or self.project, git=GIT, auto_kompas=False, credentials=self.creds,
+                                  provider_factory=factory, open_url=self.opened_urls.append, **kw)
+        self.idle()
+        return self.win
+
+    def idle(self, timeout=30.0):
+        for _ in range(6):
+            self.win.wait_idle(timeout)
+            self.win.root.update()
+        self.win.wait_idle(timeout)
+
+    def logged(self) -> str:
+        return self.win.log_text.get("1.0", "end")
+
+    def second_computer(self):
+        from mkga.vcs.sync import Sync
+        other = Sync.clone(str(self.server), self.tmp / "Второй", git=GIT)
+        other.init(store=self.store)
+        return other, Sync(other)
+
+    def test_header_shows_branch_and_server_state(self):
+        win = self.open()
+        self.assertEqual(win.branch_btn.cget("text"), "Ветка: main  ▾")
+        self.assertEqual(win.server_var.get(), "сервер не подключён")
+        self.assertIn("disabled", win.push_btn.state())
+        self.sync.set_remote(str(self.server))
+        win.refresh()
+        self.idle()
+        self.assertIn("ветка ещё не на сервере", win.server_var.get())
+        win.push()
+        self.idle()
+        self.assertIn("Отправлено на сервер: ветка main", self.logged())
+        self.assertIn("синхронно с сервером", win.server_var.get())
+        self.part("Ось.m3d", 5, 60)
+        self.repo.commit("Ось")
+        win.refresh()
+        self.idle()
+        self.assertEqual(win.push_btn.cget("text"), "Отправить  ↑1")
+
+    def test_pull_through_window_uses_undoable_session(self):
+        self.sync.set_remote(str(self.server))
+        self.sync.push()
+        other, other_sync = self.second_computer()
+        (other.folder / "Шайба.m3d").write_bytes(b"\x00WASHER from B")
+        other.commit("B: шайба")
+        other_sync.push()
+        before = (self.project / "Шайба.m3d").read_bytes()
+        win = self.open()
+        win.pull()
+        self.idle()
+        self.assertEqual((self.project / "Шайба.m3d").read_bytes(), b"\x00WASHER from B")
+        session = next(s for s in self.store.sessions() if s.title.startswith("Получить с сервера"))
+        self.assertTrue(self.store.undo(session.id).ok)
+        self.assertEqual((self.project / "Шайба.m3d").read_bytes(), before)
+        self.assertIn("журнале отката", self.logged())
+
+    def test_dirty_folder_offers_snapshot_before_pull(self):
+        self.sync.set_remote(str(self.server))
+        self.sync.push()
+        other, other_sync = self.second_computer()
+        (other.folder / "Шайба.m3d").write_bytes(b"\x00WASHER B")
+        other.commit("B: шайба")
+        other_sync.push()
+        self.part("Ось.m3d", 5, 60)                       # своя несохранённая правка
+        washer = (self.project / "Шайба.m3d").read_bytes()
+        win = self.open()
+        questions = []
+        with mock.patch.object(win, "ask", side_effect=lambda text, q="": questions.append(text) or False):
+            win.pull()
+            self.idle()
+        self.assertIn("Ось.m3d", questions[0])
+        self.assertEqual((self.project / "Шайба.m3d").read_bytes(), washer)            # не тронута
+        with mock.patch.object(win, "ask", return_value=True):
+            win.pull()
+            self.idle()
+        self.assertEqual((self.project / "Шайба.m3d").read_bytes(), b"\x00WASHER B")
+        self.assertTrue(any(e.message == "до: получить с сервера" for e in self.repo.log()))
+
+    def make_conflict(self):
+        self.sync.set_remote(str(self.server))
+        self.sync.push()
+        other, other_sync = self.second_computer()
+        (other.folder / "Втулка.m3d").write_bytes(b"\x00PART from B")
+        other.commit("B: втулка")
+        other_sync.push()
+        (self.project / "Втулка.m3d").write_bytes(b"\x00PART mine")
+        self.repo.commit("A: втулка")
+        win = self.open()
+        win.pull()
+        self.idle()
+        from mkga_versions.remote_ui import ConflictsDialog
+        dialog = next(d for d in win._dialogs if isinstance(d, ConflictsDialog))
+        return win, dialog
+
+    def test_conflict_window_takes_server_version(self):
+        win, dialog = self.make_conflict()
+        self.assertEqual([i.path for i in dialog.items], ["Втулка.m3d"])
+        self.assertEqual(win.server_var.get(), "нужен выбор версий")
+        self.assertEqual(win.pull_btn.cget("text"), "Выбрать версии…")
+        self.assertIn("disabled", dialog.done_btn.state())
+        dialog.choose("Втулка.m3d", "theirs")
+        self.assertNotIn("disabled", dialog.done_btn.state())
+        dialog.done()
+        self.idle()
+        self.assertEqual((self.project / "Втулка.m3d").read_bytes(), b"\x00PART from B")
+        self.assertEqual(win._dialogs, [])
+        self.assertFalse(self.sync.merging())
+        self.assertIn("Слияние зафиксировано", self.logged())
+
+    def test_conflict_window_abort_restores_files(self):
+        win, dialog = self.make_conflict()
+        with mock.patch("mkga_versions.remote_ui.messagebox.askyesno", return_value=True):
+            dialog.abort()
+            self.idle()
+        self.assertFalse(self.sync.merging())
+        self.assertEqual((self.project / "Втулка.m3d").read_bytes(), b"\x00PART mine")
+
+    def test_connect_wizard_own_gitlab_with_token_creates_repo_and_pushes(self):
+        from mkga.vcs.remote import make_provider
+        from tests.fake_servers import FakeApi
+        api = FakeApi()
+        self.addCleanup(api.close)
+        token = "glpat-SECRET-123456"
+        api.route("GET", "/api/v4/user", lambda r: (200, {"username": "ivan"}) if
+                  r.headers.get("Authorization") == f"Bearer {token}" else (401, {"message": "401 Unauthorized"}))
+        api.route("POST", "/api/v4/projects", lambda r: (201, {
+            "path_with_namespace": "ivan/proekt", "http_url_to_repo": str(self.server), "web_url": api.url,
+            "visibility": "private"}))
+        win = self.open(factory=lambda kind, web, tok: make_provider(kind, web, tok, client_id=""))
+        dialog = win.open_connect()
+        dialog.service_var.set("server")
+        dialog.server_var.set(api.url)
+        dialog.update()
+        dialog.next()
+        self.assertEqual(dialog.step, 1)
+        self.assertFalse(dialog.device_box.winfo_ismapped())          # своему серверу только токен
+        dialog.open_token_page()
+        self.assertIn("/-/user_settings/personal_access_tokens", self.opened_urls[-1])
+        dialog.token_var.set("wrong")
+        dialog.token_login()
+        self.idle()
+        self.assertIn("не принял вход", self.logged())
+        dialog.token_var.set(token)
+        dialog.token_login()
+        self.idle()
+        self.assertEqual(dialog.step, 2)
+        self.assertEqual(self.creds.load(api.url.split("://")[1])[1].token, token)
+        dialog.repo_name_var.set("Проект")
+        dialog.connect()
+        self.idle()
+        self.assertEqual(self.sync.remote_url(), str(self.server))
+        self.assertEqual(self.sync.ahead_behind(), (0, 0))
+        self.assertNotIn(token, self.logged())
+        self.assertNotIn(token, (self.project / ".git" / "config").read_text(encoding="utf-8"))
+        body = next(r for r in api.requests if r.method == "POST").json()
+        self.assertEqual((body["name"], body["visibility"]), ("Проект", "private"))
+
+    def test_device_login_button_shown_only_with_client_id(self):
+        from mkga.vcs.remote import make_provider
+        win = self.open(factory=lambda kind, web, tok: make_provider(kind, web, tok, client_id="Iv1.example0000"))
+        dialog = win.open_connect()
+        dialog.next()
+        self.idle()
+        self.assertTrue(dialog.device_box.winfo_ismapped())
+        dialog.close()
+        win._provider_factory = lambda kind, web, tok: make_provider(kind, web, tok)     # remote_apps.json пуст
+        dialog = win.open_connect()
+        dialog.next()
+        self.idle()
+        self.assertFalse(dialog.device_box.winfo_ismapped())
+
+    def test_requests_page_lists_opens_and_merges(self):
+        from mkga.vcs.credentials import Account, Secret
+        from mkga.vcs.remote import make_provider
+        from tests.fake_servers import FakeApi
+        api = FakeApi()
+        self.addCleanup(api.close)
+        pr = {"number": 4, "title": "Длина 40", "head": {"ref": "dlina", "sha": "abc"}, "base": {"ref": "main"},
+              "user": {"login": "petr"}, "html_url": "https://github.com/ivan/p/pull/4"}
+        api.route("GET", "/api/repos/ivan/p/pulls", lambda r: (200, [pr]))
+        api.route("GET", "/api/repos/ivan/p/commits/abc/check-runs", lambda r: (200, {"check_runs": []}))
+        api.route("PUT", "/api/repos/ivan/p/pulls/4/merge", lambda r: (200, {"merged": True, "sha": "m"}))
+        host = api.url.split("://")[1]
+        self.creds.save(Account(kind="github", host=host, login="ivan", web_url=api.url), Secret("tok"))
+        self.sync.set_remote(f"{api.url}/ivan/p.git")
+        win = self.open(factory=lambda kind, web, tok: make_provider(kind, web, tok, api_url=api.url + "/api"))
+        win.show_page("requests")
+        win.root.update()
+        self.assertTrue(win.requests_page.winfo_ismapped())
+        self.assertFalse(win.changes_page.winfo_ismapped())
+        win.load_requests()
+        self.idle()
+        self.assertEqual(win.req_tree.item("pr0", "text"), "№4  Длина 40")
+        self.assertEqual(win.req_tree.item("pr0", "values")[1:], ("petr", "нет"))
+        win.req_tree.selection_set("pr0")
+        win.root.update()
+        win.open_request()
+        self.assertEqual(self.opened_urls[-1], "https://github.com/ivan/p/pull/4")
+        with mock.patch(f"{UI}.messagebox.askyesno", return_value=True):
+            win.merge_request()
+            self.idle()
+        self.assertTrue(any(r.method == "PUT" for r in api.requests))
+        self.assertIn("слит на сайте", self.logged())
+
+    def test_clone_dialog_gets_project_into_new_folder(self):
+        self.sync.set_remote(str(self.server))
+        self.sync.push()
+        empty = self.tmp / "пусто"
+        empty.mkdir()
+        win = self.open(folder=empty)
+        dialog = win.open_clone()
+        dialog.url_var.set(str(self.server))
+        dialog.parent_var.set(str(self.tmp))
+        dialog.name_var.set("Копия")
+        dialog.update()
+        self.assertNotIn("disabled", dialog.clone_btn.state())
+        dialog.clone()
+        self.idle()
+        self.assertEqual(win.folder, self.tmp / "Копия")
+        self.assertEqual(win.state, "ready")
+        self.assertEqual(len(win.history), 2)
+        self.assertTrue((self.tmp / "Копия" / "Втулка.m3d").is_file())
+
+    def test_accounts_dialog_logout(self):
+        from mkga.vcs.credentials import Account, Secret
+        self.creds.save(Account(kind="github", host="github.com", login="ivan", web_url="https://github.com"),
+                        Secret("tok"))
+        win = self.open()
+        dialog = win.open_accounts()
+        dialog.tree.selection_set("a0")
+        dialog.update()
+        with mock.patch("mkga_versions.remote_ui.messagebox.askyesno", return_value=True):
+            dialog.logout()
+        self.assertEqual(self.creds.accounts(), [])
+
+    def test_branches_from_window(self):
+        win = self.open()
+        dialog = win.new_branch()
+        dialog.var.set("эскиз")
+        dialog.ok()
+        self.idle()
+        self.assertEqual(self.sync.branch(), "эскиз")
+        self.assertEqual(win.branch_btn.cget("text"), "Ветка: эскиз  ▾")
+        menu = win.branch_menu()
+        labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)
+                  if menu.type(i) not in ("separator",)]
+        self.assertIn("✓  эскиз", labels)
+        self.assertIn("     main", labels)
+        win.switch_branch("main")
+        self.idle()
+        self.assertEqual(self.sync.branch(), "main")
+        with mock.patch(f"{UI}.messagebox.askyesno", return_value=True):
+            win.delete_branch("эскиз")
+            self.idle()
+        self.assertEqual([b.name for b in self.sync.branches()], ["main"])
+
+    def test_dialogs_fit_small_screen(self):
+        from mkga.ui.bench import find_clipped_widgets
+        from mkga.vcs.remote import make_provider
+        with mock.patch.dict(os.environ, {"MKGA_FAKE_SCREEN": "1366x768@100"}):
+            win = self.open(factory=lambda kind, web, tok: make_provider(kind, web, tok, client_id="Iv1.example0000"))
+            win.fit_min_size()
+            self.assertFalse(win.scrolling)
+            for make in (win.open_connect, win.open_clone, win.open_accounts):
+                dialog = make()
+                if make == win.open_connect:
+                    dialog.next()
+                dialog.fit()
+                w, h = dialog.top.minsize()
+                dialog.top.geometry(f"{w}x{h}")
+                for _ in range(5):
+                    win.root.update()
+                self.assertLessEqual(h, int(768 * 0.92), make.__name__)
+                self.assertEqual(find_clipped_widgets(dialog.top), [], make.__name__)
+                dialog.close()
+
+
 if __name__ == "__main__":
     unittest.main()
