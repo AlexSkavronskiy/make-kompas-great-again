@@ -7,7 +7,7 @@
     vcs_cli.register(sub)
 
 `register(subparsers)` добавляет команду `vcs` с подкомандами `init`, `status`, `commit`, `log`, `show`,
-`restore`, `diff`, `git-status` и ставит каждой `func(args) -> int` (код выхода 0/1); в `main()` достаточно
+`restore`, `diff`, `git-status`, `gui` и ставит каждой `func(args) -> int` (код выхода 0/1); в `main()` достаточно
 вызвать `args.func(args)`.
 
 Записи, которые трогают файлы пользователя:
@@ -183,9 +183,23 @@ def _cmd_git_status(args) -> int:
     return 0
 
 
+def _cmd_gui(args) -> int:
+    """Окно «Версии» (A07). Данные окна рядом с данными хаба: `<папка модов>/../data/versions`."""
+    from ..installer import default_mods_dir
+    from ..ui.versions import run_versions
+    folder = args.folder.expanduser().resolve()
+    if not folder.is_dir():
+        return _fail(f"папки нет: {folder}")
+    mods_dir = getattr(args, "mods_dir", None) or default_mods_dir()
+    run_versions(folder, Path(mods_dir).parent / "data" / "versions", theme_name=args.theme,
+                 fake_kompas=args.fake_kompas)
+    return 0
+
+
 def run(args) -> int:
     """Точка входа для `vcs` без подкоманды: подсказка и код 2."""
-    print("Укажите действие: vcs init | status | commit | log | show | restore | diff | git-status", file=sys.stderr)
+    print("Укажите действие: vcs init | status | commit | log | show | restore | diff | git-status | gui",
+          file=sys.stderr)
     return 2
 
 
@@ -238,4 +252,10 @@ def register(subparsers) -> argparse.ArgumentParser:
 
     p = actions.add_parser("git-status", help="какой git найден и как его получить")
     p.set_defaults(func=_cmd_git_status)
+
+    p = actions.add_parser("gui", help="окно «Версии»: изменения, история, различия, фиксация и возврат файла")
+    p.add_argument("folder", nargs="?", default=Path("."), type=Path, help="папка проекта (по умолчанию текущая)")
+    p.add_argument("--theme", choices=["system", "light", "dark"], default="system", help="тема окна")
+    p.add_argument("--fake-kompas", action="store_true", help="не подключаться к настоящему КОМПАСу (проверка окна)")
+    p.set_defaults(func=_cmd_gui)
     return parser

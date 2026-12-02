@@ -392,7 +392,8 @@ class Repo:
         """Зафиксировать изменения файлов проекта и вернуть id коммита.
 
         Пустое сообщение запрещено. `summarizer` (A03) вызывается для каждого изменённого `.m3d`: сводка
-        ложится в `.mkga/summaries/` и попадает в тот же коммит. Без сводок фиксация работает так же.
+        ложится в `.mkga/summaries/` и попадает в тот же коммит (`None` вместо сводки: эта деталь без сводки).
+        Без сводок фиксация работает так же.
         """
         text = str(message).strip()
         if not text:
@@ -405,8 +406,9 @@ class Repo:
                 if kind == _DELETED or not rel.lower().endswith(".m3d"):
                     continue
                 src = self.folder / rel
-                if src.is_file():
-                    self._write_summary(rel, summarizer(src))
+                summary = summarizer(src) if src.is_file() else None
+                if summary is not None:             # None: сводку прочитать не удалось, фиксация идёт без неё
+                    self._write_summary(rel, summary)
         paths = [rel for _kind, rel in self._entries(service=True)]
         if not paths:
             raise VcsError("нечего фиксировать: изменений нет")
@@ -452,14 +454,18 @@ class Repo:
         fields = meta.decode("utf-8", "replace").split("\x1f")
         if len(fields) < 5:
             raise VcsError(f"не удалось прочитать коммит {ref}: неожиданный ответ git")
-        changes = _parse_name_status(self._run("diff-tree", "--no-commit-id", "--name-status", "-r", "-z",
-                                              "--root", ref, read_only=True))
-        files = [path for _kind, path in changes]
+        files = [path for _kind, path in self.changes(ref)]
         return {"id": fields[0].strip(), "short": fields[1].strip(), "author": fields[2].strip(),
                 "date": fields[3].strip(), "message": "\x1f".join(fields[4:]).strip(),
                 "files": files,
                 "summaries": [p for p in files
                               if p.startswith(SUMMARIES_DIR + "/") and p.endswith(".json")]}
+
+    def changes(self, commit: Any) -> list[tuple[str, str]]:
+        """Что изменил один коммит: `[(вид, путь)]`, вид `new`/`modified`/`deleted` (первый коммит: всё `new`)."""
+        self._require_repo()
+        return _parse_name_status(self._run("diff-tree", "--no-commit-id", "--name-status", "-r", "-z",
+                                            "--root", self._ref(commit), read_only=True))
 
     def diff(self, id1: Any, id2: Any) -> list[dict]:
         """Файлы, которые отличаются между двумя версиями: `[{"path": ..., "status": "new"|...}]`."""

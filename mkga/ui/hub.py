@@ -32,7 +32,7 @@ from ..hub_model import (
     missing_requirements,
 )
 from ..installer import InstallError, install_from_registry, install_zip, list_installed, uninstall
-from ..launcher import start_mod
+from ..launcher import start_mod, start_versions
 from ..manifest import ManifestError
 from ..registry import RegistryEntry, RegistryError, load_registry
 from .. import updater
@@ -75,6 +75,8 @@ class HubWindow(WindowBase):
         state: dict | None = None,
         bundled: list[BundledMod] | None = None,
         update_ops: updater.UpdateOps | None = None,
+        versions_launcher: Callable[..., object] = start_versions,
+        ask_folder: Callable[..., str] | None = None,
     ):
         self.mods_dir = Path(mods_dir)
         self.registry = registry
@@ -84,6 +86,8 @@ class HubWindow(WindowBase):
         self._mods_offered = False
         self.theme_name = theme_name
         self._loader, self._launcher = loader, launcher
+        self._versions_launcher = versions_launcher
+        self._ask_folder = ask_folder or filedialog.askdirectory
         self._installer, self._zip_installer, self._remover = installer, zip_installer, remover
         self._bundled_problems: list[str] = []
         if bundled is None:
@@ -157,6 +161,9 @@ class HubWindow(WindowBase):
                                 command=lambda k=key: self.show_page(k))
             button.grid(row=3 + i, column=0, sticky="ew", pady=2)
             self._nav[key] = button
+        # не страница хаба, а отдельное окно (свой процесс): вид пункта навигации, но без выделения
+        ttk.Button(side, text=self.label("Версии проекта…", "view"), style="Nav.TButton",
+                   command=self.open_versions).grid(row=3 + len(_PAGES), column=0, sticky="ew", pady=2)
         pill, check = self.build_kompas_pill(side)
         pill.configure(anchor="center", wraplength=t.px(220))
         pill.grid(row=11, column=0, sticky="ew", pady=(0, t.pad_small))
@@ -587,6 +594,26 @@ class HubWindow(WindowBase):
             self.log(f"[{mod_id}] завершён", tag="muted")
         else:
             self.log(f"[{mod_id}] завершился с ошибкой (код {code}). Хаб и другие моды не затронуты.", tag="error")
+
+    # =========================== окно «Версии» =======================================================
+    def open_versions(self) -> None:
+        """Выбрать папку проекта (запоминается) и открыть окно «Версии» отдельным процессом."""
+        last = self.ctx.settings.get("versions_folder") or ""
+        folder = self._ask_folder(parent=self.root, title="Папка проекта с деталями",
+                                  initialdir=last if last and Path(last).is_dir() else str(Path.home()),
+                                  mustexist=True)
+        if not folder:
+            return
+        folder = str(Path(folder))
+        self.ctx.settings.set("versions_folder", folder)
+        self.log(f"Открываю «Версии» для папки {folder}…", tag="muted")
+        theme = self.theme_name if self.theme_name in THEME_LABEL else "system"
+        try:
+            self._versions_launcher(self.mods_dir, folder, theme,
+                                    on_line=lambda line: self.log(f"[версии] {line}"),
+                                    on_exit=lambda code: self.post("mod_exit", "версии", code))
+        except OSError as e:
+            self.log(f"Не удалось открыть «Версии»: {e}", tag="error")
 
     def _open_mods_dir(self) -> None:
         self.mods_dir.mkdir(parents=True, exist_ok=True)

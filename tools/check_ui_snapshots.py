@@ -77,6 +77,59 @@ def _demo(dark: bool):
     return win, (1100, 720)
 
 
+def _versions(dark: bool):
+    """Окно «Версии» на проекте из двух фиксаций и правок на диске (нужен git). Даты, автор и id фиксаций постоянны."""
+    import json
+    import os
+    from mkga.core.fake import make_fake_kompas
+    from mkga.core.model3d import Part
+    from mkga.core.safe_io import BackupStore
+    from mkga.runner import ModContext
+    from mkga.ui.theme import DARK, LIGHT
+    from mkga.ui.versions import VersionsWindow
+    from mkga.vcs.repo import Repo
+    from mkga.vcs.view import summarize_file
+
+    tmp = Path(tempfile.mkdtemp(prefix="mkga-snap-"))
+    (tmp / "gitconfig").write_text("", encoding="utf-8")
+    os.environ.update(GIT_AUTHOR_DATE="2026-12-01T10:00:00+03:00", GIT_COMMITTER_DATE="2026-12-01T10:00:00+03:00",
+                      GIT_CONFIG_GLOBAL=str(tmp / "gitconfig"), GIT_CONFIG_NOSYSTEM="1")
+    kompas = make_fake_kompas()
+    store = BackupStore(tmp / "backups", trash=lambda p: p.unlink())
+    project = tmp / "Проект"
+    repo = Repo(project).init(store=store)
+
+    def part(name, radius, depth):
+        with Part.new(kompas) as p:
+            with p.sketch("XOY") as sk:
+                sk.circle(0, 0, radius)
+            p.extrude(sk, depth)
+            with store.begin("snapshot", "деталь") as session:
+                p.save_as(session, project / name)
+        with open(project / name, "ab") as f:          # фейк пишет одинаковые байты: метка версии для git
+            f.write(f"#{radius}x{depth}".encode())
+
+    def recipe(depth):
+        text = (ROOT / "docs" / "recipes" / "01-bushing.mkga.json").read_text(encoding="utf-8")
+        (project / "Втулка.mkga.json").write_text(text.replace('"L": 20', f'"L": {depth}'), encoding="utf-8")
+
+    summarize = lambda path: summarize_file(kompas, path, tmp / "work")
+    part("Втулка.m3d", 10, 20), part("Шайба.m3d", 8, 2), recipe(20)
+    repo.commit("Первая версия", summarizer=summarize)
+    part("Втулка.m3d", 12, 20), recipe(24)
+    repo.commit("Втулка: диаметр 24", summarizer=summarize)
+    part("Втулка.m3d", 12, 30), part("Ось.m3d", 5, 60), recipe(30)
+    (project / "Шайба.m3d").unlink()
+    ctx = ModContext(mod_dir=tmp, data_dir=tmp / "data", backups=store, mod_id="versions", connect=lambda: kompas)
+    win = VersionsWindow(ctx, project, palette=DARK if dark else LIGHT, folder_label=r"C:\Проекты\Проект")
+    win.wait_idle(20)
+    iid = next(i for i, item in win.items.items() if item.path == "Втулка.m3d")
+    win.tree.selection_set(iid)
+    win.root.update()
+    win.wait_idle(20)
+    return win, (1180, 720)
+
+
 def longest_legend_standard() -> str:
     """Стандарт с самой длинной расшифровкой чертежа (самое тесное место окна каталога)."""
     sys.path.insert(0, str(MOD_DIR))
@@ -97,6 +150,7 @@ def scenarios() -> dict:
         for page in ("catalog", "installed", "history"):
             out[f"hub-{page}_{theme}"] = lambda page=page, dark=dark: _hub(page, dark)
         out[f"demo_{theme}"] = lambda dark=dark: _demo(dark)
+        out[f"versions_{theme}"] = lambda dark=dark: _versions(dark)
     return out
 
 
@@ -122,6 +176,8 @@ def take_snapshot(build):
             return None, round(t.px(100)), [f"окну нужно не меньше {min_w}x{min_h} px, а на снимке {w}x{h} px "
                                             f"(экран {screen_w}x{screen_h})"]
         root.geometry(f"{w}x{h}+0+0")
+        root.attributes("-topmost", True)               # окно поверх остальных: на снимок не попадёт чужое окно
+        root.lift()
         for _ in range(8):
             root.update()
             time.sleep(0.03)
