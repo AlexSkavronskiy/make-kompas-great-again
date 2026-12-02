@@ -334,7 +334,8 @@ class RenderVersionsTestCase(unittest.TestCase):
         opened = [Path(path) for path in self.kompas.api5.opened]   # API5 фейка запоминает пути `Open`
         self.assertEqual(len(opened), 2)
         for path in opened:
-            self.assertEqual(path.parent.parent, self.work)
+            # resolve(): на раннере GitHub TEMP в короткой форме (RUNNER~1), а КОМПАС получает полный путь.
+            self.assertEqual(path.parent.parent.resolve(), self.work.resolve())
             self.assertTrue(path.name.endswith(".m3d"))
         self.assertEqual(sorted(path.name for path in opened), ["1-втулка.m3d", "2-втулка.m3d"])
 
