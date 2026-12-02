@@ -7,8 +7,14 @@
     vcs_cli.register(sub)
 
 `register(subparsers)` добавляет команду `vcs` с подкомандами `init`, `status`, `commit`, `log`, `show`,
-`restore`, `diff`, `git-status` и ставит каждой `func(args) -> int` (код выхода 0/1); в `main()` достаточно
-вызвать `args.func(args)`.
+`restore`, `diff`, `git-status` и (A11) `remote`, `push`, `pull`, `clone`, `branch`, `login`, `logout`, `accounts`,
+`credential` и ставит каждой `func(args) -> int` (код выхода 0/1); в `main()` достаточно вызвать `args.func(args)`.
+
+`vcs credential get` это помощник учётных данных для git (протокол git-credential): git передаёт в stdin
+`protocol=https` и `host=...`, помощник отвечает `username=...` и `password=<токен>` только для хоста, в который
+человек вошёл (запись в Диспетчере учётных данных Windows). `store` и `erase` ничего не делают: токен сохраняет и
+удаляет только сам человек («Войти» и «Выйти»). Токен в командную строку не передаётся никогда: `vcs login` читает его
+из stdin.
 
 Записи, которые трогают файлы пользователя:
 
@@ -183,9 +189,211 @@ def _cmd_git_status(args) -> int:
     return 0
 
 
+# --- A11: сервер, ветки, учётные записи --------------------------------------------------------------------
+def _read_credential_request(stream) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    for line in stream:
+        line = line.rstrip("\r\n")
+        if not line:
+            break
+        key, sep, value = line.partition("=")
+        if sep:
+            fields[key] = value
+    return fields
+
+
+def _cmd_credential(args) -> int:
+    """Помощник git: ответ на `get` из Диспетчера учётных данных; `store`/`erase` игнорируются."""
+    from .credentials import GITHUB, CredentialError, default_store
+    from .remote import RemoteError, _local_host, provider_for
+    fields = _read_credential_request(sys.stdin)
+    if args.action != "get":
+        return 0
+    protocol, host = fields.get("protocol", ""), fields.get("host", "").lower()
+    if not host or protocol not in ("https", "http") or (protocol == "http" and not _local_host(host)):
+        return 0
+    try:
+        store = default_store()
+        found = store.load(host)
+        if found is None:
+            return 0
+        account, secret = found
+        if secret.expired() and secret.refresh_token:
+            try:
+                secret = type(secret)(token=provider_for(account, secret, store).token or secret.token)
+            except RemoteError:
+                pass
+    except CredentialError:
+        return 0
+    username = account.login if account.kind == GITHUB else "oauth2"
+    sys.stdout.write(f"username={username}\npassword={secret.token}\n\n")
+    sys.stdout.flush()
+    return 0
+
+
+def _progress(line: str) -> None:
+    print(line, file=sys.stderr)
+
+
+def _is_open_stub(_path) -> bool:
+    return False          # командная строка не подключается к КОМПАС: закройте документы сами
+
+
+def _sync(args):
+    from .sync import Sync
+    return Sync(_repo(args), mod_id="vcs")
+
+
+def _cmd_remote(args) -> int:
+    try:
+        sync = _sync(args)
+        if args.url:
+            url = sync.set_remote(args.url)
+            print(f"Сервер подключён: {url}")
+            return 0
+        st = sync.state()
+    except VcsError as e:
+        return _fail(str(e))
+    print(f"Ветка: {st.branch or '(нет)'}")
+    print(f"Сервер: {st.remote_url or 'не подключён'}")
+    print(f"Состояние: {st.text()} (по последней проверке; обновить: vcs pull или vcs fetch)")
+    return 0
+
+
+def _cmd_fetch(args) -> int:
+    try:
+        sync = _sync(args)
+        sync.fetch(on_line=_progress)
+        print(f"Состояние: {sync.state().text()}")
+    except VcsError as e:
+        return _fail(str(e))
+    return 0
+
+
+def _cmd_push(args) -> int:
+    try:
+        sync = _sync(args)
+        for warning in sync.push_warnings():
+            print(f"Внимание: {warning}", file=sys.stderr)
+        branch = sync.push(on_line=_progress)
+    except VcsError as e:
+        return _fail(str(e))
+    print(f"Отправлено: ветка {branch}")
+    return 0
+
+
+def _cmd_pull(args) -> int:
+    from .sync import CONFLICTS
+    try:
+        result = _sync(args).pull(BackupStore(), is_open=_is_open_stub, on_line=_progress)
+    except (VcsError, SafeIOError) as e:
+        return _fail(str(e))
+    print(result.text())
+    if result.session_id:
+        print(f"Прежние файлы в журнале отката: python -m mkga undo {result.session_id}")
+    if result.kind == CONFLICTS:
+        for path in result.conflicts:
+            print(f"  конфликт: {path}")
+        print("Выберите версии в моде «Версии проекта» (окно конфликтов) или отмените: git merge --abort")
+        return 1
+    return 0
+
+
+def _cmd_clone(args) -> int:
+    from .sync import Sync
+    try:
+        repo = Sync.clone(args.url, args.folder, on_line=_progress)
+        repo.init()
+    except VcsError as e:
+        return _fail(str(e))
+    print(f"Проект получен: {repo.folder}")
+    return 0
+
+
+def _cmd_branch(args) -> int:
+    from .sync import CONFLICTS
+    try:
+        sync = _sync(args)
+        if args.branch_action == "list":
+            for b in sync.branches():
+                mark = "*" if b.current else " "
+                extra = " (только на сервере)" if b.remote_only else (" (слита)" if b.merged and not b.current else "")
+                print(f"{mark} {b.name}{extra}")
+        elif args.branch_action == "create":
+            print(f"Создана и выбрана ветка: {sync.create_branch(args.name)}")
+        elif args.branch_action == "switch":
+            result = sync.switch_branch(args.name, BackupStore(), is_open=_is_open_stub)
+            print(f"Ветка: {args.name}" + (f" (журнал отката: {result.session_id})" if result.session_id else ""))
+        elif args.branch_action == "merge":
+            result = sync.merge_branch(args.name, BackupStore(), is_open=_is_open_stub)
+            print(result.text())
+            if result.kind == CONFLICTS:
+                return 1
+        elif args.branch_action == "delete":
+            sync.delete_branch(args.name)
+            print(f"Ветка удалена: {args.name}")
+    except (VcsError, SafeIOError) as e:
+        return _fail(str(e))
+    return 0
+
+
+def _cmd_login(args) -> int:
+    """Вход токеном: токен читается из stdin (не из аргументов), проверяется на сайте и сохраняется."""
+    from .credentials import CredentialError, Secret, default_store
+    from .remote import RemoteError, make_provider
+    web = {"github": "https://github.com", "gitlab": "https://gitlab.com"}.get(args.service) or args.url
+    if args.service == "gitlab-server" and not args.url:
+        return _fail("для своего GitLab-сервера укажите --url https://адрес-сервера")
+    kind = "github" if args.service == "github" else "gitlab"
+    try:
+        provider = make_provider(kind, web)
+        if sys.stdin and sys.stdin.isatty():
+            import getpass
+            print(f"Страница создания токена: {provider.token_page_url()}")
+            token = getpass.getpass("Токен (не отображается): ").strip()
+        else:
+            token = sys.stdin.readline().strip()
+        if not token:
+            return _fail("токен пустой")
+        provider.token = token
+        login = provider.whoami()
+        default_store().save(provider.account(login, "token"), Secret(token=token))
+    except (RemoteError, CredentialError) as e:
+        return _fail(str(e))
+    print(f"Вход выполнен: {provider.name} ({provider.host}), {login}. Токен в Диспетчере учётных данных Windows.")
+    return 0
+
+
+def _cmd_accounts(args) -> int:
+    from .credentials import CredentialError, default_store
+    try:
+        accounts = default_store().accounts()
+    except CredentialError as e:
+        return _fail(str(e))
+    if not accounts:
+        print("Входов нет.")
+    for a in accounts:
+        print(a.title)
+    return 0
+
+
+def _cmd_logout(args) -> int:
+    from .credentials import CredentialError, default_store
+    try:
+        store = default_store()
+        targets = [a for a in store.accounts() if a.host == args.host.lower() and (not args.login or a.login == args.login)]
+        for a in targets:
+            store.delete(a.host, a.login)
+    except CredentialError as e:
+        return _fail(str(e))
+    print(f"Удалено записей: {len(targets)}")
+    return 0 if targets else 1
+
+
 def run(args) -> int:
     """Точка входа для `vcs` без подкоманды: подсказка и код 2."""
-    print("Укажите действие: vcs init | status | commit | log | show | restore | diff | git-status", file=sys.stderr)
+    print("Укажите действие: vcs init | status | commit | log | show | restore | diff | git-status | remote | fetch | "
+          "push | pull | clone | branch | login | accounts | logout | credential", file=sys.stderr)
     return 2
 
 
@@ -195,7 +403,8 @@ def register(subparsers) -> argparse.ArgumentParser:
         "vcs",
         help="контроль версий папки проекта на git: зафиксировать, посмотреть историю, вернуть файл",
         description="Папка с деталями как обычный git-репозиторий: фиксация это коммит, возврат файла идёт через "
-                    "сессию отката (python -m mkga undo). В сеть MKGA ничего не отправляет.",
+                    "сессию отката (python -m mkga undo). В сеть MKGA обращается только по явной команде "
+                    "(fetch, push, pull, clone, login).",
     )
     parser.set_defaults(func=run, vcs_action=None)
     actions = parser.add_subparsers(dest="vcs_action", metavar="ДЕЙСТВИЕ")
@@ -238,4 +447,41 @@ def register(subparsers) -> argparse.ArgumentParser:
 
     p = actions.add_parser("git-status", help="какой git найден и как его получить")
     p.set_defaults(func=_cmd_git_status)
+
+    folder = dict(nargs="?", default=Path("."), type=Path, help="папка проекта (по умолчанию текущая)")
+    p = actions.add_parser("remote", help="сервер проекта: показать или подключить (адрес https без логина и пароля)")
+    p.add_argument("folder", **folder)
+    p.add_argument("--url", help="подключить этот адрес как origin")
+    p.set_defaults(func=_cmd_remote)
+    p = actions.add_parser("fetch", help="проверить сервер: что нового (файлы не меняются)")
+    p.add_argument("folder", **folder)
+    p.set_defaults(func=_cmd_fetch)
+    p = actions.add_parser("push", help="отправить текущую ветку на сервер (без --force)")
+    p.add_argument("folder", **folder)
+    p.set_defaults(func=_cmd_push)
+    p = actions.add_parser("pull", help="получить изменения с сервера (через журнал отката)")
+    p.add_argument("folder", **folder)
+    p.set_defaults(func=_cmd_pull)
+    p = actions.add_parser("clone", help="получить проект с сайта в новую или пустую папку")
+    p.add_argument("url", help="адрес репозитория https://...")
+    p.add_argument("folder", type=Path, help="новая или пустая папка")
+    p.set_defaults(func=_cmd_clone)
+    p = actions.add_parser("branch", help="ветки: list | create | switch | merge | delete")
+    p.add_argument("branch_action", choices=["list", "create", "switch", "merge", "delete"])
+    p.add_argument("name", nargs="?", default="", help="имя ветки")
+    p.add_argument("--folder", default=Path("."), type=Path, help="папка проекта (по умолчанию текущая)")
+    p.set_defaults(func=_cmd_branch)
+    p = actions.add_parser("login", help="войти токеном (токен читается из stdin, не из аргументов)")
+    p.add_argument("service", choices=["github", "gitlab", "gitlab-server"])
+    p.add_argument("--url", help="адрес своего GitLab-сервера")
+    p.set_defaults(func=_cmd_login)
+    p = actions.add_parser("accounts", help="в какие сайты выполнен вход")
+    p.set_defaults(func=_cmd_accounts)
+    p = actions.add_parser("logout", help="выйти: удалить токен из Диспетчера учётных данных")
+    p.add_argument("host", help="github.com, gitlab.com или адрес своего сервера")
+    p.add_argument("--login", help="только этот логин")
+    p.set_defaults(func=_cmd_logout)
+    p = actions.add_parser("credential", help="помощник учётных данных для git (вызывает сам git)")
+    p.add_argument("action", choices=["get", "store", "erase"])
+    p.set_defaults(func=_cmd_credential)
     return parser

@@ -122,32 +122,39 @@ def _git_error(folder: Path, args, returncode: int, stderr: bytes, stdout: bytes
     return VcsError(f"git не выполнил команду ({first}). Проверить самому: {_command_hint(folder, args)}")
 
 
-def run_git(repo: str | Path, *args, input: bytes | str | None = None, read_only: bool = False,
-            git: str | Path | None = None, env: Mapping[str, str] | None = None) -> bytes:
-    """Запустить git в папке `repo` и вернуть stdout (UTF-8 байты).
-
-    `read_only=True` для чтения: git не берёт `index.lock`. `input` передаётся в stdin, а не через оболочку.
-    Ошибка git: `VcsError` с русским текстом и готовой командой для самостоятельного запуска.
-    """
-    folder = Path(repo)
-    exe = Path(git) if git is not None else find_git(env)
+def _argv(folder: Path, exe: Path | None, args) -> list[str]:
     if exe is None:
         raise VcsError("Git не найден: установите Git for Windows или выполните python -m mkga vcs git-status "
                        "(MKGA умеет скачать MinGit с проверкой SHA-256)")
     if not exe.is_file():
         raise VcsError(f"Git не найден по пути {exe}: проверьте установку или выполните "
                        f"python -m mkga vcs git-status")
-    argv = [str(exe), "-C", str(folder), "-c", "core.quotepath=false", "-c", "core.longpaths=true",
+    return [str(exe), "-C", str(folder), "-c", "core.quotepath=false", "-c", "core.longpaths=true",
             *(str(a) for a in args)]
+
+
+def run_git(repo: str | Path, *args, input: bytes | str | None = None, read_only: bool = False,
+            git: str | Path | None = None, env: Mapping[str, str] | None = None,
+            timeout: float | None = None) -> bytes:
+    """Запустить git в папке `repo` и вернуть stdout (UTF-8 байты).
+
+    `read_only=True` для чтения: git не берёт `index.lock`. `input` передаётся в stdin, а не через оболочку.
+    `env` дополняет окружение (не заменяет). `timeout` в секундах (по умолчанию `TIMEOUT`).
+    Ошибка git: `VcsError` с русским текстом и готовой командой для самостоятельного запуска.
+    """
+    folder = Path(repo)
+    exe = Path(git) if git is not None else find_git(env)
+    argv = _argv(folder, exe, args)
+    limit = TIMEOUT if timeout is None else timeout
     data = input.encode("utf-8") if isinstance(input, str) else input
     # Чтение, прерванное снаружи (0xC000013A), безопасно повторить один раз; запись не повторяется.
     for attempt in range(2 if read_only else 1):
         try:
-            proc = subprocess.run(argv, input=data, capture_output=True, shell=False, timeout=TIMEOUT,
+            proc = subprocess.run(argv, input=data, capture_output=True, shell=False, timeout=limit,
                                   env=dict(_run_env(read_only, env)), cwd=None, stdin=None if data is not None
                                   else subprocess.DEVNULL, creationflags=_CREATE_NO_WINDOW)
         except subprocess.TimeoutExpired:
-            raise VcsError(f"git не ответил за {TIMEOUT} секунд: команда прервана (файлы не тронуты)") from None
+            raise VcsError(f"git не ответил за {limit:g} секунд: команда прервана (файлы не тронуты)") from None
         except OSError as e:
             raise VcsError(f"не удалось запустить git ({exe}): {e}") from None
         if proc.returncode & 0xFFFFFFFF != INTERRUPTED:
@@ -155,6 +162,103 @@ def run_git(repo: str | Path, *args, input: bytes | str | None = None, read_only
     if proc.returncode != 0:
         raise _git_error(folder, args, proc.returncode, proc.stderr, proc.stdout)
     return proc.stdout
+
+
+class GitResult:
+    """Итог `run_git_stream`: код выхода, stdout и stderr (байты); ошибкой не считается сам по себе."""
+
+    def __init__(self, returncode: int, stdout: bytes, stderr: bytes):
+        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+    @property
+    def text(self) -> str:
+        return (self.stderr or self.stdout).decode("utf-8", "replace")
+
+
+class Cancelled(VcsError):
+    """Пользователь нажал «Отмена»: git остановлен."""
+
+
+def run_git_stream(repo: str | Path, *args, git: str | Path | None = None, env: Mapping[str, str] | None = None,
+                   timeout: float = 600, on_line: Callable[[str], None] | None = None,
+                   cancel: Callable[[], bool] | None = None, check: bool = True) -> GitResult:
+    """Сетевая команда git (fetch, push, clone) с прогрессом строками и отменой.
+
+    stderr читается построчно (git пишет прогресс через `\\r`) и отдаётся в `on_line`. `cancel()` проверяется
+    между строками и раз в 0,2 с: при True процесс останавливается, поднимается `Cancelled`. `check=False`
+    возвращает `GitResult` и при ненулевом коде (разбор отказа делает вызывающий).
+    """
+    import threading
+    import time
+
+    folder = Path(repo)
+    exe = Path(git) if git is not None else find_git(env)
+    argv = _argv(folder, exe, args)
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                shell=False, env=dict(_run_env(False, env)), creationflags=_CREATE_NO_WINDOW)
+    except OSError as e:
+        raise VcsError(f"не удалось запустить git ({exe}): {e}") from None
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+
+    def read_out() -> None:
+        out_chunks.append(proc.stdout.read())
+
+    def read_err() -> None:
+        buf = b""
+        while True:
+            ch = proc.stderr.read(1)
+            if not ch:
+                break
+            err_chunks.append(ch)
+            if ch in (b"\r", b"\n"):
+                line = buf.decode("utf-8", "replace").strip()
+                buf = b""
+                if line and on_line is not None:
+                    try:
+                        on_line(line)
+                    except Exception:      # ошибка окна не должна обрывать git
+                        pass
+            else:
+                buf += ch
+        if buf.strip() and on_line is not None:
+            try:
+                on_line(buf.decode("utf-8", "replace").strip())
+            except Exception:
+                pass
+
+    readers = [threading.Thread(target=read_out, daemon=True), threading.Thread(target=read_err, daemon=True)]
+    for r in readers:
+        r.start()
+    end = time.monotonic() + timeout
+    stopped = None
+    while proc.poll() is None:
+        if cancel is not None and cancel():
+            stopped = "cancel"
+        elif time.monotonic() > end:
+            stopped = "timeout"
+        if stopped:
+            proc.kill()
+            proc.wait()
+            break
+        time.sleep(0.05)
+    for r in readers:
+        r.join(5)
+    for stream in (proc.stdout, proc.stderr):
+        try:
+            stream.close()
+        except OSError:
+            pass
+    if stopped == "cancel":
+        raise Cancelled("Действие отменено: git остановлен. Если это было получение или отправка, ничего не "
+                        "изменилось (git меняет ссылки только в самом конце).")
+    if stopped == "timeout":
+        raise VcsError(f"git не ответил за {timeout:g} секунд (сеть?): команда прервана")
+    result = GitResult(proc.returncode, b"".join(out_chunks), b"".join(err_chunks))
+    if check and result.returncode != 0:
+        raise _git_error(folder, args, result.returncode, result.stderr, result.stdout)
+    return result
 
 
 def git_version(git: str | Path) -> str:

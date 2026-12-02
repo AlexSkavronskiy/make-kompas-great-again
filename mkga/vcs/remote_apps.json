@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "note": "Client ID приложений MKGA для входа через браузер (OAuth Device Flow). Они публичные, секрета нет. Пока поле пустое, кнопка «Войти через браузер» скрыта и работает вход токеном. Как зарегистрировать: docs/VCS.md, раздел «Приложения MKGA на GitHub и GitLab».",
+  "github": {
+    "client_id": "",
+    "registered_by": "",
+    "date": ""
+  },
+  "gitlab.com": {
+    "client_id": "",
+    "registered_by": "",
+    "date": ""
+  }
+}
