@@ -194,7 +194,11 @@ def find_exe(explicit: str | Path | None = None) -> Path | None:
     if explicit:
         return Path(explicit) if Path(explicit).is_file() else None
     if getattr(sys, "frozen", False):
-        return Path(sys.executable)
+        current = Path(sys.executable)
+        # Пункты меню всегда ведут на оконный MKGA.exe: консольный mkga-cli.exe (им тоже можно добавить пункты)
+        # открывал бы рядом с окном хаба или мода терминал, а закрытие терминала закрывало бы и окно.
+        windowed = current.with_name("MKGA.exe")
+        return windowed if windowed.is_file() else current
     guess = Path(__file__).resolve().parent.parent / "build" / "dist" / "MKGA" / "MKGA.exe"
     return guess if guess.is_file() else None
 

@@ -239,5 +239,23 @@ class RealFileCopy(unittest.TestCase):
         self.assertEqual((d / "KOMPAS.kit.config").read_bytes(), original)
 
 
+class FindExe(unittest.TestCase):
+    """Пункты меню ведут на оконный MKGA.exe, даже если их добавил консольный mkga-cli.exe (иначе открывался терминал)."""
+
+    def test_cli_points_menu_to_windowed_exe(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ("MKGA.exe", "mkga-cli.exe"):
+                (folder / name).write_bytes(b"")
+            with mock.patch("sys.frozen", True, create=True), \
+                    mock.patch("sys.executable", str(folder / "mkga-cli.exe")):
+                self.assertEqual(km.find_exe(), folder / "MKGA.exe")
+            (folder / "MKGA.exe").unlink()
+            with mock.patch("sys.frozen", True, create=True), \
+                    mock.patch("sys.executable", str(folder / "mkga-cli.exe")):
+                self.assertEqual(km.find_exe(), folder / "mkga-cli.exe")   # оконного нет: лучше так, чем без пунктов
+
+
 if __name__ == "__main__":
     unittest.main()
