@@ -166,7 +166,7 @@ class GitHubTests(ApiCase):
         with self.assertRaises(RemoteError):
             p.start_device_login()
         self.assertIn("/settings/tokens/new?scopes=repo", p.token_page_url())
-        self.assertEqual(remote.client_id("github"), "")
+        self.assertEqual(remote.client_id("github", {"schema": 1, "github": {"client_id": ""}}), "")
 
     def test_whoami_create_list_repos(self):
         self.api.route("GET", "/api/user", lambda r: (200, {"login": "ivan"}))
@@ -321,11 +321,13 @@ class GitLabTests(ApiCase):
 
 
 class AppsFileTests(unittest.TestCase):
-    def test_apps_file_is_valid_and_ids_are_empty_until_owner_registers(self):
+    def test_apps_file_is_valid_and_github_app_registered(self):
         data = json.loads(remote.APPS_FILE.read_text(encoding="utf-8"))
         self.assertEqual(data["schema"], 1)
         for service in ("github", "gitlab.com"):
             self.assertIn("client_id", data[service])
+        self.assertTrue(remote.client_id("github").startswith("Ov23"))       # приложение MKGA, 03.12.2026
+        self.assertTrue(GitHubProvider().device_flow_available)
         self.assertEqual(remote.client_id("github", {"schema": 1, "github": {"client_id": "Ov23liABCDEF12"}}),
                          "Ov23liABCDEF12")
         self.assertEqual(remote.client_id("github", {"schema": 1, "github": {"client_id": "bad id!"}}), "")

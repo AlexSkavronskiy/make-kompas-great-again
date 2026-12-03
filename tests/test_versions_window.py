@@ -463,7 +463,7 @@ class RemoteWindowTests(ProjectCase):
         self.idle()
         self.assertTrue(dialog.device_box.winfo_ismapped())
         dialog.close()
-        win._provider_factory = lambda kind, web, tok: make_provider(kind, web, tok)     # remote_apps.json пуст
+        win._provider_factory = lambda kind, web, tok: make_provider(kind, web, tok, client_id="")  # нет приложения
         dialog = win.open_connect()
         dialog.next()
         self.idle()
