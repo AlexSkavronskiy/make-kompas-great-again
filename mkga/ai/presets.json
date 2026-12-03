@@ -6,13 +6,20 @@
    "title": "Claude (Anthropic)",
    "kind": "anthropic",
    "base_url": "https://api.anthropic.com",
-   "models": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+   "models": [
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5"
+   ],
    "model": "claude-sonnet-5-5",
    "context_window": 200000,
    "needs_key": true,
    "country": "США",
    "account": null,
-   "notes": "Официальный API Anthropic. Ключ вида sk-ant-…, хранится только в диспетчере учётных данных Windows."
+   "notes": "Официальный API Anthropic. Ключ вида sk-ant-…, хранится только в диспетчере учётных данных Windows.",
+   "key_url": "https://platform.claude.com/settings/keys",
+   "pricing_url": "https://platform.claude.com/docs/en/about-claude/pricing",
+   "setup_url": null
   },
   {
    "id": "openai",
@@ -25,7 +32,10 @@
    "needs_key": true,
    "country": "США",
    "account": null,
-   "notes": "Официальный API OpenAI. Модель выбирается кнопкой «Список моделей» — список берётся у сервера."
+   "notes": "Официальный API OpenAI. Список моделей приходит после проверки ключа.",
+   "key_url": "https://platform.openai.com/api-keys",
+   "pricing_url": "https://developers.openai.com/api/docs/pricing",
+   "setup_url": null
   },
   {
    "id": "gemini",
@@ -38,20 +48,29 @@
    "needs_key": true,
    "country": "США",
    "account": null,
-   "notes": "OpenAI-совместимый вход Google. Параметр reasoning_effort не поддерживается — не передаём."
+   "notes": "OpenAI-совместимый вход Google. Параметр reasoning_effort не поддерживается — не передаём.",
+   "key_url": "https://aistudio.google.com/apikey",
+   "pricing_url": "https://aistudio.google.com/docs/pricing",
+   "setup_url": null
   },
   {
    "id": "deepseek",
    "title": "DeepSeek",
    "kind": "openai_compatible",
    "base_url": "https://api.deepseek.com",
-   "models": ["deepseek-v4-flash", "deepseek-v4-pro"],
+   "models": [
+    "deepseek-v4-flash",
+    "deepseek-v4-pro"
+   ],
    "model": "deepseek-v4-flash",
    "context_window": null,
    "needs_key": true,
    "country": "Китай",
    "account": "deepseek_balance",
-   "notes": "Недорогой и быстрый вариант. Остаток на счёте читается через API («Обновить» в панели «Расход»)."
+   "notes": "Недорогой и быстрый вариант. Остаток на счёте читается через API («Обновить» в панели «Расход»).",
+   "key_url": "https://platform.deepseek.com/api_keys",
+   "pricing_url": "https://api-docs.deepseek.com/quick_start/pricing",
+   "setup_url": null
   },
   {
    "id": "qwen-intl",
@@ -64,7 +83,10 @@
    "needs_key": true,
    "country": "Сингапур",
    "account": null,
-   "notes": "Ключ и адрес должны быть одного региона: ключ Сингапура — к этому адресу, ключ Пекина — к qwen-cn."
+   "notes": "Ключ и адрес должны быть одного региона: ключ Сингапура — к этому адресу, ключ Пекина — к qwen-cn.",
+   "key_url": "https://modelstudio.console.alibabacloud.com/ap-southeast-1/settings/api-key",
+   "pricing_url": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
+   "setup_url": null
   },
   {
    "id": "qwen-cn",
@@ -77,7 +99,10 @@
    "needs_key": true,
    "country": "Китай",
    "account": null,
-   "notes": "Ключ и адрес должны быть одного региона: ключ Пекина — к этому адресу, ключ Сингапура — к qwen-intl."
+   "notes": "Ключ и адрес должны быть одного региона: ключ Пекина — к этому адресу, ключ Сингапура — к qwen-intl.",
+   "key_url": "https://modelstudio.console.alibabacloud.com/cn-beijing/model/settings/api-key",
+   "pricing_url": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
+   "setup_url": null
   },
   {
    "id": "openrouter",
@@ -90,7 +115,10 @@
    "needs_key": true,
    "country": "США",
    "account": "openrouter_key",
-   "notes": "Агрегатор: сотни моделей по одному ключу. Остаток и лимиты ключа показываются в панели."
+   "notes": "Агрегатор: сотни моделей по одному ключу. Остаток и лимиты ключа показываются в панели.",
+   "key_url": "https://openrouter.ai/keys",
+   "pricing_url": "https://openrouter.ai/models",
+   "setup_url": null
   },
   {
    "id": "ollama",
@@ -103,7 +131,10 @@
    "needs_key": false,
    "country": null,
    "account": null,
-   "notes": "Локальный сервер Ollama: данные не покидают компьютер, ключ не нужен."
+   "notes": "Локальный сервер Ollama: данные не покидают компьютер, ключ не нужен.",
+   "key_url": null,
+   "pricing_url": null,
+   "setup_url": "https://ollama.com/download"
   },
   {
    "id": "lmstudio",
@@ -116,7 +147,10 @@
    "needs_key": false,
    "country": null,
    "account": null,
-   "notes": "Локальный сервер LM Studio: данные не покидают компьютер, ключ не нужен."
+   "notes": "Локальный сервер LM Studio: данные не покидают компьютер, ключ не нужен.",
+   "key_url": null,
+   "pricing_url": null,
+   "setup_url": "https://lmstudio.ai/download"
   }
  ]
 }

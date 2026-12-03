@@ -213,12 +213,64 @@ class AgentWindowTests(unittest.TestCase):
         try:
             window.root.update()
             self.assertTrue(dialog.winfo_exists())
-            names = [dialog.tree.item(item, "text") for item in dialog.tree.get_children("")]
-            self.assertIn("Тест", names)
+            self.assertIn("Тест", dialog.tree.get_children(""))
             self.assertEqual(dialog.key_var.get(), "")
         finally:
             dialog.destroy()
             window.root.update()
+
+    def test_providers_wizard_key_first(self) -> None:
+        """Новое подключение: без ключа список моделей не запрашивается, после проверки ключа
+        модели и окно контекста заполняются, «Сохранить» кладёт ключ в хранилище."""
+        from mkga.ai.providers import ModelInfo
+
+        class ListClient:
+            def list_models(self):
+                return [ModelInfo("m-small", 64000), ModelInfo("m-big", 128000)]
+
+        window = self._make([Reply(text="x")])
+        calls = []
+        window.client_factory = lambda provider, key: calls.append(key) or ListClient()
+        dialog = ProvidersDialog(window)
+        try:
+            dialog._add_preset("deepseek")
+            window.root.update()
+            self.assertTrue(dialog.form_page.winfo_ismapped())
+            self.assertTrue(dialog._draft)
+            self.assertIsNone(self.config_get(window, "DeepSeek"), "черновик не сохраняется сам")
+            dialog.model_var.set("")
+            dialog._check()
+            self.assertEqual(calls, [], "без ключа сеть не трогаем")
+            self.assertIn("ключ", dialog.status_label.cget("text").lower())
+            dialog.key_var.set("sk-new")
+            dialog._check()
+            self.assertTrue(self._pump(3, lambda: dialog._models), "модели не загрузились")
+            self.assertEqual(calls, ["sk-new"])
+            self.assertEqual(dialog.model_var.get(), "m-small")
+            self.assertEqual(dialog.ctx_var.get(), "64000")
+            self.assertTrue(dialog._save())
+            self.assertEqual(window.keys.get("DeepSeek"), "sk-new")
+            self.assertIsNotNone(self.config_get(window, "DeepSeek"))
+            self.assertEqual(dialog.key_var.get(), "")
+        finally:
+            dialog.destroy()
+            window.root.update()
+
+    def test_providers_wizard_local_has_no_key(self) -> None:
+        window = self._make([Reply(text="x")])
+        dialog = ProvidersDialog(window)
+        try:
+            dialog._add_preset("ollama")
+            window.root.update()
+            self.assertFalse(dialog.key_row.winfo_ismapped())
+            self.assertEqual(dialog.check_btn.cget("text"), "Проверить подключение")
+        finally:
+            dialog.destroy()
+            window.root.update()
+
+    @staticmethod
+    def config_get(window, name):
+        return window.config.get(name)
 
     def test_key_never_leaks(self) -> None:
         window = self._make([Reply(text="ответ")])

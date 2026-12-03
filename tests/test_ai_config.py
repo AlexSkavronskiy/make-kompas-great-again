@@ -86,6 +86,15 @@ class PresetsTest(unittest.TestCase):
             self.assertIsInstance(preset["notes"], str)
             self.assertTrue(preset["notes"])
 
+    def test_presets_link_to_key_and_setup_pages(self) -> None:
+        """Окно провайдеров ведёт человека на страницу ключа (облако) или установки (локально)."""
+        for preset in load_presets():
+            if preset["needs_key"]:
+                self.assertTrue(str(preset.get("key_url") or "").startswith("https://"), preset["id"])
+                self.assertTrue(str(preset.get("pricing_url") or "").startswith("https://"), preset["id"])
+            else:
+                self.assertTrue(str(preset.get("setup_url") or "").startswith("https://"), preset["id"])
+
     def test_request_path_has_no_double_slash(self) -> None:
         for preset in load_presets():
             if preset["kind"] != "openai_compatible":
