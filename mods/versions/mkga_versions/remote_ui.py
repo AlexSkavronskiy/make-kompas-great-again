@@ -192,6 +192,15 @@ class ConnectDialog(Dialog):
         self.known_var = tk.StringVar()
         ttk.Label(card, textvariable=self.known_var, style="Card.Muted.TLabel", wraplength=t.px(540),
                   justify="left").grid(row=6, column=0, sticky="w", pady=(t.pad, 0))
+        # Вход на этот сайт уже есть: продолжить им («Далее»), войти другим аккаунтом или выйти.
+        self.known_box = ttk.Frame(card, style="CardInner.TFrame")
+        self.known_box.grid(row=7, column=0, sticky="w", pady=(t.pad_small, 0))
+        self.other_btn = ttk.Button(self.known_box, text="Войти другим аккаунтом", style="Card.TButton",
+                                    command=self.login_other)
+        self.other_btn.grid(row=0, column=0)
+        self.logout_btn = ttk.Button(self.known_box, text="Выйти", style="Card.Ghost.TButton", command=self.logout_known)
+        self.logout_btn.grid(row=0, column=1, padx=(t.pad_small, 0))
+        self.buttons += [self.other_btn, self.logout_btn]
         return card
 
     def _build_login(self, parent) -> ttk.Frame:
@@ -203,7 +212,9 @@ class ConnectDialog(Dialog):
         ttk.Label(self.device_box, text="Войти через браузер (проще всего)", style="Card.Heading.TLabel").grid(
             row=0, column=0, sticky="w")
         ttk.Label(self.device_box, text="MKGA покажет короткий код. Откройте страницу сайта, введите код и подтвердите "
-                                        "вход: пароль в MKGA вводить не нужно.", style="Card.Muted.TLabel",
+                                        "вход: пароль в MKGA вводить не нужно. Код подтверждается тем аккаунтом, под "
+                                        "которым вы вошли на сайте в браузере: для другого аккаунта сначала смените "
+                                        "его на сайте.", style="Card.Muted.TLabel",
                   wraplength=t.px(540), justify="left").grid(row=1, column=0, sticky="w")
         row = ttk.Frame(self.device_box, style="CardInner.TFrame")
         row.grid(row=2, column=0, sticky="w", pady=(t.pad_small, 0))
@@ -309,15 +320,20 @@ class ConnectDialog(Dialog):
         busy = bool(self.win._busy)
         server = self.service_var.get() == "server"
         self.server_entry.state(["!disabled"] if server else ["disabled"])
+        known = None
         if self.step == 0:
             known = None if self.force_login else self._known_account()
-            self.known_var.set(f"Вход уже выполнен: {known.login}. «Далее» сразу к выбору репозитория." if known
-                               else "")
+            self.known_var.set(f"Вы уже вошли как {known.login}: продолжите этим аккаунтом, войдите другим или выйдите."
+                               if known else "")
+            if known is not None:
+                self.known_box.grid()
+            else:
+                self.known_box.grid_remove()
         _enable(self.back_btn, self.step > 0 and not busy)
         if self.step != 1:
             self.next_btn.grid()
         if self.step == 0:
-            self.next_btn.configure(text="Далее")
+            self.next_btn.configure(text=f"Продолжить как {known.login}" if known else "Далее")
             _enable(self.next_btn, not busy and (not server or bool(self.server_var.get().strip())))
         elif self.step == 1:
             self.next_btn.grid_remove()             # вход сам ведёт дальше
@@ -355,6 +371,17 @@ class ConnectDialog(Dialog):
             return None
         return found[0] if found else None
 
+    def login_other(self) -> None:
+        """«Войти другим аккаунтом»: шаг входа заново, прежний вход остаётся в «Учётных записях»."""
+        self.force_login = True
+        self.next()
+
+    def logout_known(self) -> None:
+        """«Выйти» из аккаунта, под которым уже вошли на этот сайт."""
+        known = self._known_account()
+        if known is not None and self.win.logout_account(known, parent=self.top):
+            self.update()
+
     def back(self) -> None:
         self.win.cancel()
         if self.step == 2 and self._known_account() is not None:
@@ -390,7 +417,8 @@ class ConnectDialog(Dialog):
             self.device_box.grid_remove()
         need = "repo" if p.kind == GITHUB else "api, read_user, write_repository"
         self.token_hint.configure(text=f"Создайте токен на сайте {p.host} с правами «{need}» (кнопка ниже откроет "
-                                       "страницу с уже отмеченными правами), скопируйте его и вставьте сюда.")
+                                       "страницу с уже отмеченными правами) под тем аккаунтом, которым хотите "
+                                       "работать, скопируйте его и вставьте сюда.")
         self.code_var.set("")
         self.wait_var.set("")
         self.open_code_btn.grid_remove()
@@ -650,7 +678,7 @@ class CloneDialog(Dialog):
         self.update()
 
     def login(self) -> None:
-        ConnectDialog(self.win, login_only=True, on_login=lambda account: self._fill_accounts(account))
+        ConnectDialog(self.win, login_only=True, force_login=True, on_login=lambda account: self._fill_accounts(account))
 
     def _account(self) -> Account | None:
         return next((a for a in self.accounts if a.title == self.account_var.get()), None)
@@ -754,24 +782,14 @@ class AccountsDialog(Dialog):
         _enable(self.logout_btn, bool(sel) and sel[0].startswith("a") and not self.win._busy)
 
     def login(self) -> None:
-        ConnectDialog(self.win, login_only=True, on_login=lambda _a: self.reload())
+        ConnectDialog(self.win, login_only=True, force_login=True, on_login=lambda _a: self.reload())
 
     def logout(self) -> None:
         sel = self.tree.selection()
         if not sel or not sel[0].startswith("a"):
             return
-        account = self.accounts[int(sel[0][1:])]
-        if not messagebox.askyesno("Выйти", f"Выйти из {account.title}?\n\nТокен будет удалён из Диспетчера учётных "
-                                   "данных Windows. На сайте он останется действующим: отзовите его там, если он "
-                                   "больше не нужен.", parent=self.top):
-            return
-        try:
-            self.win.credentials.delete(account.host, account.login)
-        except CredentialError as e:
-            self.win.log(str(e), tag="error")
-            return
-        self.win.log(f"Выход выполнен: {account.title}.", tag="ok")
-        self.reload()
+        if self.win.logout_account(self.accounts[int(sel[0][1:])], parent=self.top):
+            self.reload()
 
 
 # =========================== новый запрос на слияние =================================================================

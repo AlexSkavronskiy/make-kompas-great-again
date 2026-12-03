@@ -591,7 +591,7 @@ class RemoteWindowTests(ProjectCase):
                      if menu.type(i) == "cascade" and "Аккаунт на github.com" in menu.entrycget(i, "label"))
         sub = win.root.nametowidget(menu.entrycget(index, "menu"))
         labels = [sub.entrycget(i, "label") for i in range(sub.index("end") + 1) if sub.type(i) != "separator"]
-        self.assertEqual(labels, ["     ivan", "✓  petr", "Войти другим аккаунтом…"])
+        self.assertEqual(labels, ["     ivan", "✓  petr", "Войти другим аккаунтом…", "Выйти из petr"])
         sub.invoke(0)
         self.assertEqual(self.creds.load("github.com")[0].login, "ivan")
         self.assertIn("GitHub: ivan", win.folder_var.get())
@@ -600,6 +600,51 @@ class RemoteWindowTests(ProjectCase):
         self.assertTrue(dialog.force_login)
         dialog.next()
         self.assertEqual(dialog.step, 1)                                       # вход заново, а не пропуск
+
+    def test_wizard_with_existing_login_offers_other_account_and_logout(self):
+        from mkga.vcs.credentials import Account, Secret
+        from mkga.vcs.remote import make_provider
+        self.creds.save(Account(kind="github", host="github.com", login="ivan", web_url="https://github.com"),
+                        Secret("t-ivan"))
+        win = self.open(factory=lambda kind, web, tok: make_provider(kind, web, tok, client_id="Iv1.example0000"))
+        dialog = win.open_connect()
+        self.idle()
+        self.assertEqual(dialog.next_btn.cget("text"), "Продолжить как ivan")
+        self.assertTrue(dialog.known_box.winfo_ismapped())
+        dialog.login_other()                                     # другим аккаунтом: снова шаг входа
+        self.assertEqual(dialog.step, 1)
+        dialog.back()
+        self.assertEqual(dialog.step, 0)
+        with mock.patch(f"{UI}.messagebox.askyesno", return_value=True):
+            dialog.logout_known()
+        self.idle()
+        self.assertEqual(self.creds.accounts(), [])
+        self.assertEqual(dialog.next_btn.cget("text"), "Далее")
+        self.assertFalse(dialog.known_box.winfo_ismapped())
+
+    def test_accounts_login_always_starts_new_login_and_menu_logout(self):
+        from mkga.vcs.credentials import Account, Secret
+        from mkga_versions.remote_ui import ConnectDialog
+        self.creds.save(Account(kind="github", host="github.com", login="ivan", web_url="https://github.com"),
+                        Secret("t-ivan"))
+        self.sync.set_remote("https://github.com/ivan/proekt.git")
+        win = self.open()
+        accounts = win.open_accounts()
+        accounts.login()
+        dialog = next(d for d in win._dialogs if isinstance(d, ConnectDialog))
+        dialog.next()
+        self.assertEqual(dialog.step, 1)                         # не пропускает вход из-за уже имеющегося
+        dialog.close()
+        menu = win.server_menu()
+        index = next(i for i in range(menu.index("end") + 1)
+                     if menu.type(i) == "cascade" and "Аккаунт на github.com" in menu.entrycget(i, "label"))
+        sub = win.root.nametowidget(menu.entrycget(index, "menu"))
+        logout = next(i for i in range(sub.index("end") + 1)
+                      if sub.type(i) != "separator" and sub.entrycget(i, "label") == "Выйти из ivan")
+        with mock.patch(f"{UI}.messagebox.askyesno", return_value=True):
+            sub.invoke(logout)
+        self.assertEqual(self.creds.accounts(), [])
+        self.assertIn("github.com: вход не выполнен", win.folder_var.get())
 
     def test_dialogs_fit_small_screen(self):
         from mkga.ui.bench import find_clipped_widgets

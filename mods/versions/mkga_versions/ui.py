@@ -1076,17 +1076,40 @@ class VersionsWindow(WindowBase):
         except (RemoteError, CredentialError):
             ref, accounts = None, []
         if ref is None:
+            menu.add_command(label="Войти в GitHub / GitLab…", command=self.login_any)
             return
         sub = self._menu()
         active = self.credentials.load(ref.host)
-        current = active[0].login if active else None
+        current = active[0] if active else None
         for account in accounts:
-            sub.add_command(label=("✓  " if account.login == current else "     ") + account.login,
+            sub.add_command(label=("✓  " if current and account.login == current.login else "     ") + account.login,
                             command=lambda a=account: self.switch_account(a))
         if accounts:
             sub.add_separator()
         sub.add_command(label="Войти другим аккаунтом…", command=lambda: self.login_other(ref))
-        menu.add_cascade(label=f"Аккаунт на {ref.host}" + (f": {current}" if current else ""), menu=sub)
+        if current is not None:
+            sub.add_command(label=f"Выйти из {current.login}", command=lambda: self.logout_account(current))
+        menu.add_cascade(label=f"Аккаунт на {ref.host}" + (f": {current.login}" if current else ""), menu=sub)
+
+    def logout_account(self, account, parent=None) -> bool:
+        """«Выйти»: после вопроса удалить токен аккаунта из Диспетчера учётных данных. True, если вышли."""
+        if not messagebox.askyesno("Выйти", f"Выйти из {account.title}?\n\nТокен будет удалён из Диспетчера учётных "
+                                   "данных Windows. На сайте он останется действующим: отзовите его там, если он "
+                                   "больше не нужен.", parent=parent or self.root):
+            return False
+        try:
+            self.credentials.delete(account.host, account.login)
+        except CredentialError as e:
+            self.log(str(e), tag="error")
+            return False
+        self.log(f"Выход выполнен: {account.title}.", tag="ok")
+        self.folder_var.set(self._folder_text())
+        return True
+
+    def login_any(self):
+        """Новый вход в любой сайт (проект ещё не подключён к серверу)."""
+        return remote_ui.ConnectDialog(self, login_only=True, force_login=True,
+                                       on_login=lambda _a: self.folder_var.set(self._folder_text()))
 
     def switch_account(self, account) -> None:
         """Сделать аккаунт основным для сайта: им пойдут «Отправить», «Получить» и запросы на слияние."""
