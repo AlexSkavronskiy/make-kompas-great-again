@@ -931,7 +931,7 @@ class VersionsWindow(WindowBase):
                     ctx.log(f"Файл {target.name} открыт в КОМПАС: закройте документ и повторите. Файл не изменён.",
                             tag="error")
                     return
-            with ctx.backups.begin("versions", f"Вернуть {item.path} ({label})") as session:
+            with ctx.store().begin("versions", f"Вернуть {item.path} ({label})") as session:
                 repo.restore(item.path, ref, session=session)
                 session_id = session.info.id
             ctx.log(f"Файл {item.path} возвращён к версии «{label}». Отмена: хаб, «История изменений» "
@@ -960,7 +960,7 @@ class VersionsWindow(WindowBase):
             return
 
         def work(ctx: ModContext) -> None:
-            repo = self._repo().init(store=ctx.backups)
+            repo = self._repo().init(store=ctx.store())
             ctx.log(f"Репозиторий проекта готов (ветка {repo.init_report.branch or 'main'}). "
                     "Напишите сообщение и нажмите «Зафиксировать», чтобы сохранить первую версию.", tag="ok")
             self.post("reload")
@@ -1191,7 +1191,7 @@ class VersionsWindow(WindowBase):
             sync = Sync(self._repo())
             is_open = self.is_open_fn(ctx)
             result = self._with_clean(ctx, sync, "получить с сервера", lambda: sync.pull(
-                ctx.backups, is_open=is_open, on_line=self.progress_line, cancel=self.cancelled))
+                ctx.store(), is_open=is_open, on_line=self.progress_line, cancel=self.cancelled))
             if result is None:
                 return
             if result.kind == NO_REMOTE_BRANCH:
@@ -1290,7 +1290,7 @@ class VersionsWindow(WindowBase):
             sync = Sync(self._repo())
             is_open = self.is_open_fn(ctx)
             result = self._with_clean(ctx, sync, f"перейти в ветку {name}",
-                                      lambda: sync.switch_branch(name, ctx.backups, is_open=is_open))
+                                      lambda: sync.switch_branch(name, ctx.store(), is_open=is_open))
             if result is None:
                 return
             ctx.log(f"Вы в ветке «{name}»: файлов изменено {len(result.files)}.", tag="ok")
@@ -1311,7 +1311,7 @@ class VersionsWindow(WindowBase):
             sync = Sync(self._repo())
             is_open = self.is_open_fn(ctx)
             result = self._with_clean(ctx, sync, f"слить ветку {name}",
-                                      lambda: sync.merge_branch(name, ctx.backups, is_open=is_open))
+                                      lambda: sync.merge_branch(name, ctx.store(), is_open=is_open))
             if result is not None:
                 self._after_change(ctx, result)
 

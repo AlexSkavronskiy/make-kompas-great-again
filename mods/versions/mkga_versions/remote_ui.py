@@ -693,7 +693,7 @@ class CloneDialog(Dialog):
         def work(ctx: ModContext) -> None:
             git = win.ensure_git_path()
             repo = Sync.clone(url, target, git=git, on_line=win.progress_line, cancel=win.cancelled)
-            repo.init(store=ctx.backups)
+            repo.init(store=ctx.store())
             ctx.log(f"Проект получен: {target}", tag="ok")
             win.post(self._k_done, target)
 
@@ -1080,7 +1080,7 @@ class ConflictsDialog(Dialog):
 
         def work(ctx: ModContext) -> None:
             sync = Sync(win.repo())
-            commit = sync.resolve_conflicts(choices, ctx.backups, is_open=win.is_open_fn(ctx), label=self.label)
+            commit = sync.resolve_conflicts(choices, ctx.store(), is_open=win.is_open_fn(ctx), label=self.label)
             words = ", ".join(f"{p}: {CHOICE_WORDS[c]}" for p, c in sorted(choices.items()))
             ctx.log(f"Слияние зафиксировано ({commit[:7]}): {words}. Заменённые файлы в журнале отката (хаб, "
                     "«История изменений»).", tag="ok")
@@ -1096,7 +1096,7 @@ class ConflictsDialog(Dialog):
         win = self.win
 
         def work(ctx: ModContext) -> None:
-            Sync(win.repo()).abort_merge(ctx.backups)
+            Sync(win.repo()).abort_merge(ctx.store())
             ctx.log("Слияние отменено: файлы как до получения.", tag="ok")
             win.post(self._k_done)
 

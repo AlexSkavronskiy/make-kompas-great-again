@@ -43,6 +43,18 @@ class ModContext:
             self._settings = Settings(self.data_dir / "settings.json", log=self.log)
         return self._settings
 
+    def store(self) -> BackupStore:
+        """Хранилище журнала отката: создаётся при первом обращении, дальше возвращается то же самое.
+
+        Нужно, когда сессию отката открывает не окно мода, а ядро (получение, слияние, `Repo.init`):
+
+            sync.pull(ctx.store(), ...)
+            repo.init(store=ctx.store())
+        """
+        if self.backups is None:
+            self.backups = BackupStore()
+        return self.backups
+
     def session(self, title: str, dry_run: bool = False) -> Session:
         """Сессия безопасной записи файлов с откатом (mkga.core.safe_io).
 
@@ -53,9 +65,7 @@ class ModContext:
 
         dry_run=True ничего не меняет и даёт s.changes для показа пользователю.
         """
-        if self.backups is None:
-            self.backups = BackupStore()
-        return self.backups.begin(self.mod_id or self.mod_dir.name, title, dry_run=dry_run)
+        return self.store().begin(self.mod_id or self.mod_dir.name, title, dry_run=dry_run)
 
     def kompas(self):
         """Подключение к КОМПАСу (при первом вызове) со сверкой версии с манифестом мода."""

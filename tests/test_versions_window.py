@@ -126,6 +126,26 @@ class VersionsWindowTests(ProjectCase):
         self.assertTrue(self.store.undo(session.id).ok)            # откат из хаба возвращает правку
         self.assertEqual((self.project / "Втулка.m3d").read_bytes(), changed)
 
+    def test_restore_without_ready_store_like_launch_from_hub(self):
+        """Запуск из хаба: `ctx.backups` пустой (ошибка 03.12.2026 «'NoneType' object has no attribute 'begin'»)."""
+        from mkga.runner import ModContext
+        from mkga_versions.ui import VersionsWindow
+        committed = (self.project / "Втулка.m3d").read_bytes()
+        self.part("Втулка.m3d", 10, 40)
+        ctx = ModContext(mod_dir=self.tmp, data_dir=self.tmp / "data", mod_id="versions", connect=lambda: self.kompas)
+        self.assertIsNone(ctx.backups)
+        self.win = VersionsWindow(ctx, self.project, git=GIT, auto_kompas=False)
+        self.idle()
+        self.select("Втулка.m3d")
+        with mock.patch(f"{UI}.messagebox.askyesno", return_value=True):
+            self.win.restore_selected()
+            self.idle()
+        self.assertEqual((self.project / "Втулка.m3d").read_bytes(), committed)
+        self.assertNotIn("NoneType", self.win.log_text.get("1.0", "end"))
+        session = ctx.backups.sessions()[0]                 # хранилище в MKGA_HOME теста, откат работает
+        self.assertEqual(session.mod_id, "versions")
+        self.assertTrue(ctx.backups.undo(session.id).ok)
+
     def test_restore_refused_when_file_is_open_in_kompas(self):
         self.part("Втулка.m3d", 10, 40)
         changed = (self.project / "Втулка.m3d").read_bytes()

@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from tkinter import font, ttk
 from typing import Callable
 
-from . import raster
+from . import keys, raster
 
 
 @dataclass(frozen=True)
@@ -541,4 +541,5 @@ def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
                   font_small=small, font_mono=fixed, icon_font=icon_family, images=images, compact=compact)
     root._mkga_theme = theme  # type: ignore[attr-defined]  # держим картинки живыми
     style_titlebar(root, p)
+    keys.install(root)        # Ctrl+C/V/X/A и Ctrl+BackSpace/Delete работают в любой раскладке
     return theme
