@@ -1,0 +1,1224 @@
+"""Окно ИИ-агента MKGA: переписка, инструменты, расход и провайдеры."""
+
+from __future__ import annotations
+
+import os
+import threading
+import tkinter as tk
+import tkinter.font as tkfont
+from tkinter import messagebox, simpledialog, ttk
+
+from mkga.ai import chat as chat_mod
+from mkga.ai import config as ai_config
+from mkga.ai import credentials
+from mkga.ai import history as ai_history
+from mkga.ai import messages as msg_mod
+from mkga.ai import providers
+from mkga.ui import dock
+from mkga.ui.base import WindowBase
+from mkga.ui.theme import LIGHT, Palette, palette_by_name
+
+from .providers_ui import ProvidersDialog, ask_consent
+from .render import TranscriptRenderer
+
+__all__ = ["AgentWindow", "run_app"]
+
+PLACEHOLDER = "Опишите задачу: «сделай втулку 20×6×20»"
+HINT = ("Enter: отправить · Shift+Enter: новая строка · "
+        "запись файлов только после вашего подтверждения")
+DEFAULT_W = 1100
+DEFAULT_H = 760
+#: уже этой ширины (логические пиксели) селектор модели уезжает под заголовок
+SELECTOR_BELOW_W = 560
+
+
+def _fmt(number) -> str:
+    try:
+        return f"{int(number):,}".replace(",", " ")
+    except (TypeError, ValueError):
+        return "?"
+
+
+def _duration(seconds: float) -> str:
+    total = max(0, int(round(float(seconds or 0))))
+    if total < 60:
+        return f"{total} с"
+    minutes, sec = divmod(total, 60)
+    if minutes < 60:
+        return f"{minutes} мин" if not sec else f"{minutes} мин {sec} с"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} ч {minutes} мин" if minutes else f"{hours} ч"
+
+
+def _cost(provider, usage) -> float | None:
+    if provider is None:
+        return None
+    if provider.price_in is None and provider.price_out is None:
+        return None
+    return (usage.input_tokens / 1_000_000.0 * (provider.price_in or 0.0)
+            + usage.output_tokens / 1_000_000.0 * (provider.price_out or 0.0))
+
+
+def _shorten(text: str, limit: int) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _limit_lines(limits) -> list[str]:
+    """Строки лимитов из ответа провайдера (пусто, если он их не сообщил)."""
+    if limits is None:
+        return []
+    parts: list[str] = []
+    if limits.requests_remaining is not None:
+        if limits.requests_limit:
+            parts.append(f"Запросов осталось {limits.requests_remaining} "
+                         f"из {limits.requests_limit}")
+        else:
+            parts.append(f"Запросов осталось {limits.requests_remaining}")
+    if limits.tokens_remaining is not None:
+        text = f"Токенов осталось {_fmt(limits.tokens_remaining)}"
+        if limits.tokens_limit:
+            text += f" из {_fmt(limits.tokens_limit)}"
+        if limits.reset_seconds is not None:
+            text += f" · сброс через {_duration(limits.reset_seconds)}"
+        parts.append(text)
+    elif limits.reset_seconds is not None:
+        parts.append(f"Сброс через {_duration(limits.reset_seconds)}")
+    return parts
+
+
+class _DirectWorker:
+    """Запасной «рабочий поток»: выполняет функцию сразу (не Windows или тестовые инструменты)."""
+
+    class _Call:
+        def __init__(self, fn):
+            self._fn = fn
+
+        def result(self):
+            return self._fn()
+
+    def submit(self, fn):
+        return self._Call(fn)
+
+    def shutdown(self) -> None:
+        pass
+
+
+WELCOME = ("Чем помочь?\n"
+           "Например: «Найди в каталоге винт DIN 912 M6 и покажи длины», «Сделай втулку 20×6×20 и покажи превью», "
+           "«Что изменилось в детали с прошлой версии?».\n"
+           "Агент видит КОМПАС и каталог через инструменты MKGA; записать файл он может только после вашего «Разрешить».")
+WELCOME_NO_PROVIDER = ("Чтобы начать, подключите модель: «Провайдеры…» → «Добавить». Подойдут Claude, OpenAI, Gemini, "
+                       "DeepSeek, Qwen, OpenRouter или локальные Ollama и LM Studio (без ключа).")
+
+
+class AgentWindow(WindowBase):
+    """Окно агента: слева история, в центре переписка и ввод, справа расход."""
+
+    TITLE = "ИИ-агент: MKGA"
+
+    def __init__(self, ctx, *, palette: Palette = LIGHT, config=None, history=None, keys=None,
+                 client_factory=None, tools=None, auto_kompas: bool = True):
+        super().__init__(ctx, self.TITLE, size=(DEFAULT_W, DEFAULT_H), min_size=(360, 480),
+                         palette=palette)
+        t = self.theme
+        self._config_error = ""
+        if config is not None:
+            self.config = config
+        else:
+            try:
+                self.config = ai_config.Config().load()
+            except ai_config.ConfigError as exc:
+                self.config = ai_config.Config()
+                self._config_error = str(exc)
+        self.history = history if history is not None else ai_history.HistoryStore()
+        self.keys = keys if keys is not None else credentials.default_store()
+        self.client_factory = client_factory or providers.make_client
+        self._tools_custom = tools is not None
+        self._tools_cache = list(tools) if tools is not None else None
+        self._com_worker = None
+        self._cancel = threading.Event()
+        self._running = False
+        self._steps = 0
+        self._limits = None
+        self._wide: bool | None = None
+        self._resize_after = None
+        self._placeholder_on = False
+        self._model_map: dict[str, tuple] = {}
+        self._provider = None
+        self._model = ""
+        self._account_var = None
+        self.conversation = None
+
+        self._build()
+        self.render = TranscriptRenderer(self.text, t)
+        self.register("agent", self._on_agent_event)
+        self.register("agent_finished", self._on_agent_finished)
+        self.register("account", self._on_account)
+        self.register("account_error", self._on_account_error)
+        self.register("log", self._on_log)
+        self._refresh_models()
+        self._refresh_list()
+        self.new_conversation()
+        if self._config_error:
+            self.render.add_system(f"Настройки провайдеров: {self._config_error}")
+        self.root.bind("<Configure>", self._on_root_configure, add="+")
+        self._apply_layout(t.px(DEFAULT_W))
+        self.root.after(60, self._show_placeholder)
+        if auto_kompas:
+            self.root.after(400, self.check_kompas)
+
+    # ------------------------------------------------------------------ построение
+
+    def _build(self) -> None:
+        t, p = self.theme, self.theme.palette
+        page = self.page
+        page.columnconfigure(0, weight=0)
+        page.columnconfigure(1, weight=1)
+        page.columnconfigure(2, weight=0)
+        page.rowconfigure(0, weight=1)
+
+        # --- левая панель: список разговоров
+        self.sidebar = ttk.Frame(page, padding=(t.pad, t.pad))
+        self.sidebar.grid(row=0, column=0, sticky="nsew")
+        self.sidebar.columnconfigure(0, weight=1)
+        self.sidebar.rowconfigure(1, weight=1)
+
+        self.new_btn = ttk.Button(self.sidebar, text="Новый диалог", style="Primary.TButton",
+                                  command=self.new_conversation)
+        self.new_btn.grid(row=0, column=0, sticky="ew", pady=(0, t.pad_small))
+        self._buttons.append(self.new_btn)
+
+        tree_box = ttk.Frame(self.sidebar)
+        tree_box.grid(row=1, column=0, sticky="nsew")
+        tree_box.columnconfigure(0, weight=1)
+        tree_box.rowconfigure(0, weight=1)
+        self.tree = ttk.Treeview(tree_box, show="tree", selectmode="browse", height=5)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        tree_scroll = ttk.Scrollbar(tree_box, orient="vertical", command=self.tree.yview)
+        tree_scroll.grid(row=0, column=1, sticky="ns")
+        self.tree.configure(yscrollcommand=tree_scroll.set)
+        self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+        self.tree.bind("<Button-3>", self._on_tree_menu)
+
+        bottom = ttk.Frame(self.sidebar)
+        bottom.grid(row=2, column=0, sticky="ew", pady=(t.pad_small, 0))
+        bottom.columnconfigure(0, weight=1)
+        self.providers_btn = ttk.Button(bottom, text="Провайдеры…", style="Ghost.TButton",
+                                        command=self.open_providers)
+        self.providers_btn.grid(row=0, column=0, sticky="ew")
+        self.beside_btn = ttk.Button(bottom, text=self._beside_text(), style="Ghost.TButton",
+                                     command=self.place_beside)
+        self.beside_btn.grid(row=1, column=0, sticky="ew")
+        self._buttons.extend([self.providers_btn, self.beside_btn])
+        pill_row = ttk.Frame(bottom)
+        pill_row.grid(row=2, column=0, sticky="ew", pady=(t.pad_small, 0))
+        pill_row.columnconfigure(0, weight=1)
+        pill, check = self.build_kompas_pill(pill_row)
+        pill.grid(row=0, column=0, sticky="w")
+        if check is not None:
+            check.grid(row=1, column=0, sticky="w", pady=(t.px(4), 0))
+
+        # --- центр
+        self.center = ttk.Frame(page, padding=(t.pad_small, t.pad))
+        self.center.grid(row=0, column=1, sticky="nsew")
+        self.center.columnconfigure(0, weight=1)
+        self.center.rowconfigure(1, weight=1)
+
+        self.header = ttk.Frame(self.center)
+        self.header.grid(row=0, column=0, sticky="ew")
+        self.header.columnconfigure(1, weight=1)
+
+        # компактная «гамбургер»-кнопка: заголовок идёт сразу за ней
+        self.hamburger = ttk.Button(self.header, text="☰", style="Ghost.TButton", width=3,
+                                    padding=t.px(2), command=self._show_menu)
+        self.hamburger.grid(row=0, column=0, sticky="w")
+
+        self.title_var = tk.StringVar(value="Новый диалог")
+        self.title_label = ttk.Label(self.header, textvariable=self.title_var,
+                                     style="Heading.TLabel")
+        self.title_label.grid(row=0, column=1, sticky="w", padx=(t.px(4), t.pad_small))
+
+        # селектор модели живёт в своём фрейме: раскладка переносит фрейм целиком
+        self.model_frame = ttk.Frame(self.header)
+        self.model_frame.grid(row=0, column=2, sticky="e")
+        self.model_frame.columnconfigure(0, weight=1)
+        self._model_var = tk.StringVar()
+        self.model_box = ttk.Combobox(self.model_frame, textvariable=self._model_var,
+                                      state="readonly", width=30)
+        self.model_box.grid(row=0, column=0, sticky="ew")
+        self.model_box.bind("<<ComboboxSelected>>", self._on_model_selected)
+
+        self.transcript_card = ttk.Frame(self.center, style="Card.TFrame")
+        self.transcript_card.grid(row=1, column=0, sticky="nsew", pady=(t.pad_small, 0))
+        self.transcript_card.columnconfigure(0, weight=1)
+        self.transcript_card.rowconfigure(0, weight=1)
+        self.text = tk.Text(self.transcript_card, wrap="word", height=5, relief="flat",
+                            borderwidth=0, highlightthickness=0, background=p.surface,
+                            foreground=p.text, insertbackground=p.text,
+                            selectbackground=p.accent_soft, selectforeground=p.text,
+                            padx=t.px(8), pady=t.px(8), state="disabled", cursor="arrow",
+                            font=tkfont.nametofont("TkTextFont"))
+        self.text.grid(row=0, column=0, sticky="nsew")
+        self.text_sb = ttk.Scrollbar(self.transcript_card, orient="vertical",
+                                     command=self.text.yview)
+        self.text_sb.grid(row=0, column=1, sticky="ns")
+        self.text.configure(yscrollcommand=self.text_sb.set)
+
+        self.input_card = ttk.Frame(self.center, style="Card.TFrame", padding=t.pad_small)
+        self.input_card.grid(row=2, column=0, sticky="ew", pady=(t.pad_small, 0))
+        self.input_card.columnconfigure(0, weight=1)
+
+        self.input = tk.Text(self.input_card, height=3, wrap="word", relief="flat",
+                             borderwidth=0, background=p.surface, foreground=p.text,
+                             insertbackground=p.text, highlightthickness=1,
+                             highlightbackground=p.border, highlightcolor=p.accent,
+                             padx=t.px(8), pady=t.px(6),
+                             font=tkfont.nametofont("TkTextFont"), undo=True)
+        self.input.grid(row=0, column=0, sticky="ew")
+        self.input.bind("<Return>", self._on_return)
+        self.input.bind("<Shift-Return>", self._on_shift_return)
+        self.input.bind("<KeyPress>", self._on_input_keypress, add="+")
+        self.input.bind("<KeyRelease>", self._on_input_key, add="+")
+        self.input.bind("<FocusIn>", self._on_input_focus_in, add="+")
+        self.input.bind("<FocusOut>", self._on_input_focus_out, add="+")
+
+        input_buttons = ttk.Frame(self.input_card, style="CardInner.TFrame")
+        input_buttons.grid(row=1, column=0, sticky="ew", pady=(t.pad_small, 0))
+        input_buttons.columnconfigure(0, weight=1)
+        self.hint = ttk.Label(input_buttons, text=HINT, style="Card.Small.Muted.TLabel",
+                              wraplength=t.px(420))
+        self.hint.grid(row=0, column=0, sticky="w")
+        self.send_btn = ttk.Button(input_buttons, text="Отправить",
+                                   style="Card.Primary.TButton", command=self._on_send,
+                                   state="disabled")
+        self.send_btn.grid(row=0, column=1, sticky="e")
+
+        self.usage_row = ttk.Frame(self.center)
+        self.usage_row.grid(row=3, column=0, sticky="ew", pady=(t.px(4), 0))
+        self.usage_row.columnconfigure(0, weight=1)
+        self._usage_var = tk.StringVar(value="")
+        self.usage_label = ttk.Label(self.usage_row, textvariable=self._usage_var,
+                                     style="Small.Muted.TLabel", justify="left")
+        self.usage_label.grid(row=0, column=0, sticky="w")
+        self.usage_row.bind("<Configure>", self._on_usage_configure, add="+")
+
+        # --- правая панель: расход
+        self.info = ttk.Frame(page, style="Card.TFrame", padding=t.pad)
+        self.info.grid(row=0, column=2, sticky="nsew")
+        self.info.columnconfigure(0, weight=1)
+        self.info.rowconfigure(8, weight=1)
+        ttk.Label(self.info, text="Расход", style="Card.Heading.TLabel").grid(
+            row=0, column=0, sticky="w")
+        self._ctx_var = tk.StringVar(value="")
+        self.ctx_bar = ttk.Progressbar(self.info, style="Card.Horizontal.TProgressbar",
+                                       mode="determinate", maximum=100)
+        self.ctx_bar.grid(row=1, column=0, sticky="ew", pady=(t.px(6), t.px(4)))
+        ttk.Label(self.info, textvariable=self._ctx_var, style="Card.Small.Muted.TLabel",
+                  wraplength=t.px(228), justify="left").grid(row=2, column=0, sticky="w")
+        self._dialog_var = tk.StringVar(value="")
+        ttk.Label(self.info, textvariable=self._dialog_var, style="Card.Small.Muted.TLabel",
+                  wraplength=t.px(228), justify="left").grid(row=3, column=0, sticky="w",
+                                                             pady=(t.px(4), 0))
+        self._cost_var = tk.StringVar(value="")
+        ttk.Label(self.info, textvariable=self._cost_var, style="Card.Small.Muted.TLabel",
+                  wraplength=t.px(228), justify="left").grid(row=4, column=0, sticky="w")
+        self._limits_var = tk.StringVar(value="")
+        ttk.Label(self.info, textvariable=self._limits_var, style="Card.Small.Muted.TLabel",
+                  wraplength=t.px(228), justify="left").grid(row=5, column=0, sticky="w",
+                                                             pady=(t.px(4), 0))
+        # строка баланса нужна только провайдеру с методом account() — см. _update_account_row
+        self.account_row = ttk.Frame(self.info, style="CardInner.TFrame")
+        self.account_row.grid(row=6, column=0, sticky="ew", pady=(t.px(6), 0))
+        self.account_row.columnconfigure(0, weight=1)
+        self._account_var = tk.StringVar(value="Баланс счёта")
+        ttk.Label(self.account_row, textvariable=self._account_var,
+                  style="Card.Small.Muted.TLabel", wraplength=t.px(160),
+                  justify="left").grid(row=0, column=0, sticky="w")
+        self.account_btn = ttk.Button(self.account_row, text="Обновить",
+                                      style="Card.Ghost.TButton",
+                                      command=self._refresh_account)
+        self.account_btn.grid(row=0, column=1, sticky="e")
+        self._steps_var = tk.StringVar(value="Шагов в ответе: 0")
+        ttk.Label(self.info, textvariable=self._steps_var, style="Card.Small.Muted.TLabel").grid(
+            row=7, column=0, sticky="w", pady=(t.px(6), 0))
+
+        # --- нижняя строка состояния
+        self._status_var = tk.StringVar(value="Готово")
+        self.status_label = ttk.Label(page, textvariable=self._status_var,
+                                      style="Small.Muted.TLabel", padding=(t.pad, 2))
+        self.status_label.grid(row=1, column=0, columnspan=3, sticky="ew")
+
+    def _beside_text(self) -> str:
+        return "Рядом с КОМПАС" if os.name == "nt" else "Доступно только в Windows"
+
+    # ------------------------------------------------------------------ размеры и раскладка
+
+    def fit_min_size(self) -> None:
+        """Не даём широкой раскладке раздуть минимальный размер окна."""
+        self.root.minsize(self.theme.px(360), self.theme.px(480))
+
+    def _on_usage_configure(self, event=None) -> None:
+        """Строка расхода переносится по доступной ширине, а не обрезается."""
+        if event is None:
+            return
+        try:
+            width = int(event.width)
+        except (TypeError, ValueError):
+            return
+        if width <= 1:
+            return
+        try:
+            self.usage_label.configure(wraplength=max(1, width - self.theme.px(2)))
+        except tk.TclError:
+            pass
+
+    def _on_root_configure(self, event) -> None:
+        if event.widget is not self.root:
+            return
+        width = int(event.width)
+        if width <= 1:
+            return
+        wide = width >= self.theme.px(900)
+        if self._wide is None or wide != self._wide:
+            self._apply_layout(width)
+            return
+        if self._resize_after is not None:
+            try:
+                self.root.after_cancel(self._resize_after)
+            except tk.TclError:
+                pass
+        self._resize_after = self.root.after(
+            80, lambda: self._apply_layout(self.root.winfo_width()))
+
+    def _apply_layout(self, width: int) -> None:
+        t = self.theme
+        self._resize_after = None
+        if width <= 1:
+            width = t.px(DEFAULT_W)
+        wide = width >= t.px(900)
+        self._wide = wide
+
+        if wide:
+            self.page.columnconfigure(0, minsize=t.px(240))
+            self.sidebar.grid(row=0, column=0, sticky="nsew")
+        else:
+            self.page.columnconfigure(0, minsize=0)
+            self.sidebar.grid_remove()
+
+        show_info = bool(wide and width >= t.px(1250) and self._show_usage())
+        if show_info:
+            self.page.columnconfigure(2, minsize=t.px(260))
+            self.info.grid(row=0, column=2, sticky="nsew")
+        else:
+            self.page.columnconfigure(2, minsize=0)
+            self.info.grid_remove()
+
+        if wide:
+            self.hamburger.grid_remove()
+            self.hint.grid()
+        else:
+            self.hamburger.grid(row=0, column=0, sticky="w")
+            self.hint.grid_remove()
+
+        narrow = not wide
+        selector_below = bool(narrow and width < t.px(SELECTOR_BELOW_W))
+        try:
+            if selector_below:
+                self.model_box.configure(width=20)
+                self.model_frame.grid(row=1, column=0, columnspan=3, sticky="ew",
+                                      pady=(t.px(4), 0))
+            else:
+                self.model_box.configure(width=30 if wide else 22)
+                self.model_frame.grid(row=0, column=2, columnspan=1, sticky="e", pady=0)
+        except tk.TclError:
+            pass
+
+        if narrow and self._show_usage():
+            self.usage_row.grid(row=3, column=0, sticky="ew", pady=(t.px(4), 0))
+        else:
+            self.usage_row.grid_remove()
+
+        self._update_title()
+        self._update_usage()
+
+    def _show_usage(self) -> bool:
+        return bool(self._provider is not None and getattr(self._provider, "show_usage", True))
+
+    # ------------------------------------------------------------------ провайдер и модель
+
+    def _refresh_models(self) -> None:
+        self._model_map = {}
+        values: list[str] = []
+        for provider in self.config.providers:
+            models = list(provider.models)
+            if provider.model and provider.model not in models:
+                models.insert(0, provider.model)
+            if not models:
+                models = [""]
+            for model in models:
+                label = f"{provider.name} · {model}" if model else provider.name
+                self._model_map[label] = (provider, model)
+                values.append(label)
+        self.model_box.configure(values=values)
+        provider = self._provider if self._provider is not None else self.config.active_provider()
+        if provider is None or self.config.get(provider.name) is None:
+            self._provider = None
+            self._model = ""
+            self._model_var.set("")
+            return
+        model = self._model or provider.model
+        label = f"{provider.name} · {model}" if model else provider.name
+        if label not in self._model_map:
+            self._model_map[label] = (provider, model)
+            values.append(label)
+            self.model_box.configure(values=values)
+        self._provider = provider
+        self._model = model
+        self._model_var.set(label)
+
+    def _on_model_selected(self, _event=None) -> None:
+        pair = self._model_map.get(self._model_var.get())
+        if pair is None:
+            return
+        provider, model = pair
+        self._provider = provider
+        self._model = model or provider.model
+        if self.conversation is not None:
+            self.conversation.provider = provider.name
+            self.conversation.model = self._model
+        if self.config.active != provider.name:
+            self.config.active = provider.name
+            try:
+                self.config.save()
+            except ai_config.ConfigError as exc:
+                self.log(f"Настройки не сохранены: {exc}", tag="error")
+        self._update_usage()
+
+    def on_providers_changed(self) -> None:
+        self._refresh_models()
+        self._update_usage()
+
+    # ------------------------------------------------------------------ разговоры
+
+    def new_conversation(self) -> None:
+        if self._running:
+            return
+        provider = self._provider
+        try:
+            self.conversation = self.history.new(
+                provider=provider.name if provider else "",
+                model=(self._model if provider else ""))
+        except Exception:  # noqa: BLE001 - история не должна мешать новому диалогу
+            self.conversation = ai_history.Conversation()
+        self.render.clear()
+        self._steps = 0
+        self._limits = None
+        self._update_title()
+        self._update_usage()
+        self.render.show_welcome(WELCOME if self.config.providers else WELCOME_NO_PROVIDER)
+        try:
+            selection = self.tree.selection()
+            if selection:
+                self.tree.selection_remove(*selection)
+        except tk.TclError:
+            pass
+
+    def open_conversation(self, conv_id: str) -> None:
+        if self._running:
+            messagebox.showinfo("ИИ-агент",
+                                "Агент ещё работает. Дождитесь ответа или нажмите «Стоп».",
+                                parent=self.root)
+            return
+        try:
+            conversation = self.history.load(conv_id)
+        except ai_history.HistoryError as exc:
+            self.set_status(str(exc))
+            return
+        self.conversation = conversation
+        self._steps = 0
+        self._limits = None
+        self.render.clear()
+        self.render.render_conversation(conversation.messages)
+        self._update_title()
+        self._update_usage()
+
+    def _refresh_list(self) -> None:
+        try:
+            self.tree.delete(*self.tree.get_children(""))
+        except tk.TclError:
+            return
+        try:
+            items = self.history.list()
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"История недоступна: {exc}", tag="error")
+            return
+        current = self.conversation.id if self.conversation is not None else ""
+        for info in items:
+            try:
+                self.tree.insert("", "end", iid=info.id,
+                                 text=_shorten(info.title or "Без названия", 40))
+            except tk.TclError:
+                continue
+            if info.id == current:
+                try:
+                    self.tree.selection_set(info.id)
+                    self.tree.see(info.id)
+                except tk.TclError:
+                    pass
+
+    def _on_tree_select(self, _event=None) -> None:
+        selection = self.tree.selection()
+        if not selection:
+            return
+        conv_id = selection[0]
+        if self.conversation is not None and conv_id == self.conversation.id:
+            return
+        self.open_conversation(conv_id)
+
+    def _on_tree_menu(self, event) -> None:
+        row = self.tree.identify_row(event.y)
+        if not row:
+            return
+        try:
+            self.tree.selection_set(row)
+        except tk.TclError:
+            return
+        menu = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label="Переименовать", command=lambda: self._rename(row))
+        menu.add_command(label="Удалить", command=lambda: self._delete(row))
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+
+    def _title_of(self, conv_id: str) -> str:
+        try:
+            for info in self.history.list():
+                if info.id == conv_id:
+                    return info.title or ""
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
+
+    def _rename(self, conv_id: str) -> None:
+        if not conv_id:
+            return
+        title = simpledialog.askstring("Переименовать", "Название разговора:",
+                                       initialvalue=self._title_of(conv_id), parent=self.root)
+        if not title:
+            return
+        try:
+            self.history.set_title(conv_id, title)
+        except ai_history.HistoryError as exc:
+            self.set_status(str(exc))
+            return
+        if self.conversation is not None and self.conversation.id == conv_id:
+            self.conversation.title = " ".join(title.split())[:120]
+            self._update_title()
+        self._refresh_list()
+
+    def _delete(self, conv_id: str) -> None:
+        if not conv_id:
+            return
+        if not messagebox.askyesno("Удалить разговор",
+                                   "Удалить разговор? Файл будет перемещён в корзину.",
+                                   parent=self.root):
+            return
+        try:
+            self.history.delete(conv_id)
+        except Exception as exc:  # noqa: BLE001
+            self.set_status(f"Не удалось удалить: {exc}")
+            return
+        if self.conversation is not None and self.conversation.id == conv_id:
+            self.new_conversation()
+        self._refresh_list()
+
+    def _update_title(self) -> None:
+        if self.conversation is None:
+            base = "Новый диалог"
+        else:
+            base = self.conversation.title or "Новый диалог"
+        title = base
+        if self._wide is False:
+            width = self.root.winfo_width()
+            if width <= 1:
+                width = self.theme.px(400)
+            chars = max(10, int((width - self.theme.px(160)) / max(1, self.theme.px(8))))
+            title = _shorten(base, chars)
+        try:
+            self.title_var.set(title)
+        except tk.TclError:
+            pass
+
+    # ------------------------------------------------------------------ ввод
+
+    def _input_text(self) -> str:
+        try:
+            raw = self.input.get("1.0", "end-1c")
+        except tk.TclError:
+            return ""
+        if raw.startswith(PLACEHOLDER):
+            raw = raw[len(PLACEHOLDER):]
+        return raw
+
+    def _show_placeholder(self) -> None:
+        try:
+            if self.root.focus_get() is self.input:
+                return
+            if self.input.get("1.0", "end-1c").strip():
+                return
+            self.input.delete("1.0", "end")
+            self.input.insert("1.0", PLACEHOLDER, ("placeholder",))
+            self.input.tag_configure("placeholder", foreground=self.theme.palette.muted)
+            self._placeholder_on = True
+        except (tk.TclError, KeyError):
+            pass
+        self._update_send_state()
+
+    def _clear_input(self) -> None:
+        try:
+            self.input.delete("1.0", "end")
+        except tk.TclError:
+            pass
+        self._placeholder_on = False
+
+    def _on_input_keypress(self, _event=None) -> None:
+        if self._placeholder_on:
+            self._clear_input()
+
+    def _on_input_key(self, event=None) -> None:
+        self._update_send_state()
+        if event is not None and event.keysym in ("Return", "Shift_L", "Shift_R"):
+            return
+        self._autosize_input()
+
+    def _on_input_focus_in(self, _event=None) -> None:
+        if self._placeholder_on:
+            self._clear_input()
+        self._update_send_state()
+
+    def _on_input_focus_out(self, _event=None) -> None:
+        try:
+            if not self.input.get("1.0", "end-1c").strip():
+                self._show_placeholder()
+        except tk.TclError:
+            pass
+        self._update_send_state()
+
+    def _on_return(self, event):
+        if event.state & 0x0001:  # Shift: новая строка
+            return None
+        self._on_send()
+        return "break"
+
+    def _on_shift_return(self, _event=None):
+        return None
+
+    def _autosize_input(self) -> None:
+        try:
+            result = self.input.count("1.0", "end-1c", "displaylines", return_ints=True)
+        except (tk.TclError, TypeError):
+            return
+        if isinstance(result, (tuple, list)):
+            lines = int(result[0]) if result else 1
+        elif result is None:
+            lines = 1
+        else:
+            lines = int(result)
+        lines = max(3, min(8, lines))
+        try:
+            if int(self.input.cget("height")) != lines:
+                self.input.configure(height=lines)
+        except (tk.TclError, ValueError):
+            pass
+
+    def _update_send_state(self) -> None:
+        try:
+            if self._running:
+                self.send_btn.configure(text="Стоп", state="normal")
+            else:
+                has = bool(self._input_text().strip())
+                self.send_btn.configure(text="Отправить",
+                                        state="normal" if has else "disabled")
+        except tk.TclError:
+            pass
+
+    def _set_running(self, running: bool) -> None:
+        self._running = bool(running)
+        if running:
+            self._steps = 0
+            self._limits = None
+        self._update_send_state()
+        self._update_usage()
+
+    # ------------------------------------------------------------------ отправка
+
+    def _on_send(self) -> None:
+        if self._running:
+            self._cancel.set()
+            self.set_status("Останавливаю…")
+            return
+        text = self._input_text().strip()
+        if not text:
+            return
+        provider = self._provider
+        if provider is None:
+            self.set_status("Сначала выберите провайдера")
+            self.open_providers()
+            return
+        if not self._consent_ok(provider):
+            return
+        key = None
+        try:
+            key = self.keys.get(provider.name)
+        except credentials.KeyStoreError as exc:
+            self.render.add_error(str(exc), "auth")
+            return
+        if not key and self._needs_key(provider):
+            self.render.add_system(
+                f"Для «{provider.name}» не сохранён ключ. Откройте «Провайдеры…».")
+            self.set_status("Нужен ключ API")
+            self.open_providers()
+            return
+        try:
+            client = self.client_factory(provider, key)
+        except Exception as exc:  # noqa: BLE001 - ошибка клиента показывается в переписке
+            self.render.add_error(str(exc), getattr(exc, "kind", "other"))
+            return
+
+        self._clear_input()
+        self.render.add_user(text)
+        self.conversation.messages.append(msg_mod.user_text(text))
+        self.conversation.provider = provider.name
+        self.conversation.model = self._model or provider.model
+        self._steps = 0
+        self._limits = None
+        self._cancel = threading.Event()
+        cancel = self._cancel
+        self._set_running(True)
+
+        messages = list(self.conversation.messages)
+        model = self.conversation.model
+        tools = self._get_tools()
+        try:
+            runner = self._build_runner()
+        except Exception as exc:  # noqa: BLE001
+            self.render.add_error(f"Инструменты недоступны: {exc}", "other")
+            self._set_running(False)
+            return
+
+        def work() -> None:
+            try:
+                agent = chat_mod.Agent(client, tools, runner, model=model or None)
+                added = agent.run(messages,
+                                  on_event=lambda event: self.post("agent", event),
+                                  cancel=cancel)
+            except Exception as exc:  # noqa: BLE001 - окно не должно падать из-за агента
+                self.post("agent", {"type": "error", "message": str(exc), "kind": "other"})
+                self.post("agent", {"type": "done"})
+                added = []
+            self.post("agent_finished", added)
+
+        threading.Thread(target=work, daemon=True, name="mkga-agent").start()
+
+    def _consent_ok(self, provider) -> bool:
+        if not ai_config.needs_consent(provider):
+            return True
+        state = ai_config.consent_state(provider.base_url)
+        if state is None:
+            try:
+                allowed = ask_consent(self.root, provider, self._preset(provider))
+            except Exception:  # noqa: BLE001 - не показали окно, значит не разрешаем
+                allowed = False
+            try:
+                ai_config.set_consent(provider.base_url, allowed)
+            except ai_config.ConfigError as exc:
+                self.log(f"Согласие не сохранено: {exc}", tag="error")
+            state = allowed
+        if state:
+            return True
+        self.render.add_system(
+            "Отправка этому провайдеру запрещена (Провайдеры… чтобы изменить)")
+        return False
+
+    def _preset(self, provider) -> dict | None:
+        preset_id = getattr(provider, "preset", "") or ""
+        if not preset_id:
+            return None
+        try:
+            for preset in ai_config.load_presets():
+                if preset.get("id") == preset_id:
+                    return preset
+        except ai_config.ConfigError:
+            return None
+        return None
+
+    def _preset_has_account(self, provider) -> bool:
+        """Умеет ли провайдер отдавать баланс (поле account в описании пресета)."""
+        preset = self._preset(provider)
+        return bool(preset is not None and preset.get("account") is not None)
+
+    def _needs_key(self, provider) -> bool:
+        preset = self._preset(provider)
+        if preset is not None:
+            return bool(preset.get("needs_key"))
+        return not ai_config.is_local(provider.base_url)
+
+    # ------------------------------------------------------------------ инструменты
+
+    def _get_tools(self):
+        if self._tools_cache is not None:
+            return self._tools_cache
+        try:
+            from mkga.mcp.tools import all_tools
+            self._tools_cache = list(all_tools())
+        except Exception as exc:  # noqa: BLE001 - без инструментов чат тоже работает
+            self.log(f"Инструменты недоступны: {exc}", tag="error")
+            self._tools_cache = []
+        return self._tools_cache
+
+    def _kompas_getter(self):
+        holder: dict = {}
+
+        def get():
+            if "value" not in holder:
+                connect = getattr(self.ctx, "connect", None)
+                if connect is not None:
+                    holder["value"] = connect()
+                else:
+                    from mkga.core.kompas import connect as kompas_connect
+                    holder["value"] = kompas_connect()
+            return holder["value"]
+
+        return get
+
+    def _tool_env(self):
+        from mkga.mcp import confirm
+        from mkga.mcp import tools as tools_module
+
+        kwargs = {
+            "source": "chat",
+            "confirm": confirm.request_confirmation,
+            "kompas": self._kompas_getter(),
+        }
+        env_class = tools_module.ToolEnv
+        try:
+            return env_class(**kwargs)
+        except TypeError:
+            import dataclasses
+
+            if dataclasses.is_dataclass(env_class):
+                names = {field.name for field in dataclasses.fields(env_class)}
+                return env_class(**{key: value for key, value in kwargs.items() if key in names})
+            raise
+
+    def _worker(self):
+        if self._com_worker is not None:
+            return self._com_worker
+        try:
+            from mkga.mcp.worker import ComWorker
+            self._com_worker = ComWorker()
+        except Exception as exc:  # noqa: BLE001 - COM доступен только в Windows
+            self.log(f"Рабочий поток КОМПАСа недоступен: {exc}", tag="muted")
+            self._com_worker = _DirectWorker()
+        return self._com_worker
+
+    def _build_runner(self):
+        env = None
+        try:
+            env = self._tool_env()
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"Окружение инструментов: {exc}", tag="error")
+        if os.name != "nt" or self._tools_custom:
+            tools = self._get_tools()
+
+            def run_direct(name: str, arguments: dict):
+                return chat_mod.call_tool(env, tools, name, arguments)
+
+            return run_direct
+        return chat_mod.tool_runner(env, self._get_tools(), self._worker())
+
+    def _shutdown_worker(self) -> None:
+        worker, self._com_worker = self._com_worker, None
+        if worker is None:
+            return
+        try:
+            worker.shutdown()
+        except Exception:  # noqa: BLE001
+            pass
+
+    # ------------------------------------------------------------------ события агента
+
+    def _on_log(self, text: str, tag: str = "") -> None:
+        if tag == "error":
+            self.render.add_error(str(text), "other")
+
+    def _on_agent_event(self, event: dict) -> None:
+        if not isinstance(event, dict):
+            return
+        kind = event.get("type")
+        if kind == "text":
+            self.render.append_delta(str(event.get("delta") or ""))
+        elif kind == "assistant":
+            self.render.finish_assistant(event.get("message") or {})
+        elif kind == "tool_start":
+            self.render.add_tool_start(str(event.get("id") or ""),
+                                       str(event.get("name") or ""),
+                                       event.get("arguments") or {})
+        elif kind == "tool_result":
+            self.render.add_tool_result(str(event.get("id") or ""),
+                                        str(event.get("name") or ""),
+                                        bool(event.get("is_error")),
+                                        event.get("message") or {})
+        elif kind == "usage":
+            usage = event.get("usage")
+            if usage is not None and self.conversation is not None:
+                self.conversation.usage.add(usage)
+                self.conversation.last_input_tokens = usage.input_tokens
+            self._limits = event.get("limits")
+            self._update_usage()
+        elif kind == "step":
+            self._steps = int(event.get("n") or 0)
+            self._update_usage()
+        elif kind == "error":
+            self.render.add_error(str(event.get("message") or "неизвестная ошибка"),
+                                  str(event.get("kind") or "other"))
+        elif kind == "limit":
+            # текст «достигнут предел шагов» приходит обычным ответом модели —
+            # второй раз в переписке его не пишем
+            self.set_status(str(event.get("message") or ""))
+        elif kind == "cancelled":
+            self.render.add_system("Остановлено")
+
+    def _on_agent_finished(self, added) -> None:
+        if added and self.conversation is not None:
+            self.conversation.messages.extend(added)
+        if self.conversation is not None and not self.conversation.title:
+            first = ""
+            for message in self.conversation.messages:
+                if isinstance(message, dict) and message.get("role") == "user":
+                    first = msg_mod.message_text(message)
+                    if first:
+                        break
+            title = ai_history.auto_title(first)
+            if title:
+                self.conversation.title = title
+        self._set_running(False)
+        self._save_conversation()
+        self._update_title()
+        self._update_usage()
+
+    def _save_conversation(self) -> None:
+        if self.conversation is None:
+            return
+        try:
+            self.history.save(self.conversation)
+        except ai_history.HistoryError as exc:
+            self.set_status(f"Не удалось сохранить разговор: {exc}")
+            self.render.add_system(f"Не удалось сохранить разговор: {exc}")
+        self._refresh_list()
+
+    # ------------------------------------------------------------------ расход и счёт
+
+    def _update_usage(self) -> None:
+        conversation = self.conversation
+        usage = msg_mod.Usage() if conversation is None else conversation.usage
+        last = 0 if conversation is None else conversation.last_input_tokens
+        provider = self._provider
+        window = getattr(provider, "context_window", None) if provider else None
+        percent = 0
+        if window:
+            percent = max(0, min(100, int(round(last * 100.0 / window))))
+        try:
+            self.ctx_bar.configure(value=percent)
+        except tk.TclError:
+            pass
+        if window:
+            ctx_text = f"{_fmt(last)} из {_fmt(window)} токенов ({percent}%)"
+        elif last:
+            ctx_text = f"{_fmt(last)} токенов (окно контекста неизвестно)"
+        else:
+            ctx_text = "Контекст: нет данных"
+        dialog_text = (f"За диалог: вход {_fmt(usage.input_tokens)}, "
+                       f"выход {_fmt(usage.output_tokens)}")
+        cost = _cost(provider, usage)
+        cost_text = f"Стоимость ≈ {cost:.4f}" if cost is not None else ""
+        limits_text = self._limits_text(self._limits)
+        for var, text in ((self._ctx_var, ctx_text), (self._dialog_var, dialog_text),
+                          (self._cost_var, cost_text), (self._limits_var, limits_text),
+                          (self._steps_var, f"Шагов в ответе: {self._steps}")):
+            try:
+                var.set(text)
+            except tk.TclError:
+                pass
+        bits: list[str] = []
+        if window:
+            bits.append(f"Контекст {percent}%")
+        bits.append(f"{_fmt(usage.total)} ток.")
+        if cost is not None:
+            bits.append(f"{cost:.3f}")
+        try:
+            self._usage_var.set(" · ".join(bits))
+        except tk.TclError:
+            pass
+        self._update_account_row()
+
+    def _update_account_row(self) -> None:
+        """Строку баланса показываем только провайдеру с методом account()."""
+        visible = bool(self._show_usage() and self._preset_has_account(self._provider))
+        try:
+            if visible:
+                self.account_row.grid()
+            else:
+                self.account_row.grid_remove()
+        except tk.TclError:
+            pass
+
+    @staticmethod
+    def _limits_text(limits) -> str:
+        """Строки лимитов провайдера; если их нет — короткое пояснение."""
+        if limits is None:
+            return ""
+        parts = _limit_lines(limits)
+        if not parts:
+            # Limits.known() is False: провайдер лимиты не сообщает
+            return "Лимиты: провайдер их не сообщает"
+        return "\n".join(parts)
+
+    def _refresh_account(self) -> None:
+        provider = self._provider
+        if provider is None:
+            self._account_var.set("Выберите провайдера")
+            return
+        if not getattr(provider, "show_usage", True):
+            return
+        if not self._preset_has_account(provider):
+            return
+        self._account_var.set("Баланс: запрос…")
+        try:
+            key = self.keys.get(provider.name)
+        except credentials.KeyStoreError:
+            key = None
+        factory = self.client_factory
+
+        def work() -> None:
+            try:
+                client = factory(provider, key)
+                info = client.account()
+                text = info.text if info is not None else None
+                self.post("account", text)
+            except Exception as exc:  # noqa: BLE001
+                self.post("account_error", str(exc))
+
+        threading.Thread(target=work, daemon=True, name="mkga-account").start()
+
+    def _on_account(self, text) -> None:
+        self._account_var.set(text or "Баланс: нет данных")
+
+    def _on_account_error(self, text: str) -> None:
+        self._account_var.set(f"Баланс: {text}")
+
+    # ------------------------------------------------------------------ меню и КОМПАС
+
+    def _show_menu(self) -> None:
+        menu = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label="Новый диалог", command=self.new_conversation)
+        history_menu = tk.Menu(menu, tearoff=0)
+        try:
+            items = self.history.list()[:15]
+        except Exception:  # noqa: BLE001
+            items = []
+        if items:
+            for info in items:
+                history_menu.add_command(
+                    label=_shorten(info.title or "Без названия", 50),
+                    command=lambda conv_id=info.id: self.open_conversation(conv_id))
+        else:
+            history_menu.add_command(label="Пусто", state="disabled")
+        menu.add_cascade(label="История…", menu=history_menu)
+        menu.add_separator()
+        menu.add_command(label="Провайдеры…", command=self.open_providers)
+        menu.add_command(label=self._beside_text(), command=self.place_beside)
+        menu.add_command(label="Проверить КОМПАС", command=self.check_kompas)
+        try:
+            x = self.hamburger.winfo_rootx()
+            y = self.hamburger.winfo_rooty() + self.hamburger.winfo_height()
+            menu.tk_popup(x, y)
+        finally:
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+
+    def open_providers(self) -> None:
+        dialog = ProvidersDialog(self, select=self._provider.name if self._provider else None)
+        try:
+            self.root.wait_window(dialog)
+        except tk.TclError:
+            pass
+        self._refresh_models()
+        self._refresh_list()
+        self._update_usage()
+
+    def place_beside(self) -> None:
+        if os.name != "nt":
+            message = "Доступно только в Windows"
+            self.set_status(message)
+            self.render.add_system("Разместить окно рядом с КОМПАС можно только в Windows")
+            return
+        t = self.theme
+        width = self.root.winfo_width()
+        screen = self.root.winfo_screenwidth()
+        if not (t.px(340) <= width <= screen // 2):
+            # окно сейчас широкое: берём запомненную ширину агента (логические px) или 460
+            try:
+                remembered = int(self.ctx.settings.get("dock_width", 460))
+            except (TypeError, ValueError, AttributeError):
+                remembered = 460
+            width = t.px(min(max(remembered, 340), 900))
+        try:
+            handle = dock.tk_hwnd(self.root)
+            error = dock.place_beside_kompas(handle, width, "right")
+        except Exception as exc:  # noqa: BLE001 - текст ошибки показываем пользователю
+            error = f"Не удалось расположить окна рядом: {exc}"
+        if error:
+            self.set_status(error)
+            self.render.add_system(error)
+            return
+        try:
+            self.ctx.settings.set("dock_width", round(width / max(t.px(100) / 100, 0.01)))   # в логических px
+        except Exception:  # noqa: BLE001 - настройка не критична
+            pass
+        self.set_status("Окно размещено рядом с КОМПАС")
+
+    # ------------------------------------------------------------------ закрытие
+
+    def _on_close(self) -> None:
+        if self._running:
+            if not messagebox.askyesno("Закрыть окно",
+                                       "Агент ещё работает. Остановить и закрыть?",
+                                       parent=self.root):
+                return
+            self._cancel.set()
+        self.close()
+
+    def close(self) -> None:
+        try:
+            self._cancel.set()
+        except Exception:  # noqa: BLE001
+            pass
+        self._shutdown_worker()
+        super().close()
+
+
+def run_app(ctx) -> None:
+    """Открыть окно агента (точка входа мода)."""
+    settings = getattr(ctx, "settings", None) or {}
+    palette = palette_by_name(settings.get("theme", "system"))
+    window = AgentWindow(ctx, palette=palette)
+    window.mainloop()
+

@@ -24,3 +24,4 @@ include = ["mkga*"]
 
 [tool.setuptools.package-data]
 "mkga.vcs" = ["git_pin.json"]
+"mkga.ai" = ["presets.json", "recipe_format.md"]

@@ -1,0 +1,122 @@
+{
+ "schema": 1,
+ "presets": [
+  {
+   "id": "anthropic",
+   "title": "Claude (Anthropic)",
+   "kind": "anthropic",
+   "base_url": "https://api.anthropic.com",
+   "models": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+   "model": "claude-sonnet-5-5",
+   "context_window": 200000,
+   "needs_key": true,
+   "country": "США",
+   "account": null,
+   "notes": "Официальный API Anthropic. Ключ вида sk-ant-…, хранится только в диспетчере учётных данных Windows."
+  },
+  {
+   "id": "openai",
+   "title": "OpenAI",
+   "kind": "openai_compatible",
+   "base_url": "https://api.openai.com/v1",
+   "models": [],
+   "model": "",
+   "context_window": null,
+   "needs_key": true,
+   "country": "США",
+   "account": null,
+   "notes": "Официальный API OpenAI. Модель выбирается кнопкой «Список моделей» — список берётся у сервера."
+  },
+  {
+   "id": "gemini",
+   "title": "Gemini (Google)",
+   "kind": "openai_compatible",
+   "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+   "models": [],
+   "model": "",
+   "context_window": null,
+   "needs_key": true,
+   "country": "США",
+   "account": null,
+   "notes": "OpenAI-совместимый вход Google. Параметр reasoning_effort не поддерживается — не передаём."
+  },
+  {
+   "id": "deepseek",
+   "title": "DeepSeek",
+   "kind": "openai_compatible",
+   "base_url": "https://api.deepseek.com",
+   "models": ["deepseek-v4-flash", "deepseek-v4-pro"],
+   "model": "deepseek-v4-flash",
+   "context_window": null,
+   "needs_key": true,
+   "country": "Китай",
+   "account": "deepseek_balance",
+   "notes": "Недорогой и быстрый вариант. Остаток на счёте читается через API («Обновить» в панели «Расход»)."
+  },
+  {
+   "id": "qwen-intl",
+   "title": "Qwen (Alibaba Cloud, Сингапур)",
+   "kind": "openai_compatible",
+   "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+   "models": [],
+   "model": "",
+   "context_window": null,
+   "needs_key": true,
+   "country": "Сингапур",
+   "account": null,
+   "notes": "Ключ и адрес должны быть одного региона: ключ Сингапура — к этому адресу, ключ Пекина — к qwen-cn."
+  },
+  {
+   "id": "qwen-cn",
+   "title": "Qwen (Alibaba Cloud, Пекин)",
+   "kind": "openai_compatible",
+   "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+   "models": [],
+   "model": "",
+   "context_window": null,
+   "needs_key": true,
+   "country": "Китай",
+   "account": null,
+   "notes": "Ключ и адрес должны быть одного региона: ключ Пекина — к этому адресу, ключ Сингапура — к qwen-intl."
+  },
+  {
+   "id": "openrouter",
+   "title": "OpenRouter",
+   "kind": "openai_compatible",
+   "base_url": "https://openrouter.ai/api/v1",
+   "models": [],
+   "model": "",
+   "context_window": null,
+   "needs_key": true,
+   "country": "США",
+   "account": "openrouter_key",
+   "notes": "Агрегатор: сотни моделей по одному ключу. Остаток и лимиты ключа показываются в панели."
+  },
+  {
+   "id": "ollama",
+   "title": "Ollama (локально)",
+   "kind": "openai_compatible",
+   "base_url": "http://localhost:11434/v1",
+   "models": [],
+   "model": "",
+   "context_window": null,
+   "needs_key": false,
+   "country": null,
+   "account": null,
+   "notes": "Локальный сервер Ollama: данные не покидают компьютер, ключ не нужен."
+  },
+  {
+   "id": "lmstudio",
+   "title": "LM Studio (локально)",
+   "kind": "openai_compatible",
+   "base_url": "http://localhost:1234/v1",
+   "models": [],
+   "model": "",
+   "context_window": null,
+   "needs_key": false,
+   "country": null,
+   "account": null,
+   "notes": "Локальный сервер LM Studio: данные не покидают компьютер, ключ не нужен."
+  }
+ ]
+}

@@ -1,0 +1,234 @@
+"""Тесты окна ИИ-агента (мод agent): переписка, инструменты, раскладка, провайдеры, ключи."""
+
+from __future__ import annotations
+
+import gc
+import sys
+import tempfile
+import time
+import tkinter as tk
+import unittest
+from pathlib import Path
+
+MOD_DIR = Path(__file__).resolve().parent.parent / "mods" / "agent"
+if str(MOD_DIR) not in sys.path:
+    sys.path.insert(0, str(MOD_DIR))
+
+from tests.test_ui import display_available  # noqa: E402
+
+from mkga.ai import chat as chat_mod  # noqa: E402
+from mkga.ai.config import Config, Provider  # noqa: E402
+from mkga.ai.credentials import MemoryKeyStore  # noqa: E402
+from mkga.ai.history import HistoryStore  # noqa: E402
+from mkga.ai.messages import ProviderError, Reply, ToolCall, Usage  # noqa: E402
+from mkga.mcp.tools import ToolResult  # noqa: E402
+from mkga.runner import ModContext  # noqa: E402
+from mkga.ui.theme import LIGHT  # noqa: E402
+
+from mkga_agent.providers_ui import ProvidersDialog  # noqa: E402
+from mkga_agent.ui import AgentWindow  # noqa: E402
+
+KEY = "sk-test-СЕКРЕТ-7f3a9c"
+
+
+class FakeTool:
+    """Минимальное описание инструмента для `mkga.ai.messages.tool_specs`."""
+
+    name = "echo"
+    description = "Пробный инструмент"
+    input_schema = {"type": "object", "properties": {}}
+
+
+class FakeClient:
+    """Клиент провайдера: отдаёт заранее подготовленные ответы."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = []
+
+    def chat(self, messages, *, system, tools, model=None, max_tokens=4096,
+             on_text=None, cancel=None):
+        self.calls.append(messages)
+        reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        if on_text is not None and reply.text:
+            on_text(reply.text)
+        return reply
+
+    def account(self):
+        return None
+
+    def list_models(self):
+        return []
+
+
+class SlowClient:
+    """Отвечает очень долго, чтобы проверить кнопку «Стоп»."""
+
+    def chat(self, messages, *, system, tools, model=None, max_tokens=4096,
+             on_text=None, cancel=None):
+        for _ in range(2000):
+            if cancel is not None and cancel.is_set():
+                raise ProviderError("Остановлено", kind="cancelled")
+            time.sleep(0.005)
+        return Reply(text="поздно")
+
+    def account(self):
+        return None
+
+    def list_models(self):
+        return []
+
+
+@unittest.skipUnless(display_available(), "нужен дисплей для tkinter")
+class AgentWindowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.config = Config(
+            providers=[Provider(name="Тест", kind="openai_compatible",
+                                base_url="http://127.0.0.1:9", model="m1", models=["m1"],
+                                show_usage=True)],
+            active="Тест")
+        self.config.path = self.base / "providers.json"
+        self.config.save()
+        self.history = HistoryStore(self.base / "conversations")
+        self.keys = MemoryKeyStore()
+        self.keys.set("Тест", KEY)
+        self.window = None
+        self.original_call_tool = getattr(chat_mod, "call_tool", None)
+        chat_mod.call_tool = self._call_tool
+
+    def tearDown(self) -> None:
+        if self.window is not None:
+            try:
+                self.window.close()
+            except Exception:  # noqa: BLE001 - окно могло уже закрыться
+                pass
+            self.window = None
+        if self.original_call_tool is not None:
+            chat_mod.call_tool = self.original_call_tool
+        gc.collect()
+        self.tmp.cleanup()
+
+    @staticmethod
+    def _call_tool(env, tools, name, arguments):
+        return ToolResult(content=[{"type": "text", "text": "эхо: ок"}], is_error=False)
+
+    # ------------------------------------------------------------------ вспомогательное
+
+    def _make(self, replies, tools=None):
+        client = FakeClient(replies)
+        self.ctx = ModContext(mod_dir=self.base, data_dir=self.base / "data",
+                              mod_id="agent", connect=lambda: None)
+        self.window = AgentWindow(
+            self.ctx, palette=LIGHT, config=self.config, history=self.history,
+            keys=self.keys, client_factory=lambda provider, key: client,
+            tools=[] if tools is None else tools, auto_kompas=False)
+        self.assertIs(self.window.client_factory("Тест", None), client)
+        return self.window
+
+    def _pump(self, seconds: float = 5.0, until=None) -> bool:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            try:
+                self.window.root.update()
+            except tk.TclError:
+                return bool(until()) if until is not None else True
+            if until is not None and until():
+                return True
+            time.sleep(0.01)
+        return bool(until()) if until is not None else True
+
+    def _send(self, text: str) -> None:
+        self.window.input.delete("1.0", "end")
+        self.window.input.insert("1.0", text)
+        self.window._on_send()
+
+    # ------------------------------------------------------------------ тесты
+
+    def test_window_opens(self) -> None:
+        window = self._make([Reply(text="привет")])
+        window.root.update()
+        self.assertTrue(window.root.winfo_exists())
+        self.assertEqual(window.send_btn.cget("text"), "Отправить")
+
+    def test_send_returns_text_and_saves(self) -> None:
+        window = self._make([Reply(text="Ответ модели", usage=Usage(input_tokens=12,
+                                                                    output_tokens=3))])
+        self._send("Привет")
+        self.assertTrue(self._pump(6, lambda: not window._running), "агент не завершился")
+        transcript = window.text.get("1.0", "end")
+        self.assertIn("Привет", transcript)
+        self.assertIn("Ответ модели", transcript)
+        items = self.history.list()
+        self.assertEqual(len(items), 1)
+        saved = self.history.load(items[0].id)
+        text = "".join(block.get("text", "") for message in saved.messages
+                       for block in message.get("content", [])
+                       if isinstance(block, dict) and block.get("type") == "text")
+        self.assertIn("Ответ модели", text)
+        self.assertEqual(saved.last_input_tokens, 12)
+
+    def test_tool_call_line(self) -> None:
+        replies = [
+            Reply(text="", tool_calls=[ToolCall(id="c1", name="echo", arguments={"x": 1})],
+                  stop_reason="tool_use", usage=Usage(input_tokens=10, output_tokens=2)),
+            Reply(text="Готово"),
+        ]
+        window = self._make(replies, tools=[FakeTool()])
+        self._send("сделай")
+        self.assertTrue(self._pump(8, lambda: not window._running), "агент не завершился")
+        transcript = window.text.get("1.0", "end")
+        self.assertIn("echo", transcript)
+        self.assertIn("✓", transcript)
+        self.assertIn("Готово", transcript)
+
+    def test_layout_switch(self) -> None:
+        window = self._make([Reply(text="x")])
+        window.root.update()
+        window.root.geometry(f"{window.theme.px(420)}x{window.theme.px(600)}")
+        window.root.update()
+        self.assertTrue(self._pump(3, lambda: not window.sidebar.winfo_ismapped()),
+                        "боковая панель не скрылась")
+        self.assertFalse(bool(window.sidebar.winfo_ismapped()))
+
+        window._apply_layout(window.theme.px(1300))
+        window.root.update_idletasks()
+        self.assertTrue(bool(window.sidebar.winfo_ismapped()), "боковая панель не показана")
+        self.assertTrue(bool(window.info.winfo_ismapped()), "панель расхода не показана")
+
+    def test_stop_sets_cancel(self) -> None:
+        window = self._make([Reply(text="x")])
+        window.client_factory = lambda provider, key: SlowClient()
+        self._send("долго")
+        self.assertTrue(self._pump(3, lambda: window._running), "агент не запустился")
+        window._on_send()   # кнопка «Стоп»
+        self.assertTrue(window._cancel.is_set())
+        self.assertTrue(self._pump(6, lambda: not window._running), "агент не остановился")
+
+    def test_providers_dialog_opens(self) -> None:
+        window = self._make([Reply(text="x")])
+        window.root.update()
+        dialog = ProvidersDialog(window)
+        try:
+            window.root.update()
+            self.assertTrue(dialog.winfo_exists())
+            names = [dialog.tree.item(item, "text") for item in dialog.tree.get_children("")]
+            self.assertIn("Тест", names)
+            self.assertEqual(dialog.key_var.get(), "")
+        finally:
+            dialog.destroy()
+            window.root.update()
+
+    def test_key_never_leaks(self) -> None:
+        window = self._make([Reply(text="ответ")])
+        self._send("привет")
+        self.assertTrue(self._pump(6, lambda: not window._running), "агент не завершился")
+        self.assertNotIn(KEY, window.text.get("1.0", "end"))
+        self.assertNotIn(KEY, (self.base / "providers.json").read_text(encoding="utf-8"))
+        for path in (self.base / "conversations").glob("*.json"):
+            self.assertNotIn(KEY, path.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

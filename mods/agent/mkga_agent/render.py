@@ -1,0 +1,742 @@
+"""Отрисовка переписки с ИИ-агентом в tk.Text (без бизнес-логики).
+
+Здесь только вид: сообщения пользователя и модели, минимальная разметка Markdown
+(абзацы, списки, код, таблицы), строки вызовов инструментов со свёрнутыми
+подробностями и картинки из результатов. Сеть, настройки и инструменты этот
+модуль не трогает.
+
+Разбор разметки вынесен в чистые функции `split_blocks`, `parse_table`,
+`format_table` и `list_item`: их можно проверять без экрана (без Tk).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import tkinter as tk
+import tkinter.font as tkfont
+
+__all__ = [
+    "TranscriptRenderer",
+    "message_parts",
+    "split_blocks",
+    "parse_table",
+    "format_table",
+    "list_item",
+]
+
+_INLINE = re.compile(r"\*\*(.+?)\*\*|`([^`\n]+)`")
+_LIST = re.compile(r"^\s*(?P<marker>[-*+]|\d+[.)])\s+(?P<text>.*)$")
+_HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
+_TABLE_SEP = re.compile(r"^:?-{1,}:?$")
+_FENCE = "```"
+_CELL_JOIN = "  │ "
+
+#: отступы блоков в логических пикселях темы (переводятся через theme.px)
+GAP_MESSAGE = 14     # перед новым сообщением (пользователь или модель)
+GAP_PARAGRAPH = 6    # между абзацами внутри сообщения
+GAP_CODE = 6
+GAP_TABLE = 6
+GAP_LIST = 2
+GAP_HEADING = 8
+GAP_BODY = 2         # текст сообщения пользователя под подписью «Вы»
+TOOL_GAP = 4         # строка вызова инструмента
+
+
+# --------------------------------------------------------------------------- разбор Markdown
+
+
+def _plain_cell(value) -> str:
+    """Текст ячейки без простой разметки (жирный и код показываем как есть)."""
+    return str(value or "").replace("**", "").replace("`", "").strip()
+
+
+def parse_table(lines) -> list[list[str]]:
+    """Строки таблицы Markdown → список строк из ячеек (строка-разделитель отбрасывается)."""
+    rows: list[list[str]] = []
+    for line in lines or []:
+        raw = str(line).strip()
+        if not raw.startswith("|"):
+            continue
+        body = raw[1:]
+        if body.endswith("|"):
+            body = body[:-1]
+        cells = [_plain_cell(cell) for cell in body.split("|")]
+        meaningful = [cell for cell in cells if cell]
+        if meaningful and all(_TABLE_SEP.match(cell) for cell in meaningful):
+            continue  # |---|:--:| — разделитель шапки
+        rows.append(cells)
+    return rows
+
+
+def format_table(rows) -> list[str]:
+    """Выравнивает ячейки по ширине столбцов и собирает строки для моноширинного вывода."""
+    table = [[str(cell) for cell in row] for row in (rows or []) if row]
+    if not table:
+        return []
+    columns = max(len(row) for row in table)
+    widths = [0] * columns
+    for row in table:
+        for index in range(columns):
+            cell = row[index] if index < len(row) else ""
+            widths[index] = max(widths[index], len(cell))
+    lines: list[str] = []
+    for row in table:
+        cells = []
+        for index in range(columns):
+            cell = row[index] if index < len(row) else ""
+            cells.append(cell.ljust(widths[index]))
+        lines.append(_CELL_JOIN.join(cells).rstrip())
+    return lines
+
+
+def list_item(line) -> str | None:
+    """Строка списка → «• текст»; номера сохраняются («1. текст»). None — это не пункт."""
+    match = _LIST.match(str(line or ""))
+    if match is None:
+        return None
+    marker = match.group("marker")
+    text = match.group("text").strip()
+    if marker in "-*+":
+        return f"• {text}" if text else "•"
+    number = marker[:-1] if marker.endswith((".", ")")) else marker
+    return f"{number}. {text}" if text else f"{number}."
+
+
+def split_blocks(text) -> list[tuple[str, object]]:
+    """Делит текст сообщения на блоки: «para», «code», «table», «list», «heading».
+
+    Пустые строки не попадают в результат: они лишь разделяют абзацы, а отступы
+    между блоками задаются тегами при отрисовке.
+    """
+    source = str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    if not source.strip():
+        return []
+    lines = source.split("\n")
+    blocks: list[tuple[str, object]] = []
+    index, count = 0, len(lines)
+    while index < count:
+        line = lines[index]
+        probe = line.strip()
+        if not probe:
+            index += 1
+            continue
+        if probe.startswith(_FENCE):
+            index += 1
+            buffer: list[str] = []
+            while index < count and not lines[index].strip().startswith(_FENCE):
+                buffer.append(lines[index])
+                index += 1
+            index += 1  # закрывающий забор, если он есть
+            blocks.append(("code", "\n".join(buffer)))
+            continue
+        if probe.startswith("|"):
+            buffer = []
+            while index < count and lines[index].strip().startswith("|"):
+                buffer.append(lines[index])
+                index += 1
+            blocks.append(("table", buffer))
+            continue
+        heading = _HEADING.match(probe)
+        if heading is not None:
+            blocks.append(("heading", (len(heading.group(1)), heading.group(2).strip())))
+            index += 1
+            continue
+        item = list_item(line)
+        if item is not None:
+            blocks.append(("list", item))
+            index += 1
+            continue
+        buffer = [probe]
+        index += 1
+        while index < count:
+            candidate = lines[index]
+            next_probe = candidate.strip()
+            if (not next_probe or next_probe.startswith(_FENCE) or next_probe.startswith("|")
+                    or _HEADING.match(next_probe) is not None
+                    or _LIST.match(candidate) is not None):
+                break
+            buffer.append(next_probe)
+            index += 1
+        blocks.append(("para", " ".join(part for part in buffer if part)))
+    return blocks
+
+
+def message_parts(message) -> tuple[str, list]:
+    """Текст сообщения и картинки (внутренний вид сообщений `mkga.ai.messages`)."""
+    texts: list[str] = []
+    images: list[dict] = []
+    if not isinstance(message, dict):
+        return "", images
+    for block in message.get("content") or []:
+        if not isinstance(block, dict):
+            continue
+        kind = block.get("type")
+        if kind == "text":
+            texts.append(str(block.get("text") or ""))
+        elif kind == "image":
+            images.append(block)
+    return "\n".join(texts).strip(), images
+
+
+class _Writable:
+    """Временный перевод Text в режим записи (в конце снова только чтение)."""
+
+    def __init__(self, text: tk.Text):
+        self.text = text
+
+    def __enter__(self) -> tk.Text:
+        self.text.configure(state="normal")
+        return self.text
+
+    def __exit__(self, *exc) -> bool:
+        try:
+            self.text.configure(state="disabled")
+        except tk.TclError:
+            pass
+        return False
+
+
+class TranscriptRenderer:
+    """Переносит сообщения агента в виджет переписки.
+
+    :param text:  tk.Text только для чтения;
+    :param theme: тема окна (`mkga.ui.theme.Theme`), из неё берутся шрифты, цвета и масштаб.
+    """
+
+    MAX_CONTENT = 760
+    MAX_IMAGE_W = 360
+    MAX_IMAGE_H = 240
+    MAX_DETAILS = 4000
+
+    def __init__(self, text: tk.Text, theme):
+        self.text = text
+        self.theme = theme
+        self._content = theme.px(self.MAX_CONTENT)
+        self._base = 0
+        self._images: list = []
+        self._tool: dict[str, dict] = {}
+        self._tag_calls: dict[str, str] = {}
+        self._counter = 0
+        self._stream_mark: str | None = None
+        self._gap_tags: set[str] = set()
+        self._fonts: list = []
+        self._configure_tags()
+        text.bind("<Button-1>", self._on_click, add="+")
+        text.bind("<Configure>", self._on_configure, add="+")
+
+    # ------------------------------------------------------------------ теги
+
+    def _configure_tags(self) -> None:
+        t, p, text = self.theme, self.theme.palette, self.text
+        # «assistant» создаём первым: у него самый низкий приоритет, шрифта он не задаёт
+        text.tag_configure("assistant")
+        text.tag_configure("bold", font=t.font_heading)
+        text.tag_configure("code", font=t.font_mono, background=p.bg)
+        text.tag_configure("codeblock", font=t.font_mono, background=p.bg)
+        text.tag_configure("table", font=t.font_mono, background=p.bg)
+        text.tag_configure("table_head", font=self._mono_bold(), background=p.bg)
+        text.tag_configure("list")
+        text.tag_configure("h1", font=t.font_heading)
+        text.tag_configure("h2", font=t.font_heading)
+        text.tag_configure("user_label", font=t.font_small, foreground=p.muted)
+        text.tag_configure("user", background=p.accent_soft)
+        text.tag_configure("tool", font=t.font_small, foreground=p.muted,
+                           spacing1=t.px(TOOL_GAP))
+        text.tag_configure("tool_ok", foreground=p.ok)
+        text.tag_configure("tool_err", foreground=p.error)
+        text.tag_configure("details", font=t.font_mono, foreground=p.muted,
+                           spacing1=t.px(2), spacing3=t.px(2))
+        text.tag_configure("error", foreground=p.error)
+        text.tag_configure("hint", font=t.font_small, foreground=p.muted)
+        text.tag_configure("system", font=t.font_small, foreground=p.muted)
+        text.tag_configure("welcome", foreground=p.muted, spacing1=t.px(16), spacing3=t.px(4), justify="center")
+        text.tag_configure("image")
+        self._update_margins(self._content + 2 * t.px(8))
+
+    def _mono_bold(self):
+        """Жирный моноширинный шрифт для шапки таблицы."""
+        t = self.theme
+        ready = getattr(t, "font_mono_bold", None)
+        if ready is not None:
+            return ready
+        base = getattr(t, "font_mono", None)
+        try:
+            source = base if isinstance(base, tkfont.Font) else tkfont.nametofont(str(base))
+            bold = source.copy()
+            bold.configure(weight="bold")
+            self._fonts.append(bold)  # держим ссылку: tkinter удаляет шрифт вместе с объектом
+            return bold
+        except Exception:  # noqa: BLE001 - без жирного шрифта таблица тоже читается
+            return base
+
+    def _update_margins(self, width: int) -> None:
+        """Поля так, чтобы колонка текста была по центру и не шире ~760 px."""
+        t = self.theme
+        text = self.text
+        content = max(t.px(120), min(self._content, max(1, width - 2 * t.px(8))))
+        base = max(0, (width - content) // 2)
+        self._base = base
+        right = base
+        pad = t.px(12)
+        try:
+            for tag in ("assistant", "h1", "h2", "error", "hint", "system",
+                        "table", "table_head"):
+                text.tag_configure(tag, lmargin1=base, lmargin2=base, rmargin=right)
+            text.tag_configure("list", lmargin1=base, lmargin2=base + t.px(18),
+                               rmargin=right)
+            text.tag_configure("codeblock", lmargin1=base + pad, lmargin2=base + pad,
+                               rmargin=right)
+            text.tag_configure("tool", lmargin1=base, lmargin2=base, rmargin=right)
+            text.tag_configure("details", lmargin1=base + t.px(24),
+                               lmargin2=base + t.px(24), rmargin=right)
+            # «пузырь» пользователя: те же поля, что у модели, плюс поле внутри
+            text.tag_configure("user", lmargin1=base + pad, lmargin2=base + pad,
+                               rmargin=right + pad)
+            text.tag_configure("user_label", lmargin1=base + pad, lmargin2=base + pad,
+                               rmargin=right)
+        except tk.TclError:
+            pass
+        self._configure_margin_colors()
+
+    def _configure_margin_colors(self) -> None:
+        """Фон блока начинается с отступа, а не от края Text (Tk 8.6.6+)."""
+        surface = self.theme.palette.surface
+        try:
+            for tag in ("user", "codeblock", "table", "table_head"):
+                self.text.tag_configure(tag, lmargincolor=surface, rmargincolor=surface)
+        except tk.TclError:
+            pass  # старый Tk: фон просто будет шире, текст читается
+
+    def _on_configure(self, event=None) -> None:
+        if event is not None and event.widget is not self.text:
+            return
+        try:
+            width = self.text.winfo_width()
+        except tk.TclError:
+            return
+        if width > 1:
+            self._update_margins(width)
+
+    def _space_tag(self, gap: int) -> str | None:
+        """Тег с одним отступом сверху (spacing1 у первого символа строки)."""
+        gap = int(gap)
+        if gap <= 0:
+            return None
+        name = f"gap{gap}"
+        if name in self._gap_tags:
+            return name
+        try:
+            self.text.tag_configure(name, spacing1=gap)
+        except tk.TclError:
+            return None
+        self._gap_tags.add(name)
+        return name
+
+    def _apply_gap(self, start, gap: int) -> None:
+        """Отступ сверху только для первой строки блока (пустые строки не вставляем)."""
+        if gap <= 0:
+            return
+        tag = self._space_tag(gap)
+        if tag is None:
+            return
+        try:
+            self.text.tag_add(tag, start, f"{start} + 1 char")
+        except tk.TclError:
+            pass
+
+    # ------------------------------------------------------------------ служебное
+
+    def _end(self) -> str:
+        return self.text.index("end-1c")
+
+    def _ensure_newline(self) -> None:
+        """Переписка должна заканчиваться переводом строки — но без пустых строк."""
+        try:
+            last = self.text.get("end-2c", "end-1c")
+        except tk.TclError:
+            return
+        if last and last != "\n":
+            self.text.insert(self._end(), "\n")
+
+    def _at_bottom(self) -> bool:
+        try:
+            _first, last = self.text.yview()
+            return last >= 0.999
+        except tk.TclError:
+            return True
+
+    def _follow(self, at_bottom: bool) -> None:
+        if at_bottom:
+            try:
+                self.text.see("end")
+            except tk.TclError:
+                pass
+
+    def _has_text(self) -> bool:
+        try:
+            return bool(self.text.get("1.0", "end-1c").strip())
+        except tk.TclError:
+            return False
+
+    # ------------------------------------------------------------------ открытые методы
+
+    def clear(self) -> None:
+        """Очистить переписку и отпустить картинки."""
+        with _Writable(self.text):
+            self.text.delete("1.0", "end")
+        self._images.clear()
+        self._tool.clear()
+        self._tag_calls.clear()
+        self._stream_mark = None
+
+    def append_delta(self, delta: str) -> None:
+        """Дописать кусок потокового ответа модели (как есть, без разметки)."""
+        if not delta:
+            return
+        at = self._at_bottom()
+        with _Writable(self.text):
+            first = self._stream_mark is None
+            if first:
+                self._ensure_newline()
+                self._stream_mark = "stream_mark"
+                self.text.mark_set(self._stream_mark, self._end())
+                self.text.mark_gravity(self._stream_mark, "left")
+            start = self.text.index(self._end())
+            self.text.insert(self._end(), delta, ("assistant",))
+            if first:
+                self._apply_gap(start, GAP_MESSAGE)
+        self._follow(at)
+
+    def finish_assistant(self, message) -> None:
+        """Заменить потоковый текст готовым ответом с разметкой."""
+        at = self._at_bottom()
+        text, _images = message_parts(message)
+        with _Writable(self.text):
+            if self._stream_mark is not None:
+                try:
+                    self.text.delete(self._stream_mark, "end-1c")
+                    self.text.mark_unset(self._stream_mark)
+                except tk.TclError:
+                    pass
+                self._stream_mark = None
+            if text.strip():
+                self._insert_blocks(text, ("assistant",), gap=GAP_MESSAGE)
+        self._follow(at)
+
+    def add_assistant(self, text: str) -> None:
+        """Готовый ответ модели (например, из сохранённого разговора)."""
+        if not str(text or "").strip():
+            return
+        at = self._at_bottom()
+        with _Writable(self.text):
+            self._insert_blocks(text, ("assistant",), gap=GAP_MESSAGE)
+        self._follow(at)
+
+    def show_welcome(self, text: str) -> None:
+        """Подсказка в пустом диалоге; исчезает с первым сообщением."""
+        with _Writable(self.text):
+            self._drop_welcome()
+            self.text.insert("1.0", str(text or ""), ("welcome",))
+
+    def _drop_welcome(self) -> None:
+        ranges = self.text.tag_ranges("welcome")
+        if ranges:
+            self.text.delete(ranges[0], ranges[-1])
+
+    def add_user(self, text: str, images=None) -> None:
+        """Сообщение пользователя: подпись «Вы» и мягкий «пузырь»."""
+        at = self._at_bottom()
+        with _Writable(self.text):
+            self._drop_welcome()
+        body = str(text or "").strip("\n")
+        with _Writable(self.text):
+            self._ensure_newline()
+            start = self.text.index(self._end())
+            self.text.insert(self._end(), "Вы\n", ("user_label",))
+            self._apply_gap(start, GAP_MESSAGE)
+            if body.strip():
+                self._insert_blocks(body, ("user",), gap=GAP_BODY)
+            self._ensure_newline()
+            for block in images or []:
+                self._insert_image(block)
+        self._follow(at)
+
+    def add_error(self, text: str, kind: str = "other") -> None:
+        at = self._at_bottom()
+        with _Writable(self.text):
+            self._insert_line(f"Ошибка: {text}", ("error",), GAP_MESSAGE)
+            if kind == "auth":
+                self._insert_line("Проверьте ключ: Провайдеры…", ("hint",), GAP_BODY)
+        self._follow(at)
+
+    def add_system(self, text: str) -> None:
+        at = self._at_bottom()
+        with _Writable(self.text):
+            self._insert_line(str(text or ""), ("system",), GAP_MESSAGE)
+        self._follow(at)
+
+    def add_tool_start(self, call_id: str, name: str, arguments: dict) -> None:
+        at = self._at_bottom()
+        with _Writable(self.text):
+            if call_id in self._tool:
+                return
+            self._create_tool_line(call_id, name, arguments, pending=True)
+        self._follow(at)
+
+    def add_tool_result(self, call_id: str, name: str, is_error: bool, message) -> None:
+        """Обновить строку инструмента и добавить свёрнутые подробности с картинками."""
+        at = self._at_bottom()
+        text, images = message_parts(message)
+        with _Writable(self.text):
+            info = self._tool.get(call_id)
+            if info is None:
+                info = self._create_tool_line(call_id, name, {}, pending=True)
+            if info.get("done"):
+                return
+            info["done"] = True
+
+            first = text.splitlines()[0].strip() if text else ""
+            if is_error:
+                line = f"✗ {name}: {first[:120]}" if first else f"✗ {name}"
+            else:
+                line = f"✓ {name}"
+            line_tag = info["line_tag"]
+            details_tag = info["details_tag"]
+            mark = info["mark"]
+
+            try:
+                start = self.text.index(mark)
+                end = self.text.index(f"{mark} lineend")
+                self.text.delete(start, end)
+                self.text.insert(start, line,
+                                 ("tool", "tool_err" if is_error else "tool_ok", line_tag))
+            except tk.TclError:
+                return
+
+            # Строка инструмента всегда кончается видимым переводом строки; подробности это целые строки после
+            # неё (вместе со своим последним переводом строки), поэтому скрытые подробности не склеивают
+            # строку инструмента со следующей.
+            details = self._details_text(info.get("args") or {}, text)
+            self.text.tag_configure(details_tag, elide=True)
+            pos = self.text.index(f"{mark} lineend + 1 char")
+            self.text.insert(pos, details + "\n", ("details", details_tag))
+            after = self.text.index(f"{pos} + {len(details) + 1} chars")
+
+            for block in images:
+                photo = self._photo(block)
+                if photo is None:
+                    continue
+                self.text.image_create(after, image=photo, padx=self.theme.px(4),
+                                       pady=self.theme.px(4))
+                after = self.text.index(f"{after} + 1 char")
+                self.text.insert(after, "\n")
+                after = self.text.index(f"{after} + 1 char")
+        self._follow(at)
+
+    def render_conversation(self, messages) -> None:
+        """Показать сохранённый разговор (вызовы инструментов свёрнуты)."""
+        self.clear()
+        for message in messages or []:
+            if not isinstance(message, dict):
+                continue
+            role = message.get("role")
+            if role == "user":
+                text, images = message_parts(message)
+                self.add_user(text, images)
+            elif role == "assistant":
+                text, _images = message_parts(message)
+                if text.strip():
+                    self.add_assistant(text)
+                for block in message.get("content") or []:
+                    if isinstance(block, dict) and block.get("type") == "tool_call":
+                        self.add_tool_start(str(block.get("id") or ""),
+                                            str(block.get("name") or ""),
+                                            block.get("arguments") or {})
+            elif role == "tool":
+                self.add_tool_result(str(message.get("tool_call_id") or ""),
+                                     str(message.get("name") or ""),
+                                     bool(message.get("is_error")), message)
+
+    # ------------------------------------------------------------------ внутреннее
+
+    def _insert_line(self, content: str, tags: tuple, gap: int = GAP_MESSAGE) -> None:
+        """Одна служебная строка (ошибка, подсказка, системное сообщение)."""
+        content = str(content or "")
+        if not content.strip():
+            return
+        self._ensure_newline()
+        start = self.text.index(self._end())
+        self.text.insert(self._end(), content, tags)
+        self._apply_gap(start, gap)
+        self.text.insert(self._end(), "\n", tags)
+
+    def _insert_block(self, content: str, tags: tuple, gap: int, *, inline: bool) -> None:
+        """Один блок текста: отступ сверху через тег, без пустых строк-разделителей."""
+        if not content:
+            return
+        self._ensure_newline()
+        start = self.text.index(self._end())
+        if inline:
+            self._insert_inline(content, tags)
+        else:
+            self.text.insert(self._end(), content, tags)
+        self._apply_gap(start, gap)
+        self.text.insert(self._end(), "\n", tags)
+
+    def _insert_table(self, lines, tags: tuple, gap: int) -> None:
+        """Таблица Markdown: моноширинный блок, шапка жирным."""
+        formatted = format_table(parse_table(lines))
+        if not formatted:
+            return
+        self._ensure_newline()
+        start = self.text.index(self._end())
+        block_tags = tags + ("table",)
+        self.text.insert(self._end(), "\n".join(formatted), block_tags)
+        head_end = f"{start} + {len(formatted[0])} chars"
+        try:
+            self.text.tag_add("table_head", start, head_end)
+        except tk.TclError:
+            pass
+        self._apply_gap(start, gap)
+        self.text.insert(self._end(), "\n", block_tags)
+
+    def _insert_blocks(self, text: str, tags: tuple, *, gap: int) -> None:
+        """Вставить текст сообщения блоками: абзацы, списки, код, таблицы, заголовки."""
+        blocks = split_blocks(text)
+        for number, (kind, payload) in enumerate(blocks):
+            block_gap = gap if number == 0 else self._gap_for(kind)
+            if kind == "heading":
+                level, title = payload  # type: ignore[misc]
+                style = "h1" if int(level) <= 1 else "h2"
+                self._insert_block(str(title), tags + (style,), block_gap, inline=True)
+            elif kind == "list":
+                self._insert_block(str(payload), tags + ("list",), block_gap, inline=True)
+            elif kind == "code":
+                self._insert_block(str(payload), tags + ("codeblock",), block_gap,
+                                   inline=False)
+            elif kind == "table":
+                self._insert_table(payload, tags, block_gap)
+            else:
+                self._insert_block(str(payload), tags, block_gap, inline=True)
+
+    @staticmethod
+    def _gap_for(kind: str) -> int:
+        """Отступ сверху для блока внутри сообщения."""
+        if kind == "heading":
+            return GAP_HEADING
+        if kind == "list":
+            return GAP_LIST
+        if kind == "code":
+            return GAP_CODE
+        if kind == "table":
+            return GAP_TABLE
+        return GAP_PARAGRAPH
+
+    def _insert_markdown(self, text: str, tags: tuple) -> None:
+        """Совместимость: разметка сообщения теми же блоками."""
+        self._insert_blocks(text, tags, gap=GAP_MESSAGE)
+
+    def _create_tool_line(self, call_id: str, name: str, arguments: dict, *, pending: bool) -> dict:
+        self._counter += 1
+        n = self._counter
+        info = {
+            "name": name,
+            "args": arguments or {},
+            "line_tag": f"tool_line_{n}",
+            "details_tag": f"tool_det_{n}",
+            "mark": f"tool_mark_{n}",
+            "done": False,
+        }
+        self._tool[call_id] = info
+        self._tag_calls[info["line_tag"]] = call_id
+        self._ensure_newline()
+        self.text.mark_set(info["mark"], self._end())
+        self.text.mark_gravity(info["mark"], "left")
+        label = f"⚙ {name} — выполняется…" if pending else f"⚙ {name}"
+        self.text.insert(self._end(), label, ("tool", info["line_tag"]))
+        self.text.insert(self._end(), "\n", ("tool",))
+        return info
+
+    def _details_text(self, arguments: dict, result: str) -> str:
+        try:
+            args = json.dumps(arguments, ensure_ascii=False, indent=2)
+        except (TypeError, ValueError):
+            args = str(arguments)
+        parts = ["Аргументы:", args]
+        if result:
+            parts += ["", "Результат:", result]
+        return "\n".join(parts)[: self.MAX_DETAILS]
+
+    def _insert_inline(self, line: str, tags: tuple) -> None:
+        pos = 0
+        for match in _INLINE.finditer(line):
+            if match.start() > pos:
+                self.text.insert(self._end(), line[pos:match.start()], tags)
+            if match.group(1) is not None:
+                self.text.insert(self._end(), match.group(1), tags + ("bold",))
+            else:
+                self.text.insert(self._end(), match.group(2), tags + ("code",))
+            pos = match.end()
+        if pos < len(line):
+            self.text.insert(self._end(), line[pos:], tags)
+
+    def _insert_image(self, block) -> None:
+        photo = self._photo(block)
+        if photo is None:
+            return
+        self.text.image_create(self._end(), image=photo, padx=self.theme.px(4),
+                               pady=self.theme.px(4))
+        self.text.insert(self._end(), "\n")
+
+    def _photo(self, block):
+        data = str(block.get("data") or "")
+        if not data:
+            return None
+        if data.startswith("data:"):
+            _prefix, _, data = data.partition(",")
+        try:
+            photo = tk.PhotoImage(master=self.text, data=data)
+        except tk.TclError:
+            return None
+        max_w = self.theme.px(self.MAX_IMAGE_W)
+        max_h = self.theme.px(self.MAX_IMAGE_H)
+        width, height = photo.width(), photo.height()
+        if width > max_w or height > max_h:
+            factor = max(1, math.ceil(max(width / max_w, height / max_h)))
+            try:
+                photo = photo.subsample(factor, factor)
+            except tk.TclError:
+                return None
+        self._images.append(photo)
+        return photo
+
+    def _on_click(self, event):
+        try:
+            index = self.text.index(f"@{event.x},{event.y}")
+            tags = self.text.tag_names(index)
+        except tk.TclError:
+            return None
+        for tag in tags:
+            call_id = self._tag_calls.get(tag)
+            if call_id is None:
+                continue
+            info = self._tool.get(call_id)
+            if info is not None and tag == info["line_tag"]:
+                self._toggle_details(info)
+            return None
+        return None
+
+    def _toggle_details(self, info: dict) -> None:
+        details = info["details_tag"]
+        try:
+            current = self.text.tag_cget(details, "elide")
+        except tk.TclError:
+            return
+        elided = str(current) in ("1", "true", "True")
+        try:
+            self.text.tag_configure(details, elide=not elided)
+        except tk.TclError:
+            pass
+
