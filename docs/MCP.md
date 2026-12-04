@@ -23,7 +23,7 @@ Desktop, VS Code/Copilot, Codex, Cursor) получает доступ к КОМ
 
 ## Быстрее всего: кнопкой
 
-Мод «ИИ-агент» → «По подписке: Claude, Codex…» (или плитка «У меня подписка Claude или ChatGPT» в окне провайдеров):
+Мод «ИИ-агент» → «Подключить ИИ» → «Подключить к их окну…»:
 для Claude Desktop, Claude Code и Codex кнопки «Подключить» / «Отключить» и «… рядом с КОМПАС» (окно Claude Desktop
 или VS Code справа, КОМПАС слева). Настройка пишется в файл приложения через историю MKGA (откат в хабе):
 Claude Desktop `claude_desktop_config.json` (версия из Microsoft Store: `%LOCALAPPDATA%\Claude-Data\claude_<пакет>`,

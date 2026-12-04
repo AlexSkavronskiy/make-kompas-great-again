@@ -285,8 +285,6 @@ class ProvidersDialog(tk.Toplevel):
             ttk.Label(page, text=str(exc), style="Card.TLabel").grid(row=2, column=0, columnspan=2)
         cloud = [item for item in presets if item.get("needs_key")]
         local = [item for item in presets if not item.get("needs_key")]
-        self.subscription_tile = _Tile(page, t, "У меня подписка Claude или ChatGPT",
-                                       "Подключить MKGA к Claude, Codex без ключа API", self._show_subscription)
         self.tiles: dict[str, _Tile] = {}
         row = 2
         for caption, items in (("В облаке по ключу API: оплата за токены у провайдера", cloud),
@@ -305,10 +303,6 @@ class ProvidersDialog(tk.Toplevel):
                           pady=(0, t.px(6)))
                 self.tiles[pid] = tile
             row += (len(items) + 1) // 2
-        ttk.Label(page, text="По подписке", style="Card.TLabel").grid(
-            row=row, column=0, columnspan=2, sticky="w", pady=(t.pad_small, t.px(4)))
-        self.subscription_tile.grid(row=row + 1, column=0, sticky="ew", padx=(0, t.px(4)), pady=(0, t.px(6)))
-        row += 2
         self.choose_cancel = ttk.Button(page, text="Отмена", style="Card.TButton",
                                         command=self._cancel_choose)
         self.choose_cancel.grid(row=row, column=1, sticky="e", pady=(t.pad_small, 0))
@@ -447,10 +441,6 @@ class ProvidersDialog(tk.Toplevel):
         else:
             self.choose_cancel.grid_remove()
         self._show_page(self.choose_page)
-
-    def _show_subscription(self) -> None:
-        from .clients_ui import ClientsDialog
-        ClientsDialog(self.window, parent=self)
 
     def _cancel_choose(self) -> None:
         self._refresh_list(self._current or None)

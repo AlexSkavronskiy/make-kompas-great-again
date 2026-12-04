@@ -21,6 +21,7 @@ from mkga.ui.theme import LIGHT, Palette, palette_by_name
 
 from .acp_ui import AcpBridge, label_of
 from .clients_ui import ClientsDialog
+from .connect_ui import ConnectDialog
 from .providers_ui import ProvidersDialog, ask_consent
 from .render import TranscriptRenderer
 
@@ -111,9 +112,9 @@ WELCOME = ("Чем помочь?\n"
            "Например: «Найди в каталоге винт DIN 912 M6 и покажи длины», «Сделай втулку 20×6×20 и покажи превью», "
            "«Что изменилось в детали с прошлой версии?».\n"
            "Агент видит КОМПАС и каталог через инструменты MKGA; записать файл он может только после вашего «Разрешить».")
-WELCOME_NO_PROVIDER = ("Чтобы начать, подключите модель: «Провайдеры…» → «Добавить». Подойдут Claude, OpenAI, Gemini, "
-                       "DeepSeek, Qwen, OpenRouter или Ollama и LM Studio (без ключа). Есть подписка Claude или ChatGPT? "
-                       "«По подписке: Claude, Codex…» подключит MKGA к их приложениям.")
+WELCOME_NO_PROVIDER = ("Чтобы начать, подключите ИИ: подписка Claude или ChatGPT, ключ API или своя модель на "
+                       "компьютере. Это пара минут.")
+CONNECT_LABEL = "＋ Подключить ИИ…"
 
 
 class AgentWindow(WindowBase):
@@ -218,16 +219,13 @@ class AgentWindow(WindowBase):
         bottom = ttk.Frame(self.sidebar)
         bottom.grid(row=2, column=0, sticky="ew", pady=(t.pad_small, 0))
         bottom.columnconfigure(0, weight=1)
-        self.providers_btn = ttk.Button(bottom, text="Провайдеры…", style="Ghost.TButton",
-                                        command=self.open_providers)
-        self.providers_btn.grid(row=0, column=0, sticky="ew")
-        self.clients_btn = ttk.Button(bottom, text="По подписке: Claude, Codex…", style="Ghost.TButton",
-                                      command=self.open_clients)
-        self.clients_btn.grid(row=1, column=0, sticky="ew")
+        self.connect_btn = ttk.Button(bottom, text="Подключить ИИ", style="Ghost.TButton",
+                                      command=self.open_connect)
+        self.connect_btn.grid(row=0, column=0, sticky="ew")
         self.beside_btn = ttk.Button(bottom, text=self._beside_text(), style="Ghost.TButton",
                                      command=self.place_beside)
         self.beside_btn.grid(row=2, column=0, sticky="ew")
-        self._buttons.extend([self.providers_btn, self.clients_btn, self.beside_btn])
+        self._buttons.extend([self.connect_btn, self.beside_btn])
         pill_row = ttk.Frame(bottom)
         pill_row.grid(row=3, column=0, sticky="ew", pady=(t.pad_small, 0))
         pill_row.columnconfigure(0, weight=1)
@@ -468,6 +466,9 @@ class AgentWindow(WindowBase):
         self._model_map = {}
         values: list[str] = []
         for spec in acp.AGENTS:
+            # агент в списке, только если он установлен (или уже выбран): неготовое не предлагаем
+            if acp.resolve_command(spec) is None and not (self._acp_spec and self._acp_spec.id == spec.id):
+                continue
             self._model_map[label_of(spec)] = ("acp", spec)
             values.append(label_of(spec))
         for provider in self.config.providers:
@@ -480,6 +481,8 @@ class AgentWindow(WindowBase):
                 label = f"{provider.name} · {model}" if model else provider.name
                 self._model_map[label] = (provider, model)
                 values.append(label)
+        self._model_map[CONNECT_LABEL] = ("connect", None)
+        values.append(CONNECT_LABEL)
         self.model_box.configure(values=values)
         if self._acp_spec is not None:
             self._provider = None
@@ -490,13 +493,13 @@ class AgentWindow(WindowBase):
         if provider is None or self.config.get(provider.name) is None:
             self._provider = None
             self._model = ""
-            self._model_var.set("")
+            self._model_var.set(CONNECT_LABEL)      # ничего не подключено: список сам предлагает подключить
             return
         model = self._model or provider.model
         label = f"{provider.name} · {model}" if model else provider.name
         if label not in self._model_map:
             self._model_map[label] = (provider, model)
-            values.append(label)
+            values.insert(len(values) - 1, label)
             self.model_box.configure(values=values)
         self._provider = provider
         self._model = model
@@ -507,6 +510,10 @@ class AgentWindow(WindowBase):
         if pair is None:
             return
         provider, model = pair
+        if provider == "connect":
+            self._model_var.set(self._current_label() or CONNECT_LABEL)
+            self.open_connect()
+            return
         if provider == "acp":
             self._select_acp(model)
             return
@@ -525,6 +532,14 @@ class AgentWindow(WindowBase):
                 self.log(f"Настройки не сохранены: {exc}", tag="error")
         self._update_usage()
 
+    def _current_label(self) -> str:
+        if self._acp_spec is not None:
+            return label_of(self._acp_spec)
+        if self._provider is not None:
+            model = self._model or self._provider.model
+            return f"{self._provider.name} · {model}" if model else self._provider.name
+        return ""
+
     def _select_acp(self, spec: acp.AgentSpec) -> None:
         """Выбран Claude Code или Codex по ACP: провайдер и расход токенов не нужны (подписка в самом агенте)."""
         if self._acp_spec is not None and self._acp_spec.id != spec.id:
@@ -541,6 +556,7 @@ class AgentWindow(WindowBase):
     def select_acp(self, spec: acp.AgentSpec) -> None:
         """Выбрать агента ACP из окна «По подписке» (тот же путь, что выбор в списке моделей)."""
         self._select_acp(spec)
+        self._refresh_models()
         self._model_var.set(label_of(spec))
         self.set_status(f"{spec.title}: пишите в чат")
 
@@ -553,6 +569,8 @@ class AgentWindow(WindowBase):
     def on_providers_changed(self) -> None:
         self._refresh_models()
         self._update_usage()
+        if self.conversation is not None and not self.conversation.messages and not self._running:
+            self._show_welcome()             # пустой диалог: убрать «Подключите ИИ», если уже подключено
 
     # ------------------------------------------------------------------ разговоры
 
@@ -572,13 +590,25 @@ class AgentWindow(WindowBase):
         self._limits = None
         self._update_title()
         self._update_usage()
-        self.render.show_welcome(WELCOME if (self.config.providers or self._acp_spec) else WELCOME_NO_PROVIDER)
+        self._show_welcome()
         try:
             selection = self.tree.selection()
             if selection:
                 self.tree.selection_remove(*selection)
         except tk.TclError:
             pass
+
+    def _ready(self) -> bool:
+        """Есть, с кем говорить: выбран агент ACP или подключён провайдер."""
+        return bool(self._acp_spec is not None or self.config.providers)
+
+    def _show_welcome(self) -> None:
+        """Пустой диалог: подсказка, а если ИИ ещё не подключён, сразу кнопка «Подключить ИИ» в переписке."""
+        self.render.clear()
+        if self._ready():
+            self.render.show_welcome(WELCOME)
+        else:
+            self.render.add_actions(WELCOME_NO_PROVIDER, [("Подключить ИИ", self.open_connect, True)])
 
     def open_conversation(self, conv_id: str) -> None:
         if self._running:
@@ -827,8 +857,8 @@ class AgentWindow(WindowBase):
             return
         provider = self._provider
         if provider is None:
-            self.set_status("Сначала выберите провайдера")
-            self.open_providers()
+            self.set_status("Сначала подключите ИИ")
+            self.open_connect()
             return
         if not self._consent_ok(provider):
             return
@@ -1258,8 +1288,7 @@ class AgentWindow(WindowBase):
             history_menu.add_command(label="Пусто", state="disabled")
         menu.add_cascade(label="История…", menu=history_menu)
         menu.add_separator()
-        menu.add_command(label="Провайдеры…", command=self.open_providers)
-        menu.add_command(label="По подписке: Claude, Codex…", command=self.open_clients)
+        menu.add_command(label="Подключить ИИ…", command=self.open_connect)
         menu.add_command(label=self._beside_text(), command=self.place_beside)
         menu.add_command(label="Проверить КОМПАС", command=self.check_kompas)
         try:
@@ -1271,6 +1300,10 @@ class AgentWindow(WindowBase):
                 menu.grab_release()
             except tk.TclError:
                 pass
+
+    def open_connect(self, start: str | None = None) -> None:
+        """Одно окно для всех способов подключить ИИ (подписка, ключ API, своя модель, окно приложения)."""
+        ConnectDialog(self, start)
 
     def open_clients(self) -> None:
         """Подключить MKGA к Claude Desktop, Claude Code, Codex (работа по подписке, без ключа API)."""

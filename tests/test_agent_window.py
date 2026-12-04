@@ -368,6 +368,103 @@ class AgentWindowTests(unittest.TestCase):
         self.assertIsNone(window.acp._session)
         self.assertFalse(first.alive)
 
+    # ------------------------------------------------------------------ «Подключить ИИ»
+
+    def _npm_layout(self) -> Path:
+        """Папка как после `npm install -g @agentclientprotocol/claude-agent-acp` (обёртка .cmd и пакет)."""
+        npm = self.base / "npm"
+        package = npm / "node_modules" / "@agentclientprotocol" / "claude-agent-acp"
+        (package / "dist").mkdir(parents=True)
+        (package / "dist" / "index.js").write_text("// агент", encoding="utf-8")
+        (package / "package.json").write_text('{"bin": {"claude-agent-acp": "dist/index.js"}}', encoding="utf-8")
+        (npm / "claude-agent-acp.cmd").write_text("@echo off", encoding="utf-8")
+        return npm
+
+    def test_connect_dialog_one_entry_for_everything(self) -> None:
+        from mkga_agent.connect_ui import ConnectDialog
+        from mkga_agent.ui import CONNECT_LABEL
+
+        window = self._make([Reply(text="x")])
+        self.assertIn(CONNECT_LABEL, window.model_box.cget("values"))
+        self.assertFalse(hasattr(window, "providers_btn") or hasattr(window, "clients_btn"))
+        dialog = ConnectDialog(window, which=lambda name: None)
+        try:
+            window.root.update()
+            self.assertEqual(set(dialog.tiles), {"claude-code", "codex", "keys"})
+            dialog.tiles["claude-code"].command()
+            window.root.update()
+            # нет Node.js: первый шаг предлагает скачать, остальное недоступно
+            self.assertEqual(str(dialog.rows["node"]["button"].cget("text")), "Скачать Node.js")
+            self.assertIn("disabled", dialog.start_btn.state())
+            opened = []
+            dialog.opener = opened.append
+            dialog.download_node()
+            self.assertTrue(opened and "nodejs.org" in opened[0])
+        finally:
+            dialog.close()
+            window.root.update()
+
+    def test_connect_dialog_subscription_steps_and_start(self) -> None:
+        import functools
+        from unittest import mock
+
+        from mkga.ai import acp
+        from mkga_agent.connect_ui import ConnectDialog
+
+        patcher = mock.patch.dict("os.environ", {"MKGA_HOME": str(self.base / "home")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        npm = self._npm_layout()
+        tools = {"node": sys.executable, "claude-agent-acp": str(npm / "claude-agent-acp.cmd")}
+        launched = []
+        fake = Path(__file__).resolve().parent / "fake_acp_agent.py"
+        window = self._make([Reply(text="x")])
+        dialog = ConnectDialog(window, "claude-code", which=tools.get,
+                               launcher=lambda *a, **k: launched.append(a[0]),
+                               session_factory=functools.partial(acp.AcpSession,
+                                                                 command=[sys.executable, str(fake), "auth"]))
+        try:
+            window.root.update()
+            self.assertEqual(str(dialog.rows["node"]["mark"].cget("text")), "✓")
+            self.assertEqual(str(dialog.rows["adapter"]["mark"].cget("text")), "✓")
+            self.assertNotIn("disabled", dialog.start_btn.state())
+            # вход: агент просит войти -> «Войти» (способ агента) -> вход есть
+            dialog.check_login()
+            self.assertTrue(self._pump(10, lambda: dialog._login_state == "need"), dialog._login_state)
+            self.assertEqual(str(dialog.rows["login"]["button"].cget("text")), "Войти")
+            dialog.login()
+            self.assertTrue(self._pump(10, lambda: dialog._login_state == "ok"), dialog._login_state)
+            self.assertEqual(str(dialog.rows["login"]["mark"].cget("text")), "✓")
+            dialog.start()
+            window.root.update()
+            self.assertEqual(window._acp_spec.id, "claude-code")
+            self.assertEqual(window._model_var.get(), "Claude Code · подписка")
+        finally:
+            try:
+                dialog.close()
+            except tk.TclError:
+                pass
+            window.root.update()
+
+    def test_connect_dialog_install_opens_console(self) -> None:
+        import os as os_module
+
+        from mkga_agent.connect_ui import ConnectDialog
+
+        launched = []
+        window = self._make([Reply(text="x")])
+        dialog = ConnectDialog(window, "codex", which={"node": sys.executable}.get,
+                               launcher=lambda *a, **k: launched.append(a[0]))
+        try:
+            window.root.update()
+            self.assertEqual(str(dialog.rows["adapter"]["button"].cget("text")), "Установить")
+            dialog.install()
+            if os_module.name == "nt":
+                self.assertEqual(launched, [["cmd", "/k", "npm install -g @agentclientprotocol/codex-acp"]])
+        finally:
+            dialog.close()
+            window.root.update()
+
     @staticmethod
     def config_get(window, name):
         return window.config.get(name)

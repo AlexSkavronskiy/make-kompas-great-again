@@ -255,6 +255,7 @@ class TranscriptRenderer:
         self._stream_text = ""
         self._gap_tags: set[str] = set()
         self._fonts: list = []
+        self._card_labels: list = []      # надписи карточек: перенос по ширине переписки
         self._configure_tags()
         text.bind("<Button-1>", self._on_click, add="+")
         text.bind("<Configure>", self._on_configure, add="+")
@@ -351,6 +352,26 @@ class TranscriptRenderer:
             return
         if width > 1:
             self._update_margins(width)
+            wrap = self._card_wrap()
+            alive = []
+            for label in self._card_labels:
+                try:
+                    label.configure(wraplength=wrap)
+                    alive.append(label)
+                except tk.TclError:
+                    pass
+            self._card_labels = alive
+
+    def _card_wrap(self) -> int:
+        """Ширина переноса текста карточки: не шире переписки и не шире колонки текста."""
+        t = self.theme
+        try:
+            width = self.text.winfo_width()
+        except tk.TclError:
+            width = 0
+        if width <= 1:
+            width = self._content
+        return max(t.px(200), min(self._content, width) - t.px(64))
 
     def _space_tag(self, gap: int) -> str | None:
         """Тег с одним отступом сверху (spacing1 у первого символа строки)."""
@@ -424,6 +445,7 @@ class TranscriptRenderer:
         self._tag_calls.clear()
         self._stream_mark = None
         self._stream_text = ""
+        self._card_labels = []
 
     def append_delta(self, delta: str) -> None:
         """Дописать кусок потокового ответа модели (как есть, без разметки)."""
@@ -532,12 +554,15 @@ class TranscriptRenderer:
                          highlightbackground=t.palette.border, padx=t.px(10), pady=t.px(8))
         label = tk.Label(frame, text=str(text or ""), background=t.palette.surface, foreground=t.palette.text,
                          font=tkfont.nametofont("TkTextFont"), justify="left", anchor="w",
-                         wraplength=max(t.px(240), self._content - t.px(40)))
+                         wraplength=self._card_wrap())
         label.pack(fill="x", anchor="w")
+        self._card_labels.append(label)
         if note:
-            tk.Label(frame, text=note, background=t.palette.surface, foreground=t.palette.muted,
+            note_label = tk.Label(frame, text=note, background=t.palette.surface, foreground=t.palette.muted,
                      font=t.font_small, justify="left", anchor="w",
-                     wraplength=max(t.px(240), self._content - t.px(40))).pack(fill="x", anchor="w", pady=(t.px(2), 0))
+                     wraplength=self._card_wrap())
+            note_label.pack(fill="x", anchor="w", pady=(t.px(2), 0))
+            self._card_labels.append(note_label)
         row = tk.Frame(frame, background=t.palette.surface)
         row.pack(fill="x", anchor="w", pady=(t.px(6), 0))
         card = ActionCard(frame, label)
