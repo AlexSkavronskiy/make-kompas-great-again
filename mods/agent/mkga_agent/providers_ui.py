@@ -149,21 +149,6 @@ TILE_HINTS = {
     "lmstudio": "Свои модели на компьютере, бесплатно",
 }
 
-SUBSCRIPTION_TEXT = (
-    "Подписка (Claude Pro/Max, ChatGPT Plus, Google AI Pro) и доступ по API — разные вещи.\n\n"
-    "Подписку можно использовать только в программах самого провайдера: Claude Code и Claude Desktop "
-    "у Anthropic, Codex у OpenAI. Сторонним программам, в том числе MKGA, Anthropic прямо запрещает "
-    "входить через подписку; у OpenAI ChatGPT и API — отдельные счета. Поэтому окно «ИИ-агент» "
-    "работает только по ключу API (оплата за токены) или с моделями через приложение на компьютере.\n\n"
-    "Как работать по подписке без оплаты API: подключите MKGA к Claude Code, Claude Desktop или Codex "
-    "как MCP-сервер. Тогда модель из вашей подписки получает те же инструменты MKGA (каталог, чтение "
-    "детали, рецепты, версии), а запись в файлы так же идёт только после «Разрешить».\n\n"
-    "Готовые настройки выдаёт команда в папке MKGA:\n"
-    "    mkga-cli.exe mcp-config --client claude-code\n"
-    "    mkga-cli.exe mcp-config --client claude-desktop --install\n"
-    "    mkga-cli.exe mcp-config --client codex\n\n"
-    "Подробно: docs/MCP.md в репозитории MKGA."
-)
 
 
 class _Tile(tk.Frame):
@@ -301,7 +286,7 @@ class ProvidersDialog(tk.Toplevel):
         cloud = [item for item in presets if item.get("needs_key")]
         local = [item for item in presets if not item.get("needs_key")]
         self.subscription_tile = _Tile(page, t, "У меня подписка Claude или ChatGPT",
-                                       "Как работать по подписке без оплаты API", self._show_subscription)
+                                       "Подключить MKGA к Claude, Codex без ключа API", self._show_subscription)
         self.tiles: dict[str, _Tile] = {}
         row = 2
         for caption, items in (("В облаке по ключу API: оплата за токены у провайдера", cloud),
@@ -464,7 +449,8 @@ class ProvidersDialog(tk.Toplevel):
         self._show_page(self.choose_page)
 
     def _show_subscription(self) -> None:
-        messagebox.showinfo("Подписка и ключ API", SUBSCRIPTION_TEXT, parent=self)
+        from .clients_ui import ClientsDialog
+        ClientsDialog(self.window, parent=self)
 
     def _cancel_choose(self) -> None:
         self._refresh_list(self._current or None)

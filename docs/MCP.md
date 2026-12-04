@@ -21,6 +21,16 @@ Desktop, VS Code/Copilot, Codex, Cursor) получает доступ к КОМ
 
 Сеть серверу не нужна: сам он ничего не отправляет.
 
+## Быстрее всего: кнопкой
+
+Мод «ИИ-агент» → «По подписке: Claude, Codex…» (или плитка «У меня подписка Claude или ChatGPT» в окне провайдеров):
+для Claude Desktop, Claude Code и Codex кнопки «Подключить» / «Отключить» и «… рядом с КОМПАС» (окно Claude Desktop
+или VS Code справа, КОМПАС слева). Настройка пишется в файл приложения через историю MKGA (откат в хабе):
+Claude Desktop `claude_desktop_config.json` (версия из Microsoft Store: `%LOCALAPPDATA%\Claude-Data\claude_<пакет>`,
+обычная: `%APPDATA%\Claude`), Claude Code `%USERPROFILE%\.claude.json` (`mcpServers.mkga`, область «user»), Codex
+`%USERPROFILE%\.codex\config.toml` (`[mcp_servers.mkga]`). Остальные серверы и настройки в файлах не трогаются,
+повреждённый файл не перезаписывается. Логика: `mkga/mcp/client_install.py`.
+
 ## Быстрый старт: Claude Code
 
 Команда `mcp-config` печатает готовую настройку для клиента. В консоли:

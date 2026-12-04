@@ -255,6 +255,14 @@ class Win32:
 
     def find_kompas(self) -> int | None:
         """HWND главного окна KOMPAS.exe (самое большое по площади) или None."""
+        return self.find_app_window(("kompas.exe",))
+
+    def find_app_window(self, exe_names: tuple[str, ...]) -> int | None:
+        """HWND главного окна программы с одним из имён exe (самое большое по площади) или None.
+
+        Нужно для «Рядом с КОМПАС» у чужих окон: Claude Desktop (claude.exe), VS Code (code.exe).
+        """
+        names = {name.lower() for name in exe_names}
         ctypes = self._ctypes
         user32 = self._user32
         found: list[int] = []
@@ -270,7 +278,7 @@ class Win32:
         best: int | None = None
         best_area = -1
         for hwnd in found:
-            if not self._is_kompas_window(hwnd):
+            if not self._is_app_window(hwnd, names):
                 continue
             try:
                 rect = self.window_rect(hwnd)
@@ -283,6 +291,10 @@ class Win32:
 
     def _is_kompas_window(self, hwnd: int) -> bool:
         """Похоже ли окно на главное окно КОМПАС-3D."""
+        return self._is_app_window(hwnd, {"kompas.exe"})
+
+    def _is_app_window(self, hwnd: int, names: set[str]) -> bool:
+        """Видимое главное окно (без владельца, с заголовком) процесса с одним из имён exe."""
         ctypes = self._ctypes
         wintypes = self._wintypes
         user32 = self._user32
@@ -296,7 +308,7 @@ class Win32:
         pid = wintypes.DWORD(0)
         if not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)):
             return False
-        return self._process_exe_name(int(pid.value)) == "kompas.exe"
+        return self._process_exe_name(int(pid.value)) in names
 
     def _process_exe_name(self, pid: int) -> str:
         """Имя exe процесса в нижнем регистре ("" если недоступно)."""

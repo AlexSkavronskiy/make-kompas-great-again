@@ -18,6 +18,7 @@ from mkga.ui import dock
 from mkga.ui.base import WindowBase
 from mkga.ui.theme import LIGHT, Palette, palette_by_name
 
+from .clients_ui import ClientsDialog
 from .providers_ui import ProvidersDialog, ask_consent
 from .render import TranscriptRenderer
 
@@ -109,7 +110,8 @@ WELCOME = ("Чем помочь?\n"
            "«Что изменилось в детали с прошлой версии?».\n"
            "Агент видит КОМПАС и каталог через инструменты MKGA; записать файл он может только после вашего «Разрешить».")
 WELCOME_NO_PROVIDER = ("Чтобы начать, подключите модель: «Провайдеры…» → «Добавить». Подойдут Claude, OpenAI, Gemini, "
-                       "DeepSeek, Qwen, OpenRouter или локальные Ollama и LM Studio (без ключа).")
+                       "DeepSeek, Qwen, OpenRouter или Ollama и LM Studio (без ключа). Есть подписка Claude или ChatGPT? "
+                       "«По подписке: Claude, Codex…» подключит MKGA к их приложениям.")
 
 
 class AgentWindow(WindowBase):
@@ -207,12 +209,15 @@ class AgentWindow(WindowBase):
         self.providers_btn = ttk.Button(bottom, text="Провайдеры…", style="Ghost.TButton",
                                         command=self.open_providers)
         self.providers_btn.grid(row=0, column=0, sticky="ew")
+        self.clients_btn = ttk.Button(bottom, text="По подписке: Claude, Codex…", style="Ghost.TButton",
+                                      command=self.open_clients)
+        self.clients_btn.grid(row=1, column=0, sticky="ew")
         self.beside_btn = ttk.Button(bottom, text=self._beside_text(), style="Ghost.TButton",
                                      command=self.place_beside)
-        self.beside_btn.grid(row=1, column=0, sticky="ew")
-        self._buttons.extend([self.providers_btn, self.beside_btn])
+        self.beside_btn.grid(row=2, column=0, sticky="ew")
+        self._buttons.extend([self.providers_btn, self.clients_btn, self.beside_btn])
         pill_row = ttk.Frame(bottom)
-        pill_row.grid(row=2, column=0, sticky="ew", pady=(t.pad_small, 0))
+        pill_row.grid(row=3, column=0, sticky="ew", pady=(t.pad_small, 0))
         pill_row.columnconfigure(0, weight=1)
         pill, check = self.build_kompas_pill(pill_row)
         pill.grid(row=0, column=0, sticky="w")
@@ -1143,6 +1148,7 @@ class AgentWindow(WindowBase):
         menu.add_cascade(label="История…", menu=history_menu)
         menu.add_separator()
         menu.add_command(label="Провайдеры…", command=self.open_providers)
+        menu.add_command(label="По подписке: Claude, Codex…", command=self.open_clients)
         menu.add_command(label=self._beside_text(), command=self.place_beside)
         menu.add_command(label="Проверить КОМПАС", command=self.check_kompas)
         try:
@@ -1154,6 +1160,10 @@ class AgentWindow(WindowBase):
                 menu.grab_release()
             except tk.TclError:
                 pass
+
+    def open_clients(self) -> None:
+        """Подключить MKGA к Claude Desktop, Claude Code, Codex (работа по подписке, без ключа API)."""
+        ClientsDialog(self)
 
     def open_providers(self) -> None:
         dialog = ProvidersDialog(self, select=self._provider.name if self._provider else None)

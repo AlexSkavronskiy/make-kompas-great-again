@@ -25,6 +25,7 @@ from mkga.mcp.tools import ToolResult  # noqa: E402
 from mkga.runner import ModContext  # noqa: E402
 from mkga.ui.theme import LIGHT  # noqa: E402
 
+from mkga_agent.clients_ui import ClientsDialog  # noqa: E402
 from mkga_agent.providers_ui import ProvidersDialog  # noqa: E402
 from mkga_agent.ui import AgentWindow  # noqa: E402
 
@@ -267,6 +268,38 @@ class AgentWindowTests(unittest.TestCase):
         finally:
             dialog.destroy()
             window.root.update()
+
+    def test_clients_dialog_connects_claude_code(self) -> None:
+        """«По подписке»: кнопка «Подключить» пишет сервер mkga в ~/.claude.json через сессию отката."""
+        import json
+        from unittest import mock
+
+        from mkga.core.safe_io import BackupStore
+        from mkga.mcp import client_install
+
+        home = self.base / "home"
+        home.mkdir()
+        (home / ".claude.json").write_text('{"keep": 1}', encoding="utf-8")
+        env = {"USERPROFILE": str(home), "HOME": str(home), "LOCALAPPDATA": str(self.base / "L"),
+               "APPDATA": str(self.base / "R")}
+        store = BackupStore(self.base / "store", trash=lambda p: p.unlink())
+        real = client_install.connect
+        window = self._make([Reply(text="x")])
+        with mock.patch.dict("os.environ", env), \
+                mock.patch.object(client_install, "connect",
+                                  lambda cid, read_only=False: real(cid, read_only, store=store)):
+            dialog = ClientsDialog(window)
+            try:
+                window.root.update()
+                self.assertEqual(str(dialog.rows["claude-code"]["connect"].cget("text")), "Подключить")
+                dialog.connect("claude-code")
+                data = json.loads((home / ".claude.json").read_text(encoding="utf-8"))
+                self.assertEqual(data["keep"], 1)
+                self.assertIn("mkga", data["mcpServers"])
+                self.assertEqual(str(dialog.rows["claude-code"]["connect"].cget("text")), "Обновить")
+            finally:
+                dialog.destroy()
+                window.root.update()
 
     @staticmethod
     def config_get(window, name):

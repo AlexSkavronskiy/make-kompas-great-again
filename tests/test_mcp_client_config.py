@@ -135,11 +135,21 @@ class SnippetTests(unittest.TestCase):
     def test_config_path(self):
         path = client_config.claude_desktop_config_path()
         self.assertEqual(path.name, "claude_desktop_config.json")
-        self.assertEqual(path.parent.name, "Claude")
         if os.name == "nt":  # ветку другой ОС на этой машине не построить (WindowsPath только на Windows)
-            with mock.patch.dict("os.environ", {"APPDATA": str(ROOT / "Roaming")}):
-                self.assertEqual(client_config.claude_desktop_config_path(),
-                                 ROOT / "Roaming" / "Claude" / "claude_desktop_config.json")
+            with tempfile.TemporaryDirectory() as tmp:
+                local = Path(tmp) / "Local"
+                env = {"APPDATA": str(ROOT / "Roaming"), "LOCALAPPDATA": str(local)}
+                with mock.patch.dict("os.environ", env):
+                    self.assertEqual(client_config.claude_desktop_config_path(),
+                                     ROOT / "Roaming" / "Claude" / "claude_desktop_config.json")
+                    # версия из Microsoft Store: данные в %LOCALAPPDATA%\Claude-Data\claude_<пакет>
+                    package = local / "Claude-Data" / "claude_abc123"
+                    package.mkdir(parents=True)
+                    self.assertEqual(client_config.claude_desktop_config_path(),
+                                     package / "claude_desktop_config.json")
+                    (package / "claude_desktop_config.json").write_text("{}", encoding="utf-8")
+                    self.assertEqual(client_config.claude_desktop_config_path(),
+                                     package / "claude_desktop_config.json")
         else:
             with mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": str(ROOT / "cfg")}):
                 self.assertEqual(client_config.claude_desktop_config_path(),

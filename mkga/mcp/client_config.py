@@ -134,8 +134,20 @@ def snippets(read_only: bool = False) -> dict[str, str]:
 # --- Claude Desktop ----------------------------------------------------------------------------------
 
 def claude_desktop_config_path() -> Path:
-    """Где Claude Desktop хранит список MCP-серверов (Windows: %APPDATA%\\Claude)."""
+    """Где Claude Desktop хранит список MCP-серверов.
+
+    Windows: версия из Microsoft Store (MSIX) держит данные в `%LOCALAPPDATA%\\Claude-Data\\claude_<id пакета>`
+    (обычный `%APPDATA%\\Claude` внутри пакета перенаправлен и пуст), обычный установщик: `%APPDATA%\\Claude`.
+    """
     if os.name == "nt":
+        local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        store = sorted((local / "Claude-Data").glob("claude_*/claude_desktop_config.json"),
+                       key=lambda p: p.stat().st_mtime, reverse=True)
+        if store:
+            return store[0]
+        dirs = sorted(p for p in (local / "Claude-Data").glob("claude_*") if p.is_dir())
+        if dirs:
+            return dirs[0] / "claude_desktop_config.json"
         base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     elif sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support"
