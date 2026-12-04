@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
+from . import undone
 from .git import Cancelled, GitResult, VcsError, run_git_stream
 from .repo import ATTRIBUTES_FILE, SERVICE_DIR, SUMMARIES_DIR, Repo
 
@@ -61,7 +62,8 @@ class OpenFilesError(VcsError):
 
     def __init__(self, files: list[str]):
         self.files = files
-        super().__init__("Эти файлы открыты в КОМПАС, а операция их заменит: " + ", ".join(files) +
+        super().__init__("Эти файлы открыты в КОМПАС (сами или в составе открытой сборки), а операция их "
+                         "заменит: " + ", ".join(files) +
                          ". Закройте документы (сохранив их) и повторите. Ничего не изменено.")
 
 
@@ -298,6 +300,7 @@ class Sync:
 
     def state(self) -> SyncState:
         """Состояние для шапки окна (без сети: по последнему `fetch`)."""
+        undone.reconcile(self.repo)
         st = SyncState(branch=self.branch(), remote_url=self.remote_url(), upstream=self.upstream(),
                        merging=self.merging(), has_commits=self.head() is not None)
         counts = self.ahead_behind()
@@ -360,6 +363,7 @@ class Sync:
     def push(self, branch: str | None = None, set_upstream: bool | None = None, on_line=None, cancel=None) -> str:
         """Отправить ветку на сервер. Никогда не `--force`: если сервер ушёл вперёд, `RejectedError`."""
         self.repo._require_repo()
+        undone.reconcile(self.repo)
         self._require_remote()
         name = branch or self.branch()
         if not name:
@@ -426,6 +430,7 @@ class Sync:
     def _guarded(self, store, title: str, paths: list[str], action: Callable[[], object]):
         """Выполнить команду git, которая перепишет `paths`, под сессией отката (схема из описания модуля)."""
         old = self.head()
+        branch = self.branch()
         folder = self.repo.folder
         session = store.begin(self.mod_id, title)
         try:
@@ -448,6 +453,7 @@ class Sync:
                     pass
             raise
         session.commit()
+        undone.remember(self.repo, store, session.info.id, old=old, branch_before=branch, paths=paths)
         return result, session.info.id
 
     # --- получить ------------------------------------------------------------------------
@@ -677,6 +683,7 @@ class Sync:
             if choice not in items[path].choices:
                 raise VcsError(f"Для «{path}» нельзя выбрать «{CHOICE_WORDS.get(choice, choice)}»")
         label = label or self.theirs_label()
+        before, branch = self.head(), self.branch()
         writes: list[tuple[str, bytes | None]] = []          # (путь, байты или None = удалить)
         all_conflicts = set(self.conflicts())
         handled: set[str] = set()
@@ -722,6 +729,7 @@ class Sync:
         text = message or (f"Слияние: выбраны версии (моя: {counts[MINE]}, {label}: {counts[THEIRS]}, "
                            f"обе: {counts[BOTH]})")
         self._run("commit", "--no-edit", "-m", text)
+        undone.remember(self.repo, store, session.info.id, old=before, branch_before=branch, paths=paths)
         return self.head() or ""
 
     def abort_merge(self, store) -> str | None:

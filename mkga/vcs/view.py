@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import tempfile
@@ -31,7 +32,7 @@ from pathlib import Path, PurePosixPath
 from ..core.kompas import KompasError
 from .diff import diff_recipes, diff_summaries, format_changes, render_versions
 from .git import VcsError
-from .repo import ATTRIBUTES_FILE, SERVICE_DIR, SUMMARIES_DIR, LogEntry, Repo, Status
+from .repo import ATTRIBUTES_FILE, SERVICE_DIR, SOURCE_HASH, SUMMARIES_DIR, LogEntry, Repo, Status
 
 #: Сторона сравнения «файл на диске сейчас» (не ссылка git).
 WORKTREE = ":worktree:"
@@ -159,7 +160,9 @@ def read_side(repo: Repo, ref: str | None, path: str) -> bytes | None:
 
 
 def stored_summary(repo: Repo, ref: str | None, path: str) -> dict | None:
-    """Сводка, сохранённая при фиксации (`.mkga/summaries/<путь>.json`) в версии `ref`."""
+    """Сводка, сохранённая при фиксации (`.mkga/summaries/<путь>.json`) в версии `ref`.
+
+    Сводка, снятая с других байтов детали (фиксация чужим git, выбор версии в конфликте), не возвращается."""
     if ref is None or ref == WORKTREE:
         return None
     raw = read_side(repo, ref, f"{SUMMARIES_DIR}/{path}.json")
@@ -169,7 +172,14 @@ def stored_summary(repo: Repo, ref: str | None, path: str) -> dict | None:
         data = json.loads(raw.decode("utf-8-sig"))
     except (ValueError, UnicodeDecodeError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    expected = data.get(SOURCE_HASH)
+    if expected is not None:
+        source = read_side(repo, ref, path)
+        if source is None or hashlib.sha256(source).hexdigest() != expected:
+            return None
+    return data
 
 
 def summarize_bytes(kompas, name: str, data: bytes, work_dir: str | Path) -> dict:

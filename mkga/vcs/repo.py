@@ -26,11 +26,13 @@ MKGA ничего не изобретает, а делает коммиты в �
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable
 
+from . import undone
 from .git import VcsError, find_git, run_git
 
 #: Настройки проекта: что MKGA фиксирует (`.mkga/` это часть репозитория, а не мусор).
@@ -178,6 +180,10 @@ def _matches(path: str, patterns: Iterable[str]) -> bool:
 
 def _wanted(path: str, include: Iterable[str], exclude: Iterable[str]) -> bool:
     return _matches(path, include) and not _matches(path, exclude)
+
+
+#: Ключ сводки: SHA-256 файла детали, по которому она снята.
+SOURCE_HASH = "source_sha256"
 
 
 class Repo:
@@ -376,6 +382,7 @@ class Repo:
     def status(self) -> Status:
         """Новые, изменённые и удалённые файлы проекта (служебные `.mkga/` не показываются)."""
         self._require_repo()
+        undone.reconcile(self)                  # отменили получение из хаба: сначала поправить историю
         result = Status()
         for kind, path in self._entries():
             getattr(result, kind).append(path)
@@ -399,16 +406,27 @@ class Repo:
         if not text:
             raise VcsError("сообщение фиксации обязательно: пустое сообщение не принимается")
         self._require_repo()
+        warnings = undone.reconcile(self)
+        if warnings:
+            files = ", ".join(undone.paths_of(self, warnings))
+            undone.confirm_warned(self, warnings)
+            raise VcsError("Вы отменили получение или слияние, а после него уже были ваши фиксации. Эта фиксация "
+                           f"удалит из проекта полученное от других: {files}. Чтобы вернуть полученное, нажмите «Вернуть "
+                           "этот файл» у этих файлов. Если удалить нужно намеренно, зафиксируйте ещё раз.")
         if not self._entries():
             raise VcsError("нечего фиксировать: изменений нет")
-        if summarizer is not None:
-            for kind, rel in self._entries():
-                if kind == _DELETED or not rel.lower().endswith(".m3d"):
-                    continue
-                src = self.folder / rel
-                summary = summarizer(src) if src.is_file() else None
-                if summary is not None:             # None: сводку прочитать не удалось, фиксация идёт без неё
-                    self._write_summary(rel, summary)
+        fresh = {path for _kind, path in self._entries(service=True) if path.startswith(SUMMARIES_DIR)}
+        for kind, rel in self._entries():
+            if not rel.lower().endswith(".m3d"):
+                continue
+            src = self.folder / rel
+            summary = None
+            if summarizer is not None and kind != _DELETED and src.is_file():
+                summary = summarizer(src)           # None: сводку прочитать не удалось, фиксация идёт без неё
+            if summary is not None:
+                self._write_summary(rel, summary)
+            elif kind == _DELETED or f"{SUMMARIES_DIR}/{rel}.json" not in fresh:
+                self.summary_path(rel).unlink(missing_ok=True)      # она описывает прежний файл
         paths = [rel for _kind, rel in self._entries(service=True)]
         if not paths:
             raise VcsError("нечего фиксировать: изменений нет")
@@ -421,6 +439,9 @@ class Repo:
             raise VcsError(f"сводка детали {rel} должна быть объектом JSON")
         target = self.summary_path(rel)
         target.parent.mkdir(parents=True, exist_ok=True)
+        source = self.folder / rel
+        if source.is_file():            # по отпечатку видно, что сводка относится именно к этим байтам детали
+            summary = {**summary, SOURCE_HASH: hashlib.sha256(source.read_bytes()).hexdigest()}
         body = json.dumps(summary, ensure_ascii=False, indent=2)
         target.write_bytes(body.encode("utf-8") + b"\n")
 

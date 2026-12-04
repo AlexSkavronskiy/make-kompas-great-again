@@ -152,7 +152,7 @@ class VersionsWindowTests(ProjectCase):
         win = self.open()
         self.select("Втулка.m3d")
         with mock.patch(f"{UI}.messagebox.askyesno", return_value=True), \
-                mock.patch("mkga.core.api5.is_open", return_value=True):
+                mock.patch("mkga.core.api5.is_in_use", return_value=True):
             win.restore_selected()
             self.idle()
         self.assertEqual((self.project / "Втулка.m3d").read_bytes(), changed)

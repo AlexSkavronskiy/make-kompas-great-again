@@ -137,10 +137,8 @@ class RemoteTests(SyncCase):
         self.assertEqual((b.folder / "Втулка.m3d").read_bytes(), b"\x00PART v1")
         self.assertEqual((b.folder / "Шайба.m3d").read_bytes(), b"\x00WASHER v1")
         self.assertFalse((b.folder / "Ось.m3d").exists())
-        with self.assertRaises(DirtyError):         # история git осталась новой: отменённое видно как изменения
-            sb.pull(self.store)
-        run_git(b.folder, "reset", "-q", "--hard", git=GIT)        # тест сам возвращает папку к фиксации
-        (b.folder / "Шайба.m3d").unlink()                           # возвращённый отменой файл стал новым
+        self.assertEqual(sb.pull(self.store).kind, FAST_FORWARD)    # ветка тоже вернулась: получаем снова
+        self.assertEqual((b.folder / "Втулка.m3d").read_bytes(), b"\x00PART v2")
         self.assertEqual(sb.pull(self.store).kind, UP_TO_DATE)
 
     def test_pull_refuses_dirty_folder_and_open_files(self):

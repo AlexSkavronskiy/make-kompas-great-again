@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import json
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +25,9 @@ from ..core import api5, inspect3d
 from ..core.kompas import KompasError
 from ..core.safe_io import SafeIOError
 from ..vcs.diff import diff_summaries, format_changes, render_versions
+from ..vcs.view import stored_summary
 from ..vcs.git import VcsError, find_git
-from ..vcs.repo import CONFIG_PATH, SUMMARIES_DIR, Repo
+from ..vcs.repo import CONFIG_PATH, Repo
 from .read_tools import _readable
 from .tools import Tool, ToolEnv, ToolResult, error_result, image_result, text_result
 
@@ -103,12 +103,7 @@ def _summary_text(env: ToolEnv, kompas, path: Path) -> dict:
 
 def _head_summary(repo: Repo, rel: str) -> dict | None:
     """Сводка детали из HEAD (None: в зафиксированной версии сводки нет или она не читается)."""
-    try:
-        raw = repo.file_bytes(HEAD, f"{SUMMARIES_DIR}/{rel}.json")
-        data = json.loads(raw.decode("utf-8-sig"))
-    except (VcsError, ValueError, UnicodeDecodeError):
-        return None
-    return data if isinstance(data, dict) else None
+    return stored_summary(repo, HEAD, rel)
 
 
 def _summarizer(env: ToolEnv, kompas):
@@ -299,7 +294,7 @@ def _open_in_kompas(kompas, path: Path) -> bool:
     if kompas is None:
         return False                          # КОМПАС не запущен: открыть файл в нём некому
     try:
-        return api5.is_open(kompas, path)
+        return api5.is_in_use(kompas, path)
     except KompasError:
         return True                           # не смогли проверить: безопаснее не трогать файл
 

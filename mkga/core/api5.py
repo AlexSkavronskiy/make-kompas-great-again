@@ -45,6 +45,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from . import constants as C
 from .kompas import API5_TYPELIB, KompasError, com_errors
 from .safe_io import BackupStore
 
@@ -56,7 +57,11 @@ RASTER_FORMATS = {"png": PNG, "jpg": JPG, "jpeg": JPG}
 _TARGET_SUFFIXES = frozenset(f".{name}" for name in RASTER_FORMATS)
 
 # Свойства документа, по которым можно узнать его путь (набор у разных версий разный, проверено не всё).
-_PATH_ATTRS = ("FileName", "Path", "PathName")
+# Порядок важен: на v25 `FileName` пуст, `Path` это только ПАПКА, а полный путь лежит в `PathName`.
+_PATH_ATTRS = ("PathName", "FileName", "Path")
+
+#: Типы документов, в модели которых могут быть компоненты из других файлов.
+_ASSEMBLY_TYPES = (C.ksDocumentAssembly, C.ksDocumentTechnologyAssembly)
 
 
 # --- служебное ---------------------------------------------------------------------------------
@@ -195,6 +200,11 @@ def document_path(doc) -> Path | None:
         except Exception:  # такого свойства в этой версии нет
             continue
         if isinstance(value, str) and value.strip():
+            if name == "Path" and value.endswith(("\\", "/")):          # это папка: добавить имя файла
+                title = getattr(doc, "Name", None)
+                if not isinstance(title, str) or not title.strip():
+                    continue
+                return Path(value) / title
             return Path(value)
     return None
 
@@ -226,6 +236,66 @@ def is_open(kompas, path: str | Path) -> bool:
         if opened is not None and _key(opened) == target:
             return True
     return False
+
+
+def _documents_list(kompas) -> list:
+    try:
+        with com_errors("чтение списка открытых документов"):
+            docs = kompas.app7.Documents
+            return [docs.Item(i) for i in range(int(docs.Count))]
+    except (AttributeError, TypeError, ValueError):
+        return []
+
+
+def _component_files(top, found: set[str]) -> None:
+    """Файлы всех компонентов модели, включая вложенные подсборки."""
+    parts = getattr(top, "Parts", None)
+    if parts is None:
+        return
+    for i in range(int(parts.Count)):
+        child = parts.Part(i)
+        name = str(child.FileName or "").strip()
+        if name:
+            key = _key(name)
+            if key in found:
+                continue
+            found.add(key)
+        _component_files(child, found)
+
+
+def files_in_use(kompas) -> set[str]:
+    """Файлы, которые сейчас держит КОМПАС: открытые документы и компоненты открытых сборок (в виде `_key`).
+
+    Компоненты открытой сборки в `Documents` не входят (проверено на v25 для скрыто открытой сборки), но
+    КОМПАС уже загрузил их в память: замена такого файла на диске потом затирается сохранением. Если состав
+    сборки прочитать не удалось, бросается `KompasError` (вызывающий код считает файлы занятыми).
+    """
+    found: set[str] = set()
+    for doc in _documents_list(kompas):
+        opened = document_path(doc)
+        if opened is not None:
+            found.add(_key(opened))
+        if getattr(doc, "DocumentType", None) in _ASSEMBLY_TYPES:
+            with com_errors("чтение состава открытой сборки"):
+                _component_files(doc.TopPart, found)
+    return found
+
+
+def in_use_checker(kompas):
+    """Проверка «файл занят КОМПАСом» для одной операции: состав открытых документов читается один раз."""
+    cache: list[set[str]] = []
+
+    def check(path: str | Path) -> bool:
+        if not cache:
+            cache.append(files_in_use(kompas))
+        return _key(path) in cache[0]
+
+    return check
+
+
+def is_in_use(kompas, path: str | Path) -> bool:
+    """Открыт ли файл сам или как компонент открытой сборки. Для защиты от перезаписи на диске."""
+    return _key(path) in files_in_use(kompas)
 
 
 # --- картинка -----------------------------------------------------------------------------------

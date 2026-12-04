@@ -42,7 +42,7 @@ from mkga.vcs.credentials import CredentialError, default_store
 from mkga.vcs.git import Cancelled, VcsError, ensure_git, find_git
 from mkga.vcs.remote import CHECK_WORDS, RemoteError, make_provider, parse_remote_url
 from mkga.vcs.repo import Repo
-from mkga.vcs.sync import CONFLICTS, NO_REMOTE_BRANCH, DirtyError, Sync, SyncState
+from mkga.vcs.sync import CONFLICTS, KOMPAS_SUFFIXES, NO_REMOTE_BRANCH, DirtyError, Sync, SyncState
 
 from . import remote_ui
 
@@ -441,9 +441,11 @@ class VersionsWindow(WindowBase):
             return None
         from mkga.core import api5
 
+        in_use = api5.in_use_checker(kompas)
+
         def check(path: Path) -> bool:
             try:
-                return bool(api5.is_open(kompas, path))
+                return bool(in_use(path))
             except KompasError:
                 return True
         return check
@@ -920,16 +922,16 @@ class VersionsWindow(WindowBase):
         def work(ctx: ModContext) -> None:
             repo = self._repo()
             target = repo.folder / repo.checked_path(item.path)
-            kompas = self._kompas_or_none(ctx) if item.is_part else None
+            kompas = self._kompas_or_none(ctx) if item.path.lower().endswith(KOMPAS_SUFFIXES) else None
             if kompas is not None:
                 from mkga.core import api5
                 try:
-                    is_open = api5.is_open(kompas, target)
+                    is_open = api5.is_in_use(kompas, target)
                 except KompasError:
                     is_open = True                 # не смогли проверить: безопаснее не трогать файл
                 if is_open:
-                    ctx.log(f"Файл {target.name} открыт в КОМПАС: закройте документ и повторите. Файл не изменён.",
-                            tag="error")
+                    ctx.log(f"Файл {target.name} открыт в КОМПАС (сам или в составе открытой сборки): закройте "
+                            "документ и повторите. Файл не изменён.", tag="error")
                     return
             with ctx.store().begin("versions", f"Вернуть {item.path} ({label})") as session:
                 repo.restore(item.path, ref, session=session)
