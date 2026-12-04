@@ -15,6 +15,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from mkga.console import ensure_utf8_output  # noqa: E402
 
 HEADER = """Неофициальный проект, с АСКОН не связан.
 
@@ -45,6 +48,7 @@ def build(version: str, changelog: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    ensure_utf8_output()  # в CI на Windows вывод идёт не в UTF-8
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("version", help="версия без «v», например 0.2.1")
     ap.add_argument("--out", type=Path, help="записать в файл (UTF-8), иначе в stdout")

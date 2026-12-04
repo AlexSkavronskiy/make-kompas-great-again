@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +15,13 @@ from unittest import mock
 from mkga.core.safe_io import BackupStore
 from mkga.mcp import client_install
 from mkga.mcp.client_config import ClientConfigError
+
+try:
+    import tomllib                     # Python 3.11+; проект поддерживает и 3.10 (CI)
+except ImportError:
+    tomllib = None
+
+needs_tomllib = unittest.skipIf(tomllib is None, "tomllib есть только в Python 3.11+")
 
 
 class ClientInstallTests(unittest.TestCase):
@@ -71,6 +77,7 @@ class ClientInstallTests(unittest.TestCase):
         self.assertEqual(path.read_text(encoding="utf-8"), "{oops")
         self.assertTrue(client_install.state("claude-code").error)
 
+    @needs_tomllib
     def test_codex_toml_table_replaced_and_removed(self) -> None:
         path = self.home / ".codex" / "config.toml"
         path.parent.mkdir()
@@ -89,6 +96,7 @@ class ClientInstallTests(unittest.TestCase):
         self.assertNotIn("mkga", data["mcp_servers"])
         self.assertEqual(data["model"], "gpt-5")
 
+    @needs_tomllib
     def test_codex_new_file(self) -> None:
         client_install.connect("codex", store=self.store)
         path = self.home / ".codex" / "config.toml"

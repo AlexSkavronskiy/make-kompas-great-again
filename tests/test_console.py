@@ -3,8 +3,11 @@
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+
+from mkga import __version__
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -19,6 +22,12 @@ class ConsoleEncodingTests(unittest.TestCase):
         r = run("tools/validate_registry.py")
         self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
         self.assertIn("записей".encode("utf-8"), r.stdout)
+
+    def test_release_notes_prints_russian_into_pipe(self):
+        # шаг «Release notes» в release.yml падал на печати «Записано:» в cp1252
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run("tools/release_notes.py", __version__, "--out", str(Path(tmp) / "notes.md"))
+        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
 
     def test_cli_prints_russian_into_pipe(self):
         r = run("-m", "mkga", "check", "mods")
