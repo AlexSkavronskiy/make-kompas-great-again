@@ -548,6 +548,8 @@ class AgentWindow(WindowBase):
         self._provider = None
         self._model = ""
         self._remember_acp(spec.id)
+        if self.conversation is not None and not self.conversation.messages and not self._running:
+            self._show_welcome()                 # был «Подключите ИИ»: теперь обычное приветствие
         if self.conversation is not None:
             self.conversation.provider = "acp:" + spec.id
             self.conversation.model = ""
@@ -882,6 +884,7 @@ class AgentWindow(WindowBase):
 
         self._clear_input()
         self.render.add_user(text)
+        self.render.scroll_to_end()
         self.conversation.messages.append(msg_mod.user_text(text))
         self.conversation.provider = provider.name
         self.conversation.model = self._model or provider.model
@@ -918,7 +921,10 @@ class AgentWindow(WindowBase):
     def _send_acp(self, spec: acp.AgentSpec, text: str) -> None:
         """Ход Claude Code / Codex по ACP: агент свой у человека, MKGA только показывает переписку."""
         self._clear_input()
+        if not self.conversation.messages:
+            self.render.clear()                  # пустой диалог: убрать приветствие и карточку «Подключить ИИ»
         self.render.add_user(text)
+        self.render.scroll_to_end()
         history = list(self.conversation.messages)
         self.conversation.messages.append(msg_mod.user_text(text))
         self.conversation.provider = "acp:" + spec.id

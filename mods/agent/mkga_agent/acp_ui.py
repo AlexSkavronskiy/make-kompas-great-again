@@ -45,6 +45,27 @@ def work_dir(spec: acp.AgentSpec) -> Path:
     return ai_paths.data_dir().parent / "acp" / spec.id
 
 
+#: режимы агентов, в которых агент спрашивает человека перед каждым действием (Claude Code: «Manual»)
+MANUAL_MODES = ("default",)
+
+
+def prefer_manual(session) -> None:
+    """Переключить агента в режим «спрашивать перед каждым действием», если он его предлагает.
+
+    Claude Code стартует в режиме из настроек человека (например «Auto», где решает сам Claude); окно MKGA обещает
+    показывать каждое действие агента, поэтому режим «Manual». Ошибка переключения ход не останавливает.
+    """
+    modes = getattr(session, "modes", None) or {}
+    available = {m.get("id") for m in modes.get("availableModes") or [] if isinstance(m, dict)}
+    for mode in MANUAL_MODES:
+        if mode in available and modes.get("currentModeId") != mode:
+            try:
+                session.set_mode(mode)
+            except acp.AcpError:
+                pass
+            return
+
+
 def _short(value, limit: int = 300) -> str:
     text = str(value)
     return text if len(text) <= limit else text[: limit - 1] + "…"
@@ -87,6 +108,7 @@ class AcpBridge:
         with self._lock:
             self._session, self._key = session, key
         session.start()                              # AcpError уходит наверх (missing / auth / ...)
+        prefer_manual(session)
         return session, True
 
     def close(self) -> None:
@@ -171,7 +193,8 @@ class AcpBridge:
         actions = []
         for option in payload.get("options") or []:
             option_id = option.get("optionId")
-            name = option.get("name") or _KIND_LABEL.get(option.get("kind"), str(option_id))
+            # подписи по виду варианта по-русски (Claude Code присылает «Yes» / «No»), неизвестный вид по имени агента
+            name = _KIND_LABEL.get(option.get("kind")) or option.get("name") or str(option_id)
             primary = option.get("kind") == "allow_once"
             actions.append((name, lambda oid=option_id: reply(oid), primary))
         if not actions:
@@ -180,6 +203,7 @@ class AcpBridge:
         card = self.window.render.add_actions(f"Агент просит: {tool.title or 'действие'}", actions,
                                               note=details)
         self._cards.append(card)
+        self.window.render.scroll_to_end()          # агент ждёт решения: карточка всегда на виду
         self.window.set_status("Агент ждёт вашего решения")
 
     def show_problem(self, payload: dict) -> None:

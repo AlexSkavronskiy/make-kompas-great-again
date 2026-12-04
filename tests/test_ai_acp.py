@@ -358,5 +358,50 @@ class HistoryPreambleTests(unittest.TestCase):
         self.assertNotIn("старое", text)
 
 
+class LiveFindingsTests(unittest.TestCase):
+    """Находки живой проверки с настоящим claude-agent-acp 0.114.0 (04.12.2026)."""
+
+    def test_local_bin_layout(self):
+        from mkga.ai.acp import agent_spec, resolve_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            modules = Path(tmp) / "node_modules"
+            package = modules / "@agentclientprotocol" / "claude-agent-acp"
+            (package / "dist").mkdir(parents=True)
+            (package / "dist" / "index.js").write_text("//", encoding="utf-8")
+            (package / "package.json").write_text('{"bin": {"claude-agent-acp": "dist/index.js"}}', encoding="utf-8")
+            (modules / ".bin").mkdir()
+            wrapper = modules / ".bin" / "claude-agent-acp.cmd"
+            wrapper.write_text("@echo off", encoding="utf-8")
+            found = {"claude-agent-acp": str(wrapper), "node": "node.exe"}
+            command = resolve_command(agent_spec("claude-code"), which=found.get)
+            self.assertEqual(command[0], "node.exe")
+            self.assertEqual(Path(command[1]), (package / "dist" / "index.js").resolve())
+
+    def test_manual_mode_preferred(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "mods" / "agent"))
+        from mkga_agent.acp_ui import prefer_manual
+
+        class Session:
+            def __init__(self, current):
+                self.modes = {"currentModeId": current,
+                              "availableModes": [{"id": "default", "name": "Manual"}, {"id": "auto", "name": "Auto"}]}
+                self.calls = []
+
+            def set_mode(self, mode):
+                self.calls.append(mode)
+
+        auto = Session("auto")
+        prefer_manual(auto)
+        self.assertEqual(auto.calls, ["default"])          # Claude Code стартует в «Auto»
+        manual = Session("default")
+        prefer_manual(manual)
+        self.assertEqual(manual.calls, [])
+        other = Session("auto")
+        other.modes["availableModes"] = [{"id": "read-only"}]   # у агента нет такого режима: не трогаем
+        prefer_manual(other)
+        self.assertEqual(other.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

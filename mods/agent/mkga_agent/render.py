@@ -201,16 +201,19 @@ class _Writable:
 class ActionCard:
     """Карточка с кнопками в переписке: решение принимается один раз."""
 
-    def __init__(self, frame, label):
+    def __init__(self, frame, label, on_press=None):
         self.frame = frame
         self.label = label
         self.buttons: list = []
         self.done = False
+        self.on_press = on_press
 
     def press(self, command, caption: str) -> None:
         if self.done:
             return
         self.finish(f"Выбрано: {caption}")
+        if self.on_press is not None:
+            self.on_press()          # человек ответил: дальше смотрим продолжение ответа
         command()
 
     def finish(self, note: str = "") -> None:
@@ -417,16 +420,28 @@ class TranscriptRenderer:
     def _at_bottom(self) -> bool:
         try:
             _first, last = self.text.yview()
-            return last >= 0.999
+            return last >= 0.98       # карточки-окна в переписке меняют высоту после раскладки: допуск
         except tk.TclError:
             return True
 
     def _follow(self, at_bottom: bool) -> None:
         if at_bottom:
+            self.scroll_to_end()
+
+    def scroll_to_end(self) -> None:
+        """Показать конец переписки; ещё раз после раскладки (высота карточек известна только тогда)."""
+        def see() -> None:
             try:
                 self.text.see("end")
+                self.text.yview_moveto(1.0)
             except tk.TclError:
                 pass
+        see()
+        try:
+            self.text.after_idle(see)
+            self.text.after(120, see)
+        except tk.TclError:
+            pass
 
     def _has_text(self) -> bool:
         try:
@@ -565,12 +580,20 @@ class TranscriptRenderer:
             self._card_labels.append(note_label)
         row = tk.Frame(frame, background=t.palette.surface)
         row.pack(fill="x", anchor="w", pady=(t.px(6), 0))
-        card = ActionCard(frame, label)
+        card = ActionCard(frame, label, on_press=self.scroll_to_end)
         from tkinter import ttk
+        # кнопки в строку, а что не влезает по ширине переписки — на следующую строку
+        limit = self._card_wrap() + t.px(20)
+        x, line = 0, 0
         for caption, command, primary in actions:
             button = ttk.Button(row, text=caption, style="Card.Primary.TButton" if primary else "Card.TButton",
                                 command=lambda fn=command, c=caption: card.press(fn, c))
-            button.pack(side="left", padx=(0, t.px(6)))
+            width = button.winfo_reqwidth() + t.px(6)
+            if x and x + width > limit:
+                x, line = 0, line + 1
+            button.grid(row=line, column=len([b for b in card.buttons if int(b.grid_info().get("row", 0)) == line]),
+                        sticky="w", padx=(0, t.px(6)), pady=(0, t.px(4)))
+            x += width
             card.buttons.append(button)
         with _Writable(self.text):
             self._ensure_newline()

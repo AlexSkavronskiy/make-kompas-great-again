@@ -274,7 +274,8 @@ class ConnectDialog(tk.Toplevel):
         if not adapter:
             self._set_row("login", False, "Проверить вход", None, None, busy=True)
         elif state == "ok":
-            self._set_row("login", True, note="Вход есть, всё готово.")
+            self._set_row("login", True, note="Агент запускается, всё готово. Если вход в подписку не выполнен, агент скажет "
+                                                 "об этом в первом ответе.")
         elif state == "checking":
             self._set_row("login", False, "Проверяю…", None, "Запускаю агента и проверяю вход…", busy=True,
                           checking=True)
@@ -318,6 +319,13 @@ class ConnectDialog(tk.Toplevel):
         self.say("Открылось чёрное окно установки, это 1–2 минуты. Когда в нём появится строка «added … packages», "
                  "закройте его: здесь появится галочка.")
 
+    def _command_kw(self, spec: acp.AgentSpec) -> dict:
+        """Запускать агента той же командой, что нашла проверка шагов (а не искать заново)."""
+        if self.session_factory is not acp.AcpSession:  # своя фабрика сама знает команду (тесты)
+            return {}
+        command = acp.resolve_command(spec, which=self.which)
+        return {"command": command} if command else {}
+
     def check_login(self) -> None:
         """Запустить агента в фоне и узнать, есть ли вход (без сообщений модели и без расхода подписки)."""
         spec = self.spec
@@ -332,7 +340,7 @@ class ConnectDialog(tk.Toplevel):
             try:
                 cwd = work_dir(spec)
                 cwd.mkdir(parents=True, exist_ok=True)      # служебная папка MKGA
-                session = factory(spec, cwd=cwd, mcp_servers=[], timeout=40.0)
+                session = factory(spec, cwd=cwd, mcp_servers=[], timeout=40.0, **self._command_kw(spec))
                 session.start()
                 self._queue.put((self._login_result, ("ok", "", [])))
             except acp.AcpError as exc:
@@ -376,7 +384,7 @@ class ConnectDialog(tk.Toplevel):
             self.say(spec.login)
             return
         method = methods[0]
-        session = self.session_factory(spec, cwd=work_dir(spec), mcp_servers=[])
+        session = self.session_factory(spec, cwd=work_dir(spec), mcp_servers=[], **self._command_kw(spec))
         command = session.login_command(method)
         if command is not None:
             env = dict(os.environ)

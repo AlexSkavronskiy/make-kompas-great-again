@@ -98,6 +98,8 @@ def resolve_command(spec: AgentSpec, *, which: Callable[[str], str | None] = shu
     - Ничего не нашёл -> None.
     """
     found = which(spec.bin)
+    if not found and which is shutil.which:
+        found = _npm_default(spec)
     if not found:
         return None
     path = Path(found)
@@ -132,11 +134,20 @@ def resolve_command(spec: AgentSpec, *, which: Callable[[str], str | None] = shu
     return [found]
 
 
+def _npm_default(spec: AgentSpec) -> str | None:
+    """Обёртка в папке глобальных пакетов npm по умолчанию (`%APPDATA%\\npm`), если её нет в PATH программы."""
+    if os.name != "nt" or not os.environ.get("APPDATA"):
+        return None
+    wrapper = Path(os.environ["APPDATA"]) / "npm" / (spec.bin + ".cmd")
+    return str(wrapper) if wrapper.is_file() else None
+
+
 def _npm_package_json(path: Path, package: str) -> Path | None:
     """package.json npm-пакета рядом с обёрткой (Windows) или в <prefix>/lib (Linux)."""
     candidates = (
-        path.parent / "node_modules" / package / "package.json",
-        path.parent.parent / "lib" / "node_modules" / package / "package.json",
+        path.parent / "node_modules" / package / "package.json",               # Windows: %APPDATA%\npm
+        path.parent.parent / "lib" / "node_modules" / package / "package.json",  # Linux: <prefix>/bin
+        path.parent.parent / package / "package.json",                         # node_modules/.bin (локально)
     )
     for candidate in candidates:
         if candidate.is_file():
