@@ -1,0 +1,53 @@
+{
+  "id": "bracket-sheet-60",
+  "category": "profiles",
+  "subcategory": "angles",
+  "number": "(для паза 10)",
+  "aliases": [],
+  "kind_name": "Уголок крепёжный",
+  "full_name": "Уголок крепёжный для профиля (из листа)",
+  "section": "other",
+  "shape": "angle_bracket",
+  "variants": {
+    "label": "Покрытие",
+    "values": [
+      {
+        "name": "цинк",
+        "color": "#B9C0C8",
+        "specularity": 0.45,
+        "shininess": 0.4
+      },
+      {
+        "name": "чёрный",
+        "color": "#25272B",
+        "specularity": 0.3,
+        "shininess": 0.3
+      }
+    ]
+  },
+  "hide_default_variant": true,
+  "material": {
+    "name": "Сталь (оцинкованная)",
+    "density": 7.85
+  },
+  "file_template": "{kind_name} {size}[ - {variant}]",
+  "title_template": "{full_name} {size}[, {variant}]",
+  "source": "СОБЕРИЗАВОД (soberizavod.ru), карточка товара C24 (https://soberizavod.ru/catalog/uglovye_soediniteli_seriya_60/ugolok_60kh60l_paz_10_c24/), чертёж PDF SNSS.60.064 на странице товара (только числа, файлы производителя в проект не включены).",
+  "verified": false,
+  "notes": "Одно отверстие в каждой полке на оси ширины, шаг hp не используется (принят равным 2·h0 условно, для формы). Внутренний радиус изгиба 4 мм выведен разностью: наружный R9 по чертежу минус толщина 5 мм; масса по чертежу 230 г. Скругления углов полок в плане не моделируются, поэтому масса чуть выше. Покрытие на странице товара не указано: варианты как у серии 20, условно.",
+  "sizes": {
+    "60x60L паз 10": {
+      "w": 56,
+      "a": 58,
+      "b": 58,
+      "t": 5,
+      "ri": 4,
+      "hd": 8.2,
+      "h0": 30,
+      "hp": 60,
+      "nx": 1,
+      "na": 1,
+      "nb": 1
+    }
+  }
+}

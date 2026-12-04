@@ -1,0 +1,44 @@
+{
+  "id": "lead-nut-t8-flange",
+  "category": "transmission",
+  "subcategory": "nuts",
+  "number": "Tr8x8 (P2)",
+  "aliases": [],
+  "kind_name": "Гайка",
+  "full_name": "Гайка ходовая фланцевая латунная",
+  "section": "other",
+  "shape": "lead_nut_flange",
+  "variants": {
+    "label": "Материал",
+    "values": [
+      {
+        "name": "латунь",
+        "color": "#B08D57",
+        "specularity": 0.5,
+        "shininess": 0.5,
+        "material": {
+          "name": "Латунь",
+          "density": 8.5
+        }
+      }
+    ]
+  },
+  "hide_default_variant": true,
+  "file_template": "{kind_name} {number}",
+  "title_template": "{full_name} {number}",
+  "source": "https://handsontec.com/dataspecs/linear%20motion/T8-Copper-Nut.pdf (Handson Technology, SKU MCH1178, стр. 2 «Mechanical Dimension»: чертёж и подписи). Подтверждено VXB: наружный диаметр 22, толщина 3,5, высота 15, отверстия 3,5, шаг отверстий 16. Только один типоразмер.",
+  "verified": false,
+  "notes": "Модель упрощена: тело вращения (фланец Dfl толщиной Tfl ниже плоскости XOZ, ступица Dhub высотой Hhub выше неё), сквозное отверстие d, n крепёжных отверстий dh на окружности Dbc через фланец. Витки трапецеидальной резьбы Tr8x8(P2) не строятся, показана только условная резьба на отверстии. Фаски и скругления не моделируются. Полная высота по чертежу Tfl + Hhub = 3,5 + 10 = 13,5 мм; в описании и на фото указано 15 мм, в модели принят чертёж, расхождение с фото не объяснено. d = 8 принят по каталогу как диаметр отверстия под резьбу Tr8. Плотность латуни 8,5 г/см³ принята условно (в черновике её нет).",
+  "sizes": {
+    "Tr8x8(P2)": {
+      "Dfl": 22,
+      "Tfl": 3.5,
+      "Dhub": 10.2,
+      "Hhub": 10,
+      "d": 8,
+      "Dbc": 16,
+      "dh": 3.5,
+      "n": 4
+    }
+  }
+}

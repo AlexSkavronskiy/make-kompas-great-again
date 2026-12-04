@@ -1,0 +1,159 @@
+{
+  "id": "samick-lm-bushing",
+  "category": "transmission",
+  "subcategory": "linear",
+  "number": "SAMICK LM",
+  "aliases": [
+    "LM..UU",
+    "LM..LUU"
+  ],
+  "kind_name": "Подшипник линейный",
+  "full_name": "Подшипник линейный",
+  "section": "other",
+  "shape": "linear_bushing",
+  "source": "SAMICK Linear Bushing, каталог No.1501E, стр. 62-63 (LM) и 64-65 (LM-L), https://aimsindustrial.com.au/cdn/shop/files/Samick-Closed-Linear-Bushing-LM-Asian-Standard-Catalogue-Cover-and-Pages-62-63.pdf (то же в https://slsbearings.com/uploads/pdf/Samick_Linear%20Bushing.pdf)",
+  "verified": false,
+  "notes": "Модель упрощена: гладкая трубка D x L с отверстием d. Шарики, сепаратор, уплотнения и канавки под стопорные кольца (размеры B, W, D1 в источнике) не моделируются. Типоразмеры UU и удлинённые LUU заданы отдельными строками со своей длиной L.",
+  "sizes": {
+    "LM5UU": {
+      "d": 5,
+      "D": 10,
+      "L": 15
+    },
+    "LM6UU": {
+      "d": 6,
+      "D": 12,
+      "L": 19
+    },
+    "LM8UU": {
+      "d": 8,
+      "D": 15,
+      "L": 24
+    },
+    "LM10UU": {
+      "d": 10,
+      "D": 19,
+      "L": 29
+    },
+    "LM12UU": {
+      "d": 12,
+      "D": 21,
+      "L": 30
+    },
+    "LM13UU": {
+      "d": 13,
+      "D": 23,
+      "L": 32
+    },
+    "LM16UU": {
+      "d": 16,
+      "D": 28,
+      "L": 37
+    },
+    "LM20UU": {
+      "d": 20,
+      "D": 32,
+      "L": 42
+    },
+    "LM25UU": {
+      "d": 25,
+      "D": 40,
+      "L": 59
+    },
+    "LM30UU": {
+      "d": 30,
+      "D": 45,
+      "L": 64
+    },
+    "LM35UU": {
+      "d": 35,
+      "D": 52,
+      "L": 70
+    },
+    "LM40UU": {
+      "d": 40,
+      "D": 60,
+      "L": 80
+    },
+    "LM50UU": {
+      "d": 50,
+      "D": 80,
+      "L": 100
+    },
+    "LM60UU": {
+      "d": 60,
+      "D": 90,
+      "L": 110
+    },
+    "LM80UU": {
+      "d": 80,
+      "D": 120,
+      "L": 140
+    },
+    "LM6LUU": {
+      "d": 6,
+      "D": 12,
+      "L": 35
+    },
+    "LM8LUU": {
+      "d": 8,
+      "D": 15,
+      "L": 45
+    },
+    "LM10LUU": {
+      "d": 10,
+      "D": 19,
+      "L": 55
+    },
+    "LM12LUU": {
+      "d": 12,
+      "D": 21,
+      "L": 57
+    },
+    "LM13LUU": {
+      "d": 13,
+      "D": 23,
+      "L": 61
+    },
+    "LM16LUU": {
+      "d": 16,
+      "D": 28,
+      "L": 70
+    },
+    "LM20LUU": {
+      "d": 20,
+      "D": 32,
+      "L": 80
+    },
+    "LM25LUU": {
+      "d": 25,
+      "D": 40,
+      "L": 112
+    },
+    "LM30LUU": {
+      "d": 30,
+      "D": 45,
+      "L": 123
+    },
+    "LM35LUU": {
+      "d": 35,
+      "D": 52,
+      "L": 135
+    },
+    "LM40LUU": {
+      "d": 40,
+      "D": 60,
+      "L": 154
+    },
+    "LM50LUU": {
+      "d": 50,
+      "D": 80,
+      "L": 192
+    },
+    "LM60LUU": {
+      "d": 60,
+      "D": 90,
+      "L": 211
+    }
+  }
+}

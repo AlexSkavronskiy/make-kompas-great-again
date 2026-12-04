@@ -1,0 +1,53 @@
+{
+  "id": "bracket-sheet-30",
+  "category": "profiles",
+  "subcategory": "angles",
+  "number": "(для паза 8)",
+  "aliases": [],
+  "kind_name": "Уголок крепёжный",
+  "full_name": "Уголок крепёжный для профиля (из листа)",
+  "section": "other",
+  "shape": "angle_bracket",
+  "variants": {
+    "label": "Покрытие",
+    "values": [
+      {
+        "name": "цинк",
+        "color": "#B9C0C8",
+        "specularity": 0.45,
+        "shininess": 0.4
+      },
+      {
+        "name": "чёрный",
+        "color": "#25272B",
+        "specularity": 0.3,
+        "shininess": 0.3
+      }
+    ]
+  },
+  "hide_default_variant": true,
+  "material": {
+    "name": "Сталь (оцинкованная)",
+    "density": 7.85
+  },
+  "file_template": "{kind_name} {size}[ - {variant}]",
+  "title_template": "{full_name} {size}[, {variant}]",
+  "source": "СОБЕРИЗАВОД (soberizavod.ru), карточка товара E13 (https://soberizavod.ru/catalog/uglovye_soediniteli_seriya_30/ugolok_30kh30l_e13/), чертёж PDF SNS.30.01.58 на странице товара (только числа, файлы производителя в проект не включены).",
+  "verified": false,
+  "notes": "Одно отверстие в каждой полке на оси ширины, шаг hp не используется (принят равным 2·h0 условно, для формы). Наружный радиус изгиба 7,6 мм, внутренний 3,6 мм по чертежу; масса по чертежу 37,7 г. Скругления углов полок в плане не моделируются, поэтому масса чуть выше. Покрытие на странице товара не указано: варианты как у серии 20, условно.",
+  "sizes": {
+    "30x30L паз 8": {
+      "w": 26,
+      "a": 28,
+      "b": 28,
+      "t": 4,
+      "ri": 3.6,
+      "hd": 6.2,
+      "h0": 15,
+      "hp": 30,
+      "nx": 1,
+      "na": 1,
+      "nb": 1
+    }
+  }
+}

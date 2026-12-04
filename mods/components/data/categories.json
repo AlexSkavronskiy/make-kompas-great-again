@@ -156,6 +156,32 @@
     ]
   },
   {
+    "id": "transmission",
+    "name": "Подшипники и передачи",
+    "subcategories": [
+      {
+        "id": "bearings",
+        "name": "Подшипники"
+      },
+      {
+        "id": "couplings",
+        "name": "Муфты"
+      },
+      {
+        "id": "supports",
+        "name": "Опоры валов"
+      },
+      {
+        "id": "nuts",
+        "name": "Гайки ходовые"
+      },
+      {
+        "id": "linear",
+        "name": "Линейные направляющие"
+      }
+    ]
+  },
+  {
     "id": "other",
     "name": "Прочее"
   }

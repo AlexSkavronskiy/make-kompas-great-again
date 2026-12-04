@@ -1,0 +1,53 @@
+{
+  "id": "bracket-sheet-40",
+  "category": "profiles",
+  "subcategory": "angles",
+  "number": "(для паза 10)",
+  "aliases": [],
+  "kind_name": "Уголок крепёжный",
+  "full_name": "Уголок крепёжный для профиля (из листа)",
+  "section": "other",
+  "shape": "angle_bracket",
+  "variants": {
+    "label": "Покрытие",
+    "values": [
+      {
+        "name": "цинк",
+        "color": "#B9C0C8",
+        "specularity": 0.45,
+        "shininess": 0.4
+      },
+      {
+        "name": "чёрный",
+        "color": "#25272B",
+        "specularity": 0.3,
+        "shininess": 0.3
+      }
+    ]
+  },
+  "hide_default_variant": true,
+  "material": {
+    "name": "Сталь (оцинкованная)",
+    "density": 7.85
+  },
+  "file_template": "{kind_name} {size}[ - {variant}]",
+  "title_template": "{full_name} {size}[, {variant}]",
+  "source": "СОБЕРИЗАВОД (soberizavod.ru), карточка товара E18 (https://soberizavod.ru/catalog/uglovye_soediniteli_seriya_40/ugolok_40kh40l_e18/), чертёж PDF SNS.40.01.58 на странице товара (только числа, файлы производителя в проект не включены).",
+  "verified": false,
+  "notes": "Одно отверстие в каждой полке на оси ширины, шаг hp не используется (принят равным 2·h0 условно, для формы). Внутренний радиус изгиба 4 мм по чертежу; масса по чертежу 90,8 г. Скругления углов полок в плане не моделируются, поэтому масса чуть выше. Покрытие на странице товара не указано: варианты как у серии 20, условно.",
+  "sizes": {
+    "40x40L паз 10": {
+      "w": 36,
+      "a": 38,
+      "b": 38,
+      "t": 5,
+      "ri": 4,
+      "hd": 8.2,
+      "h0": 20,
+      "hp": 40,
+      "nx": 1,
+      "na": 1,
+      "nb": 1
+    }
+  }
+}

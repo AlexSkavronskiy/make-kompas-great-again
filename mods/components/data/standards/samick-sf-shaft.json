@@ -1,0 +1,123 @@
+{
+  "id": "samick-sf-shaft",
+  "category": "transmission",
+  "subcategory": "linear",
+  "number": "SAMICK SF",
+  "aliases": [
+    "SF..",
+    "вал LM"
+  ],
+  "kind_name": "Вал линейный",
+  "full_name": "Вал линейный цилиндрический",
+  "section": "other",
+  "shape": "shaft_round",
+  "length_free": {
+    "min": 100,
+    "max": 3000,
+    "default": 1000,
+    "presets": [
+      100,
+      200,
+      300,
+      500,
+      1000,
+      2000,
+      3000
+    ]
+  },
+  "source": "SAMICK Linear Bushing, каталог No.1501E, стр. 261 (SF LM Shaft): диаметры и масса кг/м; длина 100-3000 мм, максимум по диаметру: 5-8 мм 500, 10-13 мм 2000, от 16 мм 3000. https://slsbearings.com/uploads/pdf/Samick_Linear%20Bushing.pdf",
+  "verified": false,
+  "notes": "Гладкий цилиндр диаметром d без фасок и резьбы. Длина свободная в пределах lmin..lmax строки (lmin 100 мм). Масса кг/м из источника служит только для сверки формулы объёма при плотности 7,85 г/см3, в модель и имя не входит.",
+  "sizes": {
+    "SF5": {
+      "d": 5,
+      "mass_kg_m": 0.16,
+      "lmin": 100,
+      "lmax": 500
+    },
+    "SF6": {
+      "d": 6,
+      "mass_kg_m": 0.22,
+      "lmin": 100,
+      "lmax": 500
+    },
+    "SF8": {
+      "d": 8,
+      "mass_kg_m": 0.39,
+      "lmin": 100,
+      "lmax": 500
+    },
+    "SF10": {
+      "d": 10,
+      "mass_kg_m": 0.62,
+      "lmin": 100,
+      "lmax": 2000
+    },
+    "SF12": {
+      "d": 12,
+      "mass_kg_m": 0.89,
+      "lmin": 100,
+      "lmax": 2000
+    },
+    "SF13": {
+      "d": 13,
+      "mass_kg_m": 1.04,
+      "lmin": 100,
+      "lmax": 2000
+    },
+    "SF16": {
+      "d": 16,
+      "mass_kg_m": 1.58,
+      "lmin": 100,
+      "lmax": 3000
+    },
+    "SF20": {
+      "d": 20,
+      "mass_kg_m": 2.46,
+      "lmin": 100,
+      "lmax": 3000
+    },
+    "SF25": {
+      "d": 25,
+      "mass_kg_m": 3.85,
+      "lmin": 100,
+      "lmax": 3000
+    },
+    "SF30": {
+      "d": 30,
+      "mass_kg_m": 5.55,
+      "lmin": 100,
+      "lmax": 3000
+    },
+    "SF35": {
+      "d": 35,
+      "mass_kg_m": 7.55,
+      "lmin": 100,
+      "lmax": 3000
+    },
+    "SF40": {
+      "d": 40,
+      "mass_kg_m": 9.86,
+      "lmin": 100,
+      "lmax": 3000
+    },
+    "SF50": {
+      "d": 50,
+      "mass_kg_m": 15.41,
+      "lmin": 100,
+      "lmax": 3000
+    },
+    "SF60": {
+      "d": 60,
+      "mass_kg_m": 22.18,
+      "lmin": 100,
+      "lmax": 3000
+    },
+    "SF80": {
+      "d": 80,
+      "mass_kg_m": 39.44,
+      "lmin": 100,
+      "lmax": 3000
+    }
+  }
+}
