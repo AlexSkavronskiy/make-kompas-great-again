@@ -334,6 +334,7 @@ def recipe_create(env: ToolEnv, arguments: dict) -> ToolResult:
         recipe = _parse_recipe(arguments.get("recipe"))
         folder = _target_dir(env, arguments.get("folder"))
         replace = bool(arguments.get("replace", False))
+        open_after = bool(arguments.get("open", True))
         stem = _stem(arguments.get("file_name") or _name_stem(recipe))
         m3d, recipe_json = folder / f"{stem}.m3d", folder / f"{stem}{RECIPE_SUFFIX}"
         canonical = to_text(recipe)          # канонический ИСХОДНЫЙ рецепт (выражения сохраняются)
@@ -407,17 +408,20 @@ def recipe_create(env: ToolEnv, arguments: dict) -> ToolResult:
     finally:
         _close(result)
 
+    opened, open_note = _open_in_kompas(kompas, m3d, open_after)
     text = "\n".join([
         f"Создана деталь «{name}»" + (" (замена существующих файлов)" if replace else "") + ":",
         f"  деталь: {m3d}",
         f"  рецепт: {recipe_json}",
         *_measure_text(preview),
+        *([open_note] if open_note else []),
         *([snapshot_note] if snapshot_note else []),
         f"Откат: хаб MKGA → «История изменений» или команда `mkga undo {session_id}`.",
     ])
     data = {
         "files": [str(m3d), str(recipe_json)],
         "session": session_id,
+        "opened": opened,
         "volume_mm3": preview.volume_mm3,
         "bbox_mm": list(preview.bbox_mm) if preview.bbox_mm is not None else None,
         "summary": preview.summary,
@@ -426,6 +430,21 @@ def recipe_create(env: ToolEnv, arguments: dict) -> ToolResult:
     result.log.update(decision="allowed",
                files=[str(m3d), str(recipe_json)], session=session_id)
     return result
+
+
+def _open_in_kompas(kompas, path: Path, wanted: bool) -> tuple[bool, str]:
+    """Открыть созданную деталь в КОМПАС видимым документом (новая вкладка).
+
+    Файл уже записан и сессия зафиксирована, поэтому ошибка открытия не отменяет создание: она только
+    сообщается. Уже открытый файл КОМПАС второй раз не открывает (API7 `Open` вернёт тот же документ).
+    """
+    if not wanted:
+        return False, ""
+    try:
+        kompas.open_document(path, visible=True)
+    except Exception as e:  # noqa: BLE001 - деталь создана, неудачное открытие только сообщаем
+        return False, f"Открыть в КОМПАС не удалось ({e}); файл создан, откройте его вручную."
+    return True, "Деталь открыта в КОМПАС."
 
 
 def _abort(result: BuildResult | None, session, created: list[Path]) -> None:
@@ -547,6 +566,7 @@ def part_create_from_standard(env: ToolEnv, arguments: dict) -> ToolResult:
         return error_result(_unknown_standard(standard_id, catalog))
     builder = components.builder_module
     overwrite = bool(arguments.get("replace", False))
+    open_after = bool(arguments.get("open", True))
     try:
         folder = _target_dir(env, arguments.get("folder"))
         _check_dir(folder)
@@ -609,6 +629,7 @@ def part_create_from_standard(env: ToolEnv, arguments: dict) -> ToolResult:
         raise
     sessions = [info for info in store.sessions() if info.id not in before]
     session_id = sessions[0].id if sessions else ""
+    opened, open_note = _open_in_kompas(kompas, built.path, open_after)
 
     mass = preview.summary.get("mass_g")
     details = [f"стандарт: {std.number}", f"типоразмер: {_size_text(req.size)}"]
@@ -629,12 +650,15 @@ def part_create_from_standard(env: ToolEnv, arguments: dict) -> ToolResult:
     if preview.bbox_mm is not None:
         lines.append(f"Габарит (x1, y1, z1, x2, y2, z2): {_bbox(preview.bbox_mm)} мм")
     lines.append(f"Построение: {preview.seconds:.1f} с")
+    if open_note:
+        lines.append(open_note)
     if snapshot_note:
         lines.append(snapshot_note)
     lines.append(f"Откат: хаб MKGA → «История изменений» или команда `mkga undo {session_id}`.")
     data = {
         "files": [str(built.path)],
         "session": session_id,
+        "opened": opened,
         "standard": std.id,
         "volume_mm3": built.volume_mm3,
         "expected_mm3": built.expected_mm3,
@@ -718,6 +742,11 @@ TOOLS: list[Tool] = [
                     "description": "Заменить уже существующий файл (прежний останется в журнале откатов). "
                                    "По умолчанию false: файл не заменяется.",
                 },
+                "open": {
+                    "type": "boolean",
+                    "description": "Открыть созданную деталь в КОМПАС новой вкладкой (по умолчанию true). "
+                                   "false: только записать файл.",
+                },
             },
             "required": ["standard_id", "size"],
             "additionalProperties": False,
@@ -728,8 +757,8 @@ TOOLS: list[Tool] = [
     Tool(
         name="recipe_create",
         description="Создать деталь по рецепту: построить, показать человеку окно подтверждения и после "
-                    "«Разрешить» записать .m3d и .mkga.json одной сессией отката. По умолчанию файлы "
-                    "создаются в папке MKGA-AI; существующие заменяются только с replace=true.",
+                    "«Разрешить» записать .m3d и .mkga.json одной сессией отката и открыть деталь в КОМПАС. "
+                    "По умолчанию файлы создаются в папке MKGA-AI; существующие заменяются только с replace=true.",
         input_schema={
             "type": "object",
             "properties": {
@@ -750,6 +779,11 @@ TOOLS: list[Tool] = [
                     "type": "boolean",
                     "description": "Заменить уже существующие файлы (прежние останутся в журнале откатов). "
                                    "По умолчанию false: файлы не заменяются.",
+                },
+                "open": {
+                    "type": "boolean",
+                    "description": "Открыть созданную деталь в КОМПАС новой вкладкой (по умолчанию true). "
+                                   "false: только записать файл.",
                 },
             },
             "required": ["recipe"],

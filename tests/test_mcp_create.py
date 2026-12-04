@@ -159,9 +159,9 @@ class CreateToolsTests(unittest.TestCase):
         recipe.update(changes)
         return recipe
 
-    def assert_no_trace(self) -> None:
-        """Ни открытых документов, ни временных папок после вызова."""
-        self.assertEqual(self.documents(), 0)
+    def assert_no_trace(self, opened: int = 0) -> None:
+        """Ни лишних открытых документов (кроме открытой для человека готовой детали), ни временных папок."""
+        self.assertEqual(self.documents(), opened)
         self.assertEqual(self.kompas._created, [])
         leftovers = list((self.work / "tmp").iterdir()) if (self.work / "tmp").exists() else []
         self.assertEqual(leftovers, [])
@@ -348,7 +348,9 @@ class CreateToolsTests(unittest.TestCase):
         self.assertAlmostEqual(data["volume_mm3"], VOLUME, places=6)
         self.assertIn(str(m3d), result.text())
         self.assertEqual(image_of(result)[:8], b"\x89PNG\r\n\x1a\n")
-        self.assert_no_trace()
+        self.assertTrue(data["opened"])
+        self.assertIn("открыта в КОМПАС", result.text())
+        self.assert_no_trace(opened=1)             # готовая деталь открыта для человека, черновиков нет
 
         sessions = self.store.sessions()
         self.assertEqual(len(sessions), 1)
@@ -469,6 +471,13 @@ class CreateToolsTests(unittest.TestCase):
         self.assertEqual([s.status for s in sessions], ["rolled_back"])
         self.assert_no_trace()
 
+    def test_open_false_only_writes(self):
+        self.out.mkdir()
+        result = self.call("recipe_create", {"recipe": SAMPLE_TEXT, "file_name": "Втулка", "open": False})
+        self.assertFalse(result.is_error, result.text())
+        self.assertFalse(data_of(result)["opened"])
+        self.assert_no_trace()
+
     def test_handlers_work_when_called_directly(self):
         preview = recipe_preview(self.env, {"recipe": SAMPLE_TEXT})
         self.assertFalse(preview.is_error, preview.text())
@@ -493,7 +502,8 @@ class CreateToolsTests(unittest.TestCase):
         self.assertGreater(data["mass_g"], 0)
         self.assertEqual(image_of(result)[:8], b"\x89PNG\r\n\x1a\n")
         self.assertIn(path.name, result.text())
-        self.assert_no_trace()
+        self.assertTrue(data["opened"])
+        self.assert_no_trace(opened=1)
 
         sessions = self.store.sessions()
         self.assertEqual([s.status for s in sessions], ["committed"])
