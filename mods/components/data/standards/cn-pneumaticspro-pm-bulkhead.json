@@ -1,0 +1,68 @@
+{
+  "id": "cn-pneumaticspro-pm-bulkhead",
+  "category": "pneumatics",
+  "subcategory": "bulkhead",
+  "number": "Pneumatics-Pro PM",
+  "aliases": [],
+  "kind_name": "Соединитель",
+  "full_name": "Фитинг цанговый проходной с наружной резьбой",
+  "section": "other",
+  "shape": "fit_bulkhead",
+  "classes": [],
+  "source": "Pneumatics-Pro (Canada, reseller of Chinese-made \"blue\" push-in fittings) catalogue \"Push to connect (Push-in) Fittings\", https://ik.imagekit.io/pneumaticspro/Pneumatics-pro/PDF/Push%20to%20connect%20(Push-in)%20Fittings.pdf, PDF page 22 (catalogue p. 37; table mislabelled \"Diff.Diam Union Tee\" in source). Typed from page image.",
+  "verified": false,
+  "variants": {
+    "label": "Цвет",
+    "values": [
+      {
+        "name": "синий",
+        "color": "#00ADEF",
+        "specularity": 0.3,
+        "shininess": 0.4
+      }
+    ]
+  },
+  "notes": "D = H — условно: каталог даёт только размер под ключ гайки H, диаметр корпуса у торцов не указан, поэтому принят равным H. L = B (общая длина), tl = E (длина резьбовой части между гайками по черновику; в черновике отмечено «проверить по чертежу»), T — наружный диаметр метрической резьбы R (M12x1 → 12, M14x1 → 14, M16x1 → 16, M20x1 → 20, M22x1 → 22). ins = round(0,3·L, 1) — условная глубина гнезда, в каталоге её нет; выбрана так, чтобы гнёзда не встречались (форма требует ins < L/2). Гайки, шайбы и уплотнения не моделируются; резьба только условным изображением на среднем цилиндре. Упрощения контракта: цанга, кольцо, уплотнения, фаски и скругления не строятся; резьба только условным изображением.",
+  "sizes": {
+    "4 M12x1": {
+      "t": 4.0,
+      "D": 14.0,
+      "ins": 9.0,
+      "L": 30.0,
+      "T": 12.0,
+      "tl": 8.0
+    },
+    "6 M14x1": {
+      "t": 6.0,
+      "D": 17.0,
+      "ins": 9.9,
+      "L": 33.0,
+      "T": 14.0,
+      "tl": 10.0
+    },
+    "8 M16x1": {
+      "t": 8.0,
+      "D": 19.0,
+      "ins": 11.0,
+      "L": 36.8,
+      "T": 16.0,
+      "tl": 12.0
+    },
+    "10 M20x1": {
+      "t": 10.0,
+      "D": 24.0,
+      "ins": 13.3,
+      "L": 44.5,
+      "T": 20.0,
+      "tl": 15.0
+    },
+    "12 M22x1": {
+      "t": 12.0,
+      "D": 27.0,
+      "ins": 13.8,
+      "L": 46.0,
+      "T": 22.0,
+      "tl": 16.0
+    }
+  }
+}

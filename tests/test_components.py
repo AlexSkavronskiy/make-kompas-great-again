@@ -408,6 +408,31 @@ class BuilderTests(unittest.TestCase):
             with self.assertRaises(BuildError):
                 plan(req)
 
+    def test_overrides_change_dims_names_and_volume_but_not_the_table(self):
+        # C05: свой размер поверх таблицы: пометка в имени, предупреждение, объём по своим размерам, таблица не меняется
+        from mkga_components.builder import NONSTANDARD_MARK, create_part, editable_keys, plan
+        std = self.c.standards["din-912"]
+        self.assertEqual(editable_keys(std, "M8"), ["d", "P", "dk", "k", "s", "t", "b"])
+        p = plan(self.request(overrides={"dk": 14}))
+        self.assertTrue(p.title.endswith(NONSTANDARD_MARK) and p.file_stem.endswith(NONSTANDARD_MARK))
+        self.assertEqual(p.dims["dk"], 14.0)
+        self.assertTrue(any("dk = 14 мм (по таблице 13)" in n for n in p.nonstandard))
+        self.assertEqual(std.dims("M8")["dk"], 13)                          # таблица не изменилась
+        unmarked = plan(self.request(overrides={"dk": 14}, mark_nonstandard=False))
+        self.assertEqual(unmarked.title, plan(self.request()).title)
+        same = plan(self.request(overrides={"dk": 13}))                        # равное таблице не считается правкой
+        self.assertEqual((same.nonstandard, same.title), ((), plan(self.request()).title))
+        r = create_part(self.ctx, self.request(overrides={"dk": 14}))
+        self.assertAlmostEqual(r.expected_mm3, std.shape_obj.volume(p.dims, 25))
+        self.assertNotAlmostEqual(r.expected_mm3, std.shape_obj.volume(std.dims("M8"), 25))
+
+    def test_overrides_reject_unknown_keys_bad_values_and_impossible_sets(self):
+        from mkga_components.builder import BuildError, plan
+        for overrides in ({"lmin": 5}, {"zz": 1}, {"dk": 0}, {"dk": -3}, {"dk": float("nan")}, {"dk": True},
+                          {"dk": 5}):                                         # dk = 5 мм: шестигранник не помещается
+            with self.subTest(overrides=overrides), self.assertRaises(BuildError):
+                plan(self.request(overrides=overrides))
+
     def test_washer_ignores_a_length(self):
         from mkga_components.builder import plan
         self.assertEqual(plan(self.request("din-125-a", "M8", 99)).file_stem, "Шайба DIN 125 A - M8")
@@ -593,6 +618,48 @@ class WindowTests(unittest.TestCase):
         for _ in range(n):
             self.win.root.update()
             time.sleep(0.01)
+
+    def test_dimension_block_edits_redraws_marks_and_resets(self):
+        # C05: блок «Размеры» свёрнут, правка dk меняет расшифровку, имя и запрос; смена типоразмера сбрасывает правки
+        from mkga_components.builder import NONSTANDARD_MARK
+        w = self.win
+        w._select_standard("din-912")
+        w.size_var.set("M8")
+        w._on_size_changed()
+        self.assertFalse(w.dims_frame.winfo_ismapped())
+        w._toggle_dims()
+        self.pump(3)
+        self.assertTrue(w.dims_frame.winfo_ismapped())
+        self.assertEqual(list(w._dim_vars), ["d", "P", "dk", "k", "s", "t", "b"])
+        self.assertEqual(w._dim_vars["dk"].get(), "13")
+        w._dim_vars["dk"].set("14,5")
+        w._on_dim_edited()
+        self.assertEqual(w._request().overrides, {"dk": 14.5})
+        self.assertTrue(w.title_var.get().endswith(NONSTANDARD_MARK))
+        self.assertIn("изменено: 1", w.dims_btn.cget("text"))
+        legend = [c.cget("text") for c in w.legend_frame.winfo_children()]
+        self.assertIn("dk = 14,5", " | ".join(legend).replace(".", ","))
+        self.assertEqual(w.dims_error_var.get(), "")
+        w.mark_var.set(False)
+        w._on_dim_edited()
+        self.assertFalse(w.title_var.get().endswith(NONSTANDARD_MARK))
+        w._dim_vars["dk"].set("5")                                    # шестигранник не помещается: ошибка у полей
+        w._on_dim_edited()
+        self.assertIn("не помещается", w.dims_error_var.get())
+        w._dim_vars["dk"].set("абв")
+        w._on_dim_edited()
+        self.assertIn("dk", w.dims_error_var.get())
+        from mkga_components.builder import BuildError
+        with self.assertRaises(BuildError):
+            w._request()
+        w._reset_dim("dk")
+        self.assertEqual((w._request().overrides, w.dims_error_var.get()), (None, ""))
+        w._dim_vars["k"].set("9")
+        w._on_dim_edited()
+        w.size_var.set("M10")
+        w._on_size_changed()
+        self.assertIsNone(w._request().overrides)                    # другой типоразмер: правки сброшены
+        self.assertEqual(w._dim_vars["dk"].get(), "16")
 
     def test_min_size_always_fits_the_content_for_every_standard(self):
         # Регресс: минимум окна был меньше содержимого, при уменьшении карточки обрезались («Наименование», расшифровка).
@@ -1002,6 +1069,25 @@ class SmallScreenTests(unittest.TestCase):
                 from mkga.ui.bench import find_clipped_widgets       # общий детектор обрезания (T05)
                 self.assertEqual(find_clipped_widgets(win.root), [], screen)
                 win.close()
+
+    def test_open_dimension_block_fits_the_small_screen(self):
+        # C05: раскрытый блок «Размеры» у самых длинных форм не обрезается на 1366x768
+        win = self.open_window("1366x768@100")
+        win._toggle_dims()
+        for std_id in ("flange-button" if "flange-button" in win.catalog.standards else "iso-7380-2", "din-912", "din-933"):
+            if std_id not in win.catalog.standards:
+                continue
+            win._select_standard(std_id)
+            win.fit_min_size()
+            for _ in range(5):
+                win.root.update()
+            from mkga.ui.bench import find_clipped_widgets
+            if not win.scrolling:                          # T04: помещается целиком или прокручивается, но не обрезается
+                self.assertEqual(find_clipped_widgets(win.root), [], std_id)
+            else:
+                region = [int(float(x)) for x in str(win._scroll["canvas"].cget("scrollregion")).split()]
+                self.assertGreaterEqual(region[3], win.page.winfo_reqheight(), std_id)
+        win.close()
 
     def test_scrolls_instead_of_clipping_when_the_screen_is_too_small(self):
         win = self.open_window("1024x768@100")

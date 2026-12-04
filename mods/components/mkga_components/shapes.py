@@ -1414,3 +1414,25 @@ SHAPES: dict[str, Shape] = {
     "tslot_profile": Shape("tslot_profile", "Алюминиевый профиль с T-пазами (сечение и длина)",
                            _ps.REQUIRED, True, "", _tslot_check, _tslot_volume, _tslot_build),
 }
+
+
+# --- формы в отдельных модулях (C04): каждый модуль даёт SHAPES, DRAWERS, LEGENDS (mkga_components/shape_contract.md) ----
+EXTRA_MODULES = ("shape_stud", "shape_taper_pin", "shape_spring_pin", "shape_flange", "shape_tab_washer", "shape_carriage", "shape_wing_nut", "shape_eye_bolt", "shape_fit_straight", "shape_fit_branch")
+
+
+def _load_extra() -> None:
+    """Подключить формы и их чертежи из модулей EXTRA_MODULES (порядок импорта любой: модули могут импортировать
+    drawing сразу, drawing в конце импортирует shapes, а регистрация чертежей идёт здесь, когда модули уже загружены)."""
+    import importlib
+    from . import drawing
+    for name in EXTRA_MODULES:
+        module = importlib.import_module(f"{__package__}.{name}")
+        for shape_id, shape in module.SHAPES.items():
+            if shape_id in SHAPES:
+                raise RuntimeError(f"форма {shape_id} из {name} уже есть")
+            SHAPES[shape_id] = shape
+        drawing.DRAWERS.update(module.DRAWERS)
+        drawing.LEGENDS.update(module.LEGENDS)
+
+
+_load_extra()

@@ -1,0 +1,98 @@
+{
+  "id": "cn-pneumaticspro-pu-union",
+  "category": "pneumatics",
+  "subcategory": "union",
+  "number": "Pneumatics-Pro PU",
+  "aliases": [
+    "PG"
+  ],
+  "kind_name": "Соединитель",
+  "full_name": "Фитинг цанговый прямой соединитель",
+  "section": "other",
+  "shape": "fit_union_straight",
+  "classes": [],
+  "source": "Pneumatics-Pro (Canada, reseller of Chinese-made \"blue\" push-in fittings) catalogue \"Push to connect (Push-in) Fittings\", https://ik.imagekit.io/pneumaticspro/Pneumatics-pro/PDF/Push%20to%20connect%20(Push-in)%20Fittings.pdf, PDF page 19 (PU, catalogue p. 31) and PDF page 20 (PG, catalogue p. 33). Typed from page images.",
+  "verified": false,
+  "variants": {
+    "label": "Цвет",
+    "values": [
+      {
+        "name": "синий",
+        "color": "#00ADEF",
+        "specularity": 0.3,
+        "shininess": 0.4
+      }
+    ]
+  },
+  "notes": "D = P (диаметр корпуса), L = B (общая длина), ins = round(0,3·L, 1) — условная глубина гнезда с каждого торца, в каталоге её нет; 0,3·L (а не 0,6·L) выбрано, чтобы два гнезда не встречались (форма требует 2·ins < L). Для PG: t2 — вторая трубка, ins2 = ins; корпус упрощён до одного цилиндра D = P (P в каталоге дан со стороны D1, диаметр второго конца не указан). Упрощения контракта: цанга, кольцо, уплотнения, фаски и скругления не строятся; резьба только условным изображением.",
+  "sizes": {
+    "4": {
+      "t": 4.0,
+      "D": 11.0,
+      "ins": 9.8,
+      "L": 32.5
+    },
+    "6": {
+      "t": 6.0,
+      "D": 13.4,
+      "ins": 10.5,
+      "L": 35.0
+    },
+    "8": {
+      "t": 8.0,
+      "D": 15.0,
+      "ins": 11.7,
+      "L": 39.0
+    },
+    "10": {
+      "t": 10.0,
+      "D": 18.8,
+      "ins": 14.1,
+      "L": 47.0
+    },
+    "12": {
+      "t": 12.0,
+      "D": 21.0,
+      "ins": 14.5,
+      "L": 48.5
+    },
+    "16": {
+      "t": 16.0,
+      "D": 26.0,
+      "ins": 16.8,
+      "L": 56.0
+    },
+    "6-4": {
+      "t": 6.0,
+      "D": 13.4,
+      "ins": 10.5,
+      "L": 35.0,
+      "t2": 4.0,
+      "ins2": 10.5
+    },
+    "8-6": {
+      "t": 8.0,
+      "D": 15.0,
+      "ins": 11.5,
+      "L": 38.5,
+      "t2": 6.0,
+      "ins2": 11.5
+    },
+    "10-8": {
+      "t": 10.0,
+      "D": 18.8,
+      "ins": 13.9,
+      "L": 46.5,
+      "t2": 8.0,
+      "ins2": 13.9
+    },
+    "12-10": {
+      "t": 12.0,
+      "D": 21.0,
+      "ins": 14.4,
+      "L": 48.0,
+      "t2": 10.0,
+      "ins2": 14.4
+    }
+  }
+}

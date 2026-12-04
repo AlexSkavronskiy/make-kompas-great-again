@@ -1085,3 +1085,8 @@ def render_tk(canvas, drawing: Drawing, palette, font, width: int, height: int, 
             canvas.create_polygon([c for x, y in pts for c in (sx(x), sy(y))], fill=palette.accent, outline="")
         elif isinstance(pr, Text):
             canvas.create_text(sx(pr.x), sy(pr.y), text=pr.text, anchor=pr.anchor, fill=palette.accent, font=font)
+
+
+# --- чертежи форм из отдельных модулей (C04): их регистрирует shapes._load_extra; импорт shapes здесь, чтобы чертежи были
+# и тогда, когда первым импортирован drawing ------------------------------------------------------------------------
+from . import shapes as _shapes  # noqa: E402,F401

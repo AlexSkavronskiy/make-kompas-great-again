@@ -102,6 +102,18 @@ class LiveComponentsTests(unittest.TestCase):
         self.assertEqual(r.title, "Винт с цилиндрической головкой и шестигранным углублением под ключ DIN 912 - M8 x 25")
         self.check_saved(r, object_type="Стандартное изделие", threads=1)
 
+    def test_din912_m8_with_own_head_diameter(self):
+        # C05: свой размер dk = 14 вместо 13 по таблице: деталь строится, объём совпал с расчётом по своим размерам
+        from mkga_components.builder import NONSTANDARD_MARK, Request, create_part, plan
+        std = self.catalog.standards["din-912"]
+        req = Request(std, "M8", 25, self.folder, open_after=False, overrides={"dk": 14})
+        r = create_part(self.ctx, req)
+        dims = plan(req).dims
+        self.assertEqual(dims["dk"], 14.0)
+        self.assertAlmostEqual(r.expected_mm3, std.shape_obj.volume(dims, 25))
+        self.assertAlmostEqual(r.volume_mm3, r.expected_mm3, delta=r.expected_mm3 * 1e-6)
+        self.assertTrue(r.title.endswith(NONSTANDARD_MARK))
+
     def test_din912_m8x60_partial_thread_from_the_tip(self):
         from mkga.core.model3d import Part
         r = self.create("din-912", "M8", 60)

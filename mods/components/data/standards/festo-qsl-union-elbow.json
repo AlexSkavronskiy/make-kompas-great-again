@@ -1,0 +1,64 @@
+{
+  "id": "festo-qsl-union-elbow",
+  "category": "pneumatics",
+  "subcategory": "elbow",
+  "number": "Festo QSL",
+  "aliases": [],
+  "kind_name": "Угольник",
+  "full_name": "Фитинг цанговый угловой соединитель",
+  "section": "other",
+  "shape": "fit_elbow_union",
+  "classes": [],
+  "source": "Festo datasheet \"Push-in fittings QS, standard\" (2024/10), https://ftp.festo.com/public/PNEUMATIC/SOFTWARE_SERVICE/Documentation/2024/EN/QS_EN.PDF, PDF page 35. Parsed from text layer, drawing checked on page image.",
+  "verified": false,
+  "variants": {
+    "label": "Цвет",
+    "values": [
+      {
+        "name": "чёрный",
+        "color": "#2B2B2B",
+        "specularity": 0.3,
+        "shininess": 0.4
+      }
+    ]
+  },
+  "notes": "L = H1 каталога (от оси одного плеча до торца другого). ins = 0,25·L — условная глубина гнезда, в каталоге её нет; форма дополнительно ограничивает гнездо так, чтобы гнёзда не встречались. D = D5 (диаметр корпуса/цанги). Проушина и отверстие D6, а также H2 не моделируются. Упрощения: цанга, кольцо, уплотнения, фаски и скругления не строятся.",
+  "sizes": {
+    "4": {
+      "t": 4.0,
+      "D": 10.0,
+      "ins": 4.2,
+      "L": 16.9
+    },
+    "6": {
+      "t": 6.0,
+      "D": 12.5,
+      "ins": 5.0,
+      "L": 20.1
+    },
+    "8": {
+      "t": 8.0,
+      "D": 15.0,
+      "ins": 5.6,
+      "L": 22.4
+    },
+    "10": {
+      "t": 10.0,
+      "D": 17.5,
+      "ins": 6.6,
+      "L": 26.2
+    },
+    "12": {
+      "t": 12.0,
+      "D": 21.0,
+      "ins": 7.4,
+      "L": 29.4
+    },
+    "16": {
+      "t": 16.0,
+      "D": 25.0,
+      "ins": 8.3,
+      "L": 33.1
+    }
+  }
+}

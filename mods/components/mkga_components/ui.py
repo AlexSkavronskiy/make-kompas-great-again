@@ -18,8 +18,9 @@ from mkga.ui.base import WindowBase
 from mkga.ui.theme import LIGHT, Palette, screen_size
 
 from . import drawing
-from .builder import BuildError, Request, create_part, plan
+from .builder import NONSTANDARD_MARK, BuildError, Request, apply_overrides, create_part, editable_keys, plan
 from .catalog import Catalog, Standard, fmt_number, load_catalog, safe_filename, size_display
+from .shapes import ShapeError
 
 NO_CLASS = "не указывать"
 
@@ -61,6 +62,14 @@ class ComponentsWindow(WindowBase):
         self.file_note_var = tk.StringVar()
         self._file_auto = self._title_auto = ""      # что подставлено автоматически
         self._manual_file = self._manual_title = False   # пользователь правил имя вручную
+        # Свои значения отдельных размеров (C05): поля блока «Размеры», значения таблицы, для какого (стандарт, типоразмер)
+        self.dims_open = False
+        self._dim_vars: dict[str, tk.StringVar] = {}
+        self._dim_labels: dict[str, ttk.Label] = {}
+        self._dim_table: dict[str, float] = {}
+        self._dims_for: tuple[str, str] | None = None
+        self.mark_var = tk.BooleanVar(value=True)
+        self.dims_error_var = tk.StringVar()
         self._build()
         self._fill_tree()
         for problem in catalog.problems:
@@ -162,7 +171,11 @@ class ComponentsWindow(WindowBase):
         names = ttk.Button(head_buttons, text="Свои имена…", style="Card.Ghost.TButton", command=self._edit_names)
         names.pack(side="left", padx=(t.px(4), 0))
         self._buttons += [self.fav_btn, info, names]
-        card.rowconfigure(10, weight=1)
+        self.dims_frame = ttk.Frame(card, style="CardInner.TFrame", padding=0)
+        self.dims_frame.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(t.pad_small, 0))
+        self.dims_frame.columnconfigure(1, weight=1)
+        self.dims_frame.grid_remove()                     # свёрнут по умолчанию
+        card.rowconfigure(11, weight=1)
         return card
 
     def _combo(self, card, row: int, col: int, text: str, var: tk.StringVar, span: int = 1):
@@ -183,6 +196,11 @@ class ComponentsWindow(WindowBase):
         top.grid(row=0, column=0, sticky="ew")
         top.columnconfigure(0, weight=1)
         ttk.Label(top, text="Чертёж", style="Card.Heading.TLabel").grid(row=0, column=0, sticky="w")
+        # «Размеры»: свои значения размеров (блок раскрывается в карточке параметров); в заголовке чертежа, чтобы не
+        # добавлять строку в карточку параметров (на 1366x768 окно иначе не помещается без прокрутки)
+        self.dims_btn = ttk.Button(top, text="Размеры ▸", style="Card.Ghost.TButton", command=self._toggle_dims)
+        self.dims_btn.grid(row=0, column=1, sticky="e")
+        self._buttons.append(self.dims_btn)
         self.views_hint = ttk.Label(top, style="Card.Small.Muted.TLabel")
         self.views_hint.grid(row=1, column=0, columnspan=2, sticky="w")
         self.canvas = tk.Canvas(card, background=self.theme.palette.surface, highlightthickness=0, borderwidth=0,
@@ -387,6 +405,115 @@ class ComponentsWindow(WindowBase):
         self._on_size_changed()
         self.fit_min_size()        # у разных стандартов разная высота расшифровки: окно не должно обрезать карточки
 
+    # --- свои размеры (блок «Размеры») ---------------------------------------------------------------------------
+    def _toggle_dims(self) -> None:
+        self.dims_open = not self.dims_open
+        if self.dims_open:
+            self.dims_frame.grid()
+        else:
+            self.dims_frame.grid_remove()
+        self._update_dims_button()
+        self.fit_min_size()
+
+    def _update_dims_button(self) -> None:
+        changed = len(self._dim_changes())
+        mark = f" (изменено: {changed})" if changed else ""
+        self.dims_btn.configure(text=f"Размеры{mark} {'▾' if self.dims_open else '▸'}")
+
+    def _rebuild_dim_fields(self, std: Standard, size: str) -> None:
+        """Поля размеров для типоразмера со значениями таблицы (правки прежнего типоразмера сбрасываются)."""
+        t = self.theme
+        for child in self.dims_frame.winfo_children():
+            child.destroy()
+        self._dim_vars.clear()
+        self._dim_labels.clear()
+        self._dims_for = (std.id, size)
+        self.dims_error_var.set("")
+        dims = std.dims(size)
+        keys = editable_keys(std, size)
+        self._dim_table = {k: float(dims[k]) for k in keys}
+        meanings = {key: meaning for _l, meaning, key in drawing.LEGENDS.get(std.shape, []) if key}
+        if not keys:
+            ttk.Label(self.dims_frame, text="У этой детали размеры не правятся", style="Card.Small.Muted.TLabel"
+                      ).grid(row=0, column=0, columnspan=3, sticky="w")
+        for row, key in enumerate(keys):
+            label = ttk.Label(self.dims_frame, text=key, style="Card.TLabel", width=4)
+            label.grid(row=row, column=0, sticky="w", padx=(0, t.px(4)))
+            ttk.Label(self.dims_frame, text=meanings.get(key, ""), style="Card.Small.Muted.TLabel").grid(
+                row=row, column=1, sticky="w", padx=(0, t.pad_small))
+            var = tk.StringVar(value=fmt_number(dims[key]))
+            entry = ttk.Entry(self.dims_frame, textvariable=var, style="Card.TEntry", width=8)
+            entry.grid(row=row, column=2, sticky="e", pady=(0, t.px(2)))
+            entry.bind("<KeyRelease>", lambda e: self._on_dim_edited())
+            reset = ttk.Button(self.dims_frame, text="↺", style="Card.Ghost.TButton", width=2, takefocus=False,
+                               command=lambda k=key: self._reset_dim(k))
+            reset.grid(row=row, column=3, sticky="e", padx=(t.px(2), 0))
+            self._dim_vars[key] = var
+            self._dim_labels[key] = label
+        n = len(keys)
+        if keys:
+            bottom = ttk.Frame(self.dims_frame, style="CardInner.TFrame", padding=0)
+            bottom.grid(row=n, column=0, columnspan=4, sticky="ew", pady=(t.px(4), 0))
+            ttk.Checkbutton(bottom, text="Пометка «нестандартный размер» в имени", variable=self.mark_var,
+                            style="Card.TCheckbutton", command=self._on_dim_edited).pack(side="left")
+            ttk.Button(bottom, text="Сбросить", style="Card.Ghost.TButton", command=self._reset_all_dims
+                       ).pack(side="right")
+            ttk.Label(self.dims_frame, textvariable=self.dims_error_var, style="Card.Small.TLabel",
+                      foreground=t.palette.error, wraplength=t.px(320), justify="left"
+                      ).grid(row=n + 1, column=0, columnspan=4, sticky="w")
+        self._update_dims_button()
+
+    def _dim_values(self) -> tuple[dict[str, float], list[str]]:
+        """Свои значения, отличающиеся от таблицы, и ошибки ввода (не число)."""
+        out: dict[str, float] = {}
+        bad: list[str] = []
+        for key, var in self._dim_vars.items():
+            text = var.get().strip().replace(",", ".")
+            try:
+                value = float(text)
+            except ValueError:
+                bad.append(key)
+                continue
+            if abs(value - self._dim_table[key]) > 1e-9:
+                out[key] = value
+        return out, bad
+
+    def _dim_changes(self) -> dict[str, float]:
+        return self._dim_values()[0]
+
+    def _reset_dim(self, key: str) -> None:
+        if key in self._dim_vars:
+            self._dim_vars[key].set(fmt_number(self._dim_table[key]))
+            self._on_dim_edited()
+
+    def _reset_all_dims(self) -> None:
+        for key in self._dim_vars:
+            self._dim_vars[key].set(fmt_number(self._dim_table[key]))
+        self._on_dim_edited()
+
+    def _on_dim_edited(self) -> None:
+        self._update_dims_button()
+        self._refresh_preview()
+
+    def _effective_dims(self, std: Standard, size: str, length: float | None) -> dict[str, float]:
+        """Размеры для чертежа и расшифровки: таблица со своими правками; ошибки правок показываются под полями."""
+        changes, bad = self._dim_values()
+        pal = self.theme.palette
+        for key, label in self._dim_labels.items():
+            label.configure(foreground=pal.error if (key in changes or key in bad) else pal.text)
+        error = f"Не число: {', '.join(bad)}" if bad else ""
+        try:
+            dims, _ = apply_overrides(std, size, changes)
+        except BuildError as e:
+            dims, error = std.dims(size), error or str(e)
+        if changes and not error:
+            try:
+                std.shape_obj.check(dims, length)
+            except ShapeError as e:
+                error = f"Так деталь не построить: {e}"
+        self.dims_error_var.set(error)
+        return dims
+
     def _current_size(self) -> str | None:
         return self.std.accepts_size(self.size_var.get()) if self.std else None
 
@@ -403,6 +530,8 @@ class ComponentsWindow(WindowBase):
             if std:
                 self._update_length_hint()          # введён размер, который нельзя рассчитать: сказать об этом
             return
+        if self._dims_for != (std.id, size):
+            self._rebuild_dim_fields(std, size)
         if std.has_length:
             lengths = std.lengths_for(size)
             self.length_box.configure(values=[fmt_number(x) for x in lengths])
@@ -476,16 +605,20 @@ class ComponentsWindow(WindowBase):
         if not std or not size:
             return
         length = self._length()
-        self._fill_dims(std, size, length)
+        dims = self._effective_dims(std, size, length) if self._dims_for == (std.id, size) else std.dims(size)
+        self._fill_dims(std, size, length, dims)
         try:
             names = std.names(size, length, self._strength(), self._variant())
         except KeyError:
             return
-        self._file_auto, self._title_auto = names.file_stem, names.title
+        file_stem, title = names.file_stem, names.title
+        if self._dim_changes() and self.mark_var.get():
+            file_stem, title = safe_filename(file_stem + NONSTANDARD_MARK), title + NONSTANDARD_MARK
+        self._file_auto, self._title_auto = file_stem, title
         if not self._manual_file:
-            self.file_var.set(names.file_stem)
+            self.file_var.set(file_stem)
         if not self._manual_title:
-            self.title_var.set(names.title)
+            self.title_var.set(title)
         self.section_var.set(std.section_name)
         self._update_file_note()
         self._schedule_redraw()
@@ -510,16 +643,22 @@ class ComponentsWindow(WindowBase):
         self._manual_file = self._manual_title = False
         self._refresh_preview()
 
-    def _fill_dims(self, std: Standard, size: str, length: float | None) -> None:
-        """Расшифровка размеров под чертёжом: «буква = значение» и что это, в две колонки."""
+    def _fill_dims(self, std: Standard, size: str, length: float | None, dims: dict | None = None) -> None:
+        """Расшифровка размеров под чертёжом: «буква = значение» и что это, в две колонки (свои значения цветом)."""
         for child in self.legend_frame.winfo_children():
             child.destroy()
-        rows = drawing.legend(std.shape, std.dims(size), length)
+        dims = std.dims(size) if dims is None else dims
+        table = std.dims(size)
+        changed = {k for k, v in dims.items() if k in table and v != table[k]}
+        keys = {letter: key for letter, _m, key in drawing.LEGENDS.get(std.shape, [])}
+        rows = drawing.legend(std.shape, dims, length)
         per_col = (len(rows) + 1) // 2
         for i, (sym, meaning, value) in enumerate(rows):
             col, row = (0, i) if i < per_col else (2, i - per_col)
-            ttk.Label(self.legend_frame, text=f"{sym} = {value}", style="Card.TLabel").grid(
-                row=row, column=col, sticky="w", padx=(0, self.theme.pad_small))
+            label = ttk.Label(self.legend_frame, text=f"{sym} = {value}", style="Card.TLabel")
+            if keys.get(sym) in changed:
+                label.configure(foreground=self.theme.palette.error)
+            label.grid(row=row, column=col, sticky="w", padx=(0, self.theme.pad_small))
             ttk.Label(self.legend_frame, text=meaning, style="Card.Small.Muted.TLabel").grid(
                 row=row, column=col + 1, sticky="w", padx=(0, self.theme.pad))
 
@@ -539,7 +678,8 @@ class ComponentsWindow(WindowBase):
         try:
             variant = std.variant(self._variant())
             fill = "#%02X%02X%02X" % variant.color if variant is not None and variant.color else None
-            d = drawing.draw(std.shape, std.dims(size), self._length(), fill=fill)
+            dims = self._effective_dims(std, size, self._length()) if self._dims_for == (std.id, size) else std.dims(size)
+            d = drawing.draw(std.shape, dims, self._length(), fill=fill)
         except KeyError:
             self.canvas.delete("all")
             self.canvas.create_text(w / 2, h / 2, text="Для этой формы чертежа пока нет", fill=self.theme.palette.muted,
@@ -562,8 +702,11 @@ class ComponentsWindow(WindowBase):
         std, size = self.std, self._current_size()
         if std is None or size is None:
             raise BuildError("выберите стандарт и типоразмер")
+        changes, bad = self._dim_values() if self._dims_for == (std.id, size) else ({}, [])
+        if bad:
+            raise BuildError(f"размеры {', '.join(bad)}: введите число")
         return Request(std, size, self._length(), Path(self.folder_var.get().strip()), self._strength(), self._variant(),
-                       allow_custom=True,
+                       allow_custom=True, overrides=changes or None, mark_nonstandard=bool(self.mark_var.get()),
                        open_after=bool(self.open_var.get()), overwrite=overwrite,
                        file_stem=self.file_var.get() if self._manual_file else None,
                        title=self.title_var.get() if self._manual_title else None)

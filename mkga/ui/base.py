@@ -239,6 +239,8 @@ class WindowBase:
         cap_w, cap_h = int(screen_w * 0.95), int(screen_h * 0.92)
         req_w, req_h = self.page.winfo_reqwidth(), self.page.winfo_reqheight()
         self._set_scrolling(req_w > cap_w or req_h > cap_h)
+        if self._scroll is not None:
+            self._scroll["resize"]()   # содержимое выросло в режиме прокрутки: страница и область по новому размеру
         need_w, need_h = min(req_w, cap_w), min(req_h, cap_h)
         cur_w, cur_h = root.minsize()
         min_w, min_h = max(cur_w, need_w), max(cur_h, need_h)
@@ -283,7 +285,7 @@ class WindowBase:
             canvas.bind("<Configure>", resize)
             page.bind("<Configure>", resize, add="+")
             wheel_id = root.bind("<MouseWheel>", wheel, add="+")
-            self._scroll = {"canvas": canvas, "vbar": vbar, "hbar": hbar, "item": item, "wheel": wheel_id}
+            self._scroll = {"canvas": canvas, "vbar": vbar, "hbar": hbar, "item": item, "wheel": wheel_id, "resize": resize}
             resize()
         else:
             parts, self._scroll = self._scroll, None

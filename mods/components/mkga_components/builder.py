@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Mapping
 
 from mkga.core.model3d import SPEC_OTHER, SPEC_STANDARD, Part
 
@@ -32,6 +34,8 @@ class Request:
     overwrite: bool = False      # разрешено ли заменить существующий файл (со снимком для отката)
     file_stem: str | None = None  # своё имя файла (без .m3d) вместо рассчитанного по стандарту
     title: str | None = None      # своё «Наименование» вместо рассчитанного
+    overrides: Mapping[str, float] | None = None   # свои значения отдельных размеров формы поверх таблицы (C05)
+    mark_nonstandard: bool = True  # с overrides: пометка «(нестандартный размер)» в рассчитанных имени файла и «Наименовании»
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,7 @@ class Plan:
     section: str
     size: str = ""                       # метка типоразмера (из таблицы или своя)
     nonstandard: tuple[str, ...] = ()    # чем размер отличается от стандарта (пусто: всё по таблице)
+    dims: Mapping[str, float] = field(default_factory=dict)   # размеры формы для построения (таблица и свои правки)
 
 
 @dataclass(frozen=True)
@@ -54,6 +59,45 @@ class Result:
     volume_mm3: float
     expected_mm3: float
     opened: bool
+
+
+NONSTANDARD_MARK = " (нестандартный размер)"
+RESERVED_KEYS = ("lmin", "lmax")
+
+
+def editable_keys(std: Standard, size: str) -> list[str]:
+    """Размеры формы, которые можно поправить вручную: числовые размеры строки, у которых есть расшифровка на чертеже."""
+    from .drawing import LEGENDS
+    dims = std.dims(size)
+    keys: list[str] = []
+    for _letter, _meaning, key in LEGENDS.get(std.shape, []):
+        value = dims.get(key)
+        if key and key not in keys and key not in RESERVED_KEYS and isinstance(value, (int, float))                 and not isinstance(value, bool):
+            keys.append(key)
+    return keys
+
+
+def apply_overrides(std: Standard, size: str, overrides: Mapping[str, float] | None) -> tuple[dict[str, float], list[str]]:
+    """Размеры типоразмера с правками поверх таблицы и список изменений («dk = 14 мм (по таблице 13)»).
+
+    Правки, совпадающие с таблицей, не считаются изменением. Ключ не из `editable_keys` или не число > 0 это BuildError.
+    """
+    dims = std.dims(size)
+    changes: list[str] = []
+    if not overrides:
+        return dims, changes
+    allowed = editable_keys(std, size)
+    for key, value in overrides.items():
+        if key not in allowed:
+            raise BuildError(f"размер {key} нельзя изменить у {std.number}"
+                             + (f" (можно: {', '.join(allowed)})" if allowed else ""))
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise BuildError(f"размер {key}: нужно число больше нуля, получено {value!r}")
+        if math.isclose(float(value), float(dims[key]), rel_tol=0.0, abs_tol=1e-9):
+            continue
+        changes.append(f"{key} = {fmt_number(value)} мм (по таблице {fmt_number(dims[key])})")
+        dims[key] = float(value)
+    return dims, changes
 
 
 def plan(req: Request) -> Plan:
@@ -84,8 +128,11 @@ def plan(req: Request) -> Plan:
         length = None
     if req.strength and req.strength not in std.classes:
         raise BuildError(f"класс прочности {req.strength} не предусмотрен для {std.number}")
+    dims, changes = apply_overrides(std, size, req.overrides)
+    if changes:
+        nonstandard.append(f"свои размеры не из таблицы {std.number}: {'; '.join(changes)}")
     try:
-        std.shape_obj.check(std.dims(size), length)
+        std.shape_obj.check(dims, length)
     except ShapeError as e:
         raise BuildError(str(e)) from e
     if not req.folder.is_dir():
@@ -99,6 +146,8 @@ def plan(req: Request) -> Plan:
         raise BuildError(f"у {std.number} нет вариантов исполнения")
     names = std.names(size, length, req.strength, variant)
     file_stem, title = names.file_stem, names.title
+    if changes and req.mark_nonstandard:
+        file_stem, title = safe_filename(file_stem + NONSTANDARD_MARK), title + NONSTANDARD_MARK
     if req.file_stem is not None:
         file_stem = safe_filename(req.file_stem.removesuffix(".m3d"))
         if not file_stem:
@@ -108,7 +157,7 @@ def plan(req: Request) -> Plan:
         if not title:
             raise BuildError("«Наименование» пустое")
     path = req.folder / f"{file_stem}.m3d"
-    return Plan(file_stem, title, path, path.exists(), std.section_name, size, tuple(nonstandard))
+    return Plan(file_stem, title, path, path.exists(), std.section_name, size, tuple(nonstandard), dims)
 
 
 def create_part(ctx, req: Request) -> Result:
@@ -118,7 +167,7 @@ def create_part(ctx, req: Request) -> Result:
         raise BuildError(f"файл уже есть: {p.path.name}. Подтвердите замену (старый вариант сохранится в истории).")
     std = req.standard
     length = req.length if std.has_length else None
-    dims = std.dims(p.size)
+    dims = dict(p.dims)
     shape = std.shape_obj
     expected = shape.volume(dims, length)
     kompas = ctx.kompas()
