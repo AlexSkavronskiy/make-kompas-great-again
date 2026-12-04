@@ -395,15 +395,13 @@ class WindowBase:
         self._closing = True
         try:
             for after_id in self.root.tk.splitlist(self.root.tk.call("after", "info")):
+                # только средствами Tcl: root.after_cancel удаляет и команду таймера, а если таймер ставил другой
+                # виджет (self.text.after), то его destroy потом падал на «can't delete Tcl command» и окно
+                # не закрывалось. Команды удалит destroy того виджета, который их создал.
                 try:
-                    self.root.after_cancel(after_id)
-                except (TypeError, tk.TclError):
-                    # таймер создан не Python-кодом (Tk, ttk, системный диалог): tkinter 3.13 не умеет его отменять,
-                    # отменяем средствами Tcl; одно такое исключение не должно мешать окну закрыться
-                    try:
-                        self.root.tk.call("after", "cancel", after_id)
-                    except tk.TclError:
-                        pass
+                    self.root.tk.call("after", "cancel", after_id)
+                except tk.TclError:
+                    pass
             self.root.destroy()
         except tk.TclError:  # окно уже закрыто
             pass

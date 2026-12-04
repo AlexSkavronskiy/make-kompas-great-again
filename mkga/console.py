@@ -21,9 +21,14 @@ def ensure_utf8_output() -> None:
         if getattr(sys, name) is None:
             setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115  (живёт до конца процесса)
     for stream in (sys.stdout, sys.stderr):
-        if stream is None or stream.isatty():
+        if stream is None:
             continue
         try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
+            if stream.isatty():
+                # в настоящей консоли кодировку не трогаем, но NUL на Windows тоже «терминал» с кодировкой
+                # системы (cp1251): без errors="replace" печать «→» туда роняла mkga-cli --help
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):  # подменённый поток (тесты) или уже закрыт
             pass

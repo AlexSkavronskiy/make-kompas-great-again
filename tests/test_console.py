@@ -25,6 +25,13 @@ class ConsoleEncodingTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
         self.assertIn("Нарушений".encode("utf-8"), r.stdout)
 
+    def test_help_into_null_device_does_not_crash(self):
+        # NUL на Windows отвечает isatty() == True, но кодировка у него системная: «→» из справки не влезает
+        env = dict(os.environ, PYTHONIOENCODING="cp1251")
+        r = subprocess.run([sys.executable, "-m", "mkga", "--help"], cwd=ROOT, env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
+
     def test_ensure_utf8_output_survives_streams_without_reconfigure(self):
         import io
         from unittest import mock

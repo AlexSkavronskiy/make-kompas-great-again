@@ -51,6 +51,16 @@ class DemoWindowTests(unittest.TestCase):
         self.assertIn("24.0.3.0", text)
         self.assertIn("Фейковая деталь.m3d", self.log())
 
+    def test_close_with_a_pending_widget_timer_destroys_the_window(self):
+        # регресс: root.after_cancel удалял команду таймера виджета, destroy падал, окно оставалось живым
+        import tkinter as tk
+        from mkga.ui.demo import build_demo
+        win = build_demo(fake_kompas=True, base_dir=self.base / "second", auto_check=False)
+        win.log_text.after(60_000, lambda: None)
+        win.close()
+        with self.assertRaises(tk.TclError):
+            win.root.winfo_exists()
+
     def test_preview_lists_changes_and_writes_nothing(self):
         self.preview.invoke()
         self.win.wait_idle()
