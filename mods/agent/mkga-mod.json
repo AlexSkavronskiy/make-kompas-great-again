@@ -1,7 +1,7 @@
 {
   "id": "agent",
   "name": "ИИ-агент",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Отдельное окно чата с ИИ-агентом рядом с КОМПАС-3D: инструменты MKGA, детали по рецепту, расход токенов.",
   "author": "MKGA contributors",
   "license": "MIT",

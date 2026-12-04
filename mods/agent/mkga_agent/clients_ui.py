@@ -1,9 +1,10 @@
 """Окно «Работать по подписке»: подключить MKGA к Claude Desktop, Claude Code, Codex и поставить их окно рядом с КОМПАС.
 
 Подписку (Claude Pro/Max, ChatGPT Plus) сторонняя программа использовать не может, поэтому работа идёт наоборот:
-приложение провайдера запускает MCP-сервер MKGA и получает его инструменты. Здесь кнопки «Подключить» /
-«Отключить» (запись настройки в файл приложения через сессию отката, `mkga.mcp.client_install`) и «Рядом с
-КОМПАС» для окна приложения (`mkga.ui.dock`). Всё в главном потоке: операции короткие (один файл).
+приложение провайдера запускает MCP-сервер MKGA и получает его инструменты. Окно объясняет это тремя шагами,
+даёт примеры запросов (кнопка «Копировать») и по каждому приложению показывает, что делать дальше.
+Кнопки «Подключить» / «Отключить» пишут настройку в файл приложения через сессию отката
+(`mkga.mcp.client_install`), «… рядом с КОМПАС» делит экран (`mkga.ui.dock`). Всё в главном потоке.
 """
 
 from __future__ import annotations
@@ -18,18 +19,48 @@ from mkga.mcp.client_config import ClientConfigError
 from mkga.ui import dock
 from mkga.ui.tooltip import help_icon
 
-__all__ = ["ClientsDialog", "INTRO"]
+__all__ = ["ClientsDialog", "EXAMPLES", "STEPS"]
 
-INTRO = (
-    "Подписку Claude или ChatGPT можно использовать только в программах самого провайдера, поэтому "
-    "работаем наоборот: подключите MKGA к приложению, и модель из вашей подписки получит инструменты MKGA "
-    "(каталог, чтение детали, рецепты, версии). Пишете в окне приложения; файлы MKGA записывает только "
-    "после «Разрешить» в своём окне. КОМПАС должен быть запущен."
+SUBTITLE = ("Есть подписка Claude или ChatGPT? Тогда не нужен ключ API: подключите MKGA к приложению Claude или Codex "
+            "и пишите в нём, что сделать в КОМПАС.")
+
+STEPS = (
+    ("Подключите приложение", "Кнопка «Подключить» справа. Один раз, потом подключение остаётся."),
+    ("Откройте новый чат в нём", "Claude Desktop перезапустите. В Claude Code и Codex достаточно нового чата."),
+    ("Пишите, что нужно", "Обычными словами. КОМПАС должен быть запущен. Перед записью файла MKGA покажет "
+                          "своё окно, файл создаётся только после «Разрешить»."),
 )
+
+EXAMPLES = (
+    "Что сейчас открыто в КОМПАС?",
+    "Покажи сводку и картинку открытой детали",
+    "Найди в каталоге винт DIN 912 M6 и какие есть длины",
+    "Создай винт DIN 912 M6×20 в папке D:\\Детали",
+    "Сделай втулку: наружный диаметр 20, внутренний 12, длина 30. Сначала покажи превью",
+)
+
+CAN = ("Умеет: читать открытые детали (сводка, картинка), искать в каталоге комплектующих, создавать стандартные "
+       "детали и простые детали по описанию, работать с версиями. Пока не умеет: вставлять детали в сборку, "
+       "менять уже готовую деталь.")
+
+# Что это за приложение (до подключения) и что делать после.
+ABOUT = {
+    "claude-desktop": "Чат Claude по подписке Pro или Max.",
+    "claude-code": "Claude для работы с файлами: вкладка Code в Claude Desktop, VS Code или терминал.",
+    "codex": "Агент OpenAI по подписке ChatGPT: терминал или расширение VS Code.",
+}
+NEXT = {
+    "claude-desktop": "Готово. Закройте Claude Desktop полностью (и значок в трее), откройте снова, начните новый чат и "
+                      "пишите, что нужно.",
+    "claude-code": "Готово. Откройте новый чат Claude Code (вкладка Code в Claude Desktop, VS Code или терминал) и "
+                   "пишите, что нужно.",
+    "codex": "Готово. Начните новый сеанс Codex и пишите, что нужно.",
+}
 
 READ_ONLY_HELP = (
     "ИИ сможет искать в каталоге и читать открытую деталь, но не сможет ничего создавать и записывать. "
-    "Подходит, чтобы сначала посмотреть, как это работает. Смена режима: нажмите «Обновить»."
+    "Подходит, чтобы сначала посмотреть, как это работает. Чтобы сменить режим у подключённого приложения, "
+    "нажмите «Обновить»."
 )
 
 # Где искать окно для «Рядом с КОМПАС» и как назвать его на кнопке.
@@ -41,7 +72,7 @@ _BESIDE = {
 
 
 class ClientsDialog(tk.Toplevel):
-    """Список приложений ИИ с состоянием и кнопками."""
+    """Слева «как это работает» и примеры, справа приложения с кнопками."""
 
     def __init__(self, window, parent=None):
         self.window = window
@@ -52,9 +83,9 @@ class ClientsDialog(tk.Toplevel):
         self.title("Работать по подписке: Claude, Codex")
         self.transient(owner)
         self.configure(background=t.palette.bg)
-        height = min(t.px(720), max(t.px(560), self.winfo_screenheight() - t.px(80)))
-        self.geometry(f"{t.px(760)}x{height}")
-        self.minsize(t.px(600), t.px(480))
+        height = min(t.px(700), max(t.px(560), self.winfo_screenheight() - t.px(80)))
+        self.geometry(f"{t.px(1040)}x{height}")
+        self.minsize(t.px(860), t.px(520))
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
         self.rows: dict[str, dict] = {}
@@ -62,33 +93,89 @@ class ClientsDialog(tk.Toplevel):
         self.refresh()
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 
+    # ------------------------------------------------------------------ построение
+
     def _build(self) -> None:
         t = self.theme
         frame = ttk.Frame(self, padding=t.pad)
         frame.grid(row=0, column=0, sticky="nsew")
-        frame.columnconfigure(0, weight=1)
-        ttk.Label(frame, text="Работать по подписке", style="Heading.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(frame, text=INTRO, style="Muted.TLabel", wraplength=t.px(700), justify="left").grid(
-            row=1, column=0, sticky="w", pady=(t.px(2), t.pad_small))
+        frame.columnconfigure(0, weight=5, uniform="col")
+        frame.columnconfigure(1, weight=6, uniform="col")
+        frame.rowconfigure(2, weight=1)
+        ttk.Label(frame, text="Работать по подписке", style="Title.TLabel").grid(
+            row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(frame, text=SUBTITLE, style="Muted.TLabel", wraplength=t.px(980), justify="left").grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(t.px(2), t.pad))
 
-        options = ttk.Frame(frame)
-        options.grid(row=2, column=0, sticky="w", pady=(0, t.pad_small))
-        self.read_only_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(options, text="Только чтение (ИИ ничего не создаёт)",
-                        variable=self.read_only_var).grid(row=0, column=0)
-        help_icon(options, READ_ONLY_HELP, card=False).grid(row=0, column=1, padx=(t.px(4), 0))
+        self._build_left(frame)
+        self._build_right(frame)
 
+        self.message = ttk.Label(frame, text="", style="TLabel", wraplength=t.px(980), justify="left")
+        self.message.grid(row=3, column=0, columnspan=2, sticky="w", pady=(t.pad_small, 0))
+        bottom = ttk.Frame(frame)
+        bottom.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(t.pad_small, 0))
+        bottom.columnconfigure(0, weight=1)
+        ttk.Button(bottom, text="Закрыть", command=self.destroy).grid(row=0, column=1, sticky="e")
+        problem = client_install.server_ready()
+        if problem:
+            self.say(problem, error=True)
+
+    def _build_left(self, frame) -> None:
+        t, p = self.theme, self.theme.palette
+        left = ttk.Frame(frame)
+        left.grid(row=2, column=0, sticky="nsew", padx=(0, t.pad))
+        left.columnconfigure(0, weight=1)
+
+        steps = ttk.Frame(left, style="Card.TFrame", padding=t.pad)
+        steps.grid(row=0, column=0, sticky="ew")
+        steps.columnconfigure(1, weight=1)
+        ttk.Label(steps, text="Как это работает", style="Card.Heading.TLabel").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, t.pad_small))
+        heading = getattr(t, "font_heading", None)
+        for index, (title, text) in enumerate(STEPS, 1):
+            badge = tk.Label(steps, text=str(index), background=p.accent, foreground=p.on_accent,
+                             font=heading, width=2)
+            badge.grid(row=index, column=0, sticky="nw", pady=(0, t.pad_small), padx=(0, t.pad_small))
+            body = ttk.Frame(steps, style="CardInner.TFrame")
+            body.grid(row=index, column=1, sticky="ew", pady=(0, t.pad_small))
+            ttk.Label(body, text=title, style="Card.TLabel").grid(row=0, column=0, sticky="w")
+            ttk.Label(body, text=text, style="Card.Small.Muted.TLabel", wraplength=t.px(370),
+                      justify="left").grid(row=1, column=0, sticky="w")
+
+        examples = ttk.Frame(left, style="Card.TFrame", padding=t.pad)
+        examples.grid(row=1, column=0, sticky="ew", pady=(t.pad_small, 0))
+        examples.columnconfigure(0, weight=1)
+        ttk.Label(examples, text="Что можно написать", style="Card.Heading.TLabel").grid(
+            row=0, column=0, sticky="w")
+        ttk.Label(examples, text="Щёлкните пример, чтобы скопировать, и вставьте в чат (Ctrl+V)",
+                  style="Card.Small.Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(0, t.px(4)))
+        self.example_labels = []
+        for index, text in enumerate(EXAMPLES, 2):
+            label = tk.Label(examples, text=f"⧉  {text}", background=p.surface, foreground=p.accent,
+                             anchor="w", justify="left", wraplength=t.px(400), cursor="hand2",
+                             padx=t.px(4), pady=t.px(3))
+            label.grid(row=index, column=0, sticky="ew")
+            label.bind("<Button-1>", lambda _e, value=text: self.copy(value))
+            label.bind("<Enter>", lambda _e, w=label: w.configure(background=p.accent_soft))
+            label.bind("<Leave>", lambda _e, w=label: w.configure(background=p.surface))
+            self.example_labels.append(label)
+
+    def _build_right(self, frame) -> None:
+        t = self.theme
+        right = ttk.Frame(frame)
+        right.grid(row=2, column=1, sticky="nsew")
+        right.columnconfigure(0, weight=1)
         for index, item in enumerate(client_install.CLIENTS):
-            card = ttk.Frame(frame, style="Card.TFrame", padding=t.pad_small + t.px(4))
-            card.grid(row=3 + index, column=0, sticky="ew", pady=(0, t.pad_small))
+            card = ttk.Frame(right, style="Card.TFrame", padding=t.pad_small + t.px(4))
+            card.grid(row=index, column=0, sticky="ew", pady=(0, t.pad_small))
             card.columnconfigure(0, weight=1)
             head = ttk.Frame(card, style="CardInner.TFrame")
             head.grid(row=0, column=0, sticky="w")
             ttk.Label(head, text=item.title, style="Card.Heading.TLabel").grid(row=0, column=0, sticky="w")
             status = ttk.Label(head, text="", style="Card.TLabel")
             status.grid(row=0, column=1, sticky="w", padx=(t.pad_small, 0))
-            note = ttk.Label(card, text=item.note, style="Card.Small.Muted.TLabel",
-                             wraplength=t.px(680), justify="left")
+            note = ttk.Label(card, text=ABOUT.get(item.id, ""), style="Card.Small.Muted.TLabel",
+                             wraplength=t.px(500), justify="left")
             note.grid(row=1, column=0, sticky="w")
             buttons = ttk.Frame(card, style="CardInner.TFrame")
             buttons.grid(row=2, column=0, sticky="w", pady=(t.px(6), 0))
@@ -103,19 +190,17 @@ class ClientsDialog(tk.Toplevel):
                 beside = ttk.Button(buttons, text=f"{_BESIDE[item.id][1]} рядом с КОМПАС", style="Card.TButton",
                                     command=lambda cid=item.id: self.beside(cid))
                 beside.grid(row=0, column=2, padx=(t.px(6), 0))
-            self.rows[item.id] = {"status": status, "connect": connect, "disconnect": disconnect,
-                                  "beside": beside}
+            self.rows[item.id] = {"status": status, "note": note, "connect": connect,
+                                  "disconnect": disconnect, "beside": beside}
 
-        self.message = ttk.Label(frame, text="", style="TLabel", wraplength=t.px(700), justify="left")
-        self.message.grid(row=10, column=0, sticky="w", pady=(t.px(4), 0))
-        frame.rowconfigure(11, weight=1)
-        bottom = ttk.Frame(frame)
-        bottom.grid(row=12, column=0, sticky="ew")
-        bottom.columnconfigure(0, weight=1)
-        ttk.Button(bottom, text="Закрыть", command=self.destroy).grid(row=0, column=1, sticky="e")
-        problem = client_install.server_ready()
-        if problem:
-            self.say(problem, error=True)
+        options = ttk.Frame(right)
+        options.grid(row=len(client_install.CLIENTS), column=0, sticky="w")
+        self.read_only_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(options, text="Подключать в режиме «только чтение»",
+                        variable=self.read_only_var).grid(row=0, column=0)
+        help_icon(options, READ_ONLY_HELP, card=False).grid(row=0, column=1, padx=(t.px(4), 0))
+        ttk.Label(right, text=CAN, style="Small.Muted.TLabel", wraplength=t.px(540), justify="left").grid(
+            row=len(client_install.CLIENTS) + 1, column=0, sticky="w", pady=(t.pad_small, 0))
 
     # ------------------------------------------------------------------ состояние
 
@@ -124,17 +209,21 @@ class ClientsDialog(tk.Toplevel):
         for item in client_install.CLIENTS:
             row = self.rows[item.id]
             current = client_install.state(item.id)
+            note, note_color = ABOUT.get(item.id, ""), p.muted
             if current.error:
-                text, color = f"Ошибка: {current.error}", p.error
+                text, color = f"ошибка: {current.error}", p.error
             elif current.connected:
                 text, color = "✓ подключено", p.ok
+                note, note_color = NEXT.get(item.id, ""), p.text
             elif current.installed:
                 text, color = "не подключено", p.muted
             else:
                 text, color = "не найдено на компьютере", p.muted
             try:
                 row["status"].configure(text=text, foreground=color)
-                row["connect"].configure(text="Обновить" if current.connected else "Подключить")
+                row["note"].configure(text=note, foreground=note_color)
+                row["connect"].configure(text="Обновить" if current.connected else "Подключить",
+                                         style="Card.TButton" if current.connected else "Card.Primary.TButton")
                 row["disconnect"].state(["!disabled"] if current.connected else ["disabled"])
             except tk.TclError:
                 return
@@ -148,6 +237,14 @@ class ClientsDialog(tk.Toplevel):
 
     # ------------------------------------------------------------------ действия
 
+    def copy(self, text: str) -> None:
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(text)
+        except tk.TclError:
+            return
+        self.say(f"Скопировано: «{text}». Вставьте в чат приложения (Ctrl+V).")
+
     def connect(self, client_id: str) -> None:
         item = client_install.client(client_id)
         try:
@@ -158,10 +255,9 @@ class ClientsDialog(tk.Toplevel):
             return
         self.refresh()
         if not session.changes:
-            self.say(f"{item.title}: уже подключено, файл не изменён.")
+            self.say(f"{item.title}: уже подключено. {NEXT.get(client_id, '')}")
             return
-        self.say(f"{item.title}: подключено ({item.path()}). {item.note} "
-                 f"Отменить можно в хабе: «История» (сессия {session.info.id}).")
+        self.say(f"{item.title}: {NEXT.get(client_id, '')} Отменить подключение: «Отключить» или «История» в хабе.")
 
     def disconnect(self, client_id: str) -> None:
         item = client_install.client(client_id)
@@ -173,7 +269,7 @@ class ClientsDialog(tk.Toplevel):
             return
         self.refresh()
         if session.changes:
-            self.say(f"{item.title}: MKGA отключён. Перезапустите приложение.")
+            self.say(f"{item.title}: MKGA отключён. В новых чатах инструментов MKGA не будет.")
         else:
             self.say(f"{item.title}: MKGA там не был подключён.")
 
