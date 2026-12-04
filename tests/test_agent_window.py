@@ -301,6 +301,73 @@ class AgentWindowTests(unittest.TestCase):
                 dialog.destroy()
                 window.root.update()
 
+    # ------------------------------------------------------------------ Claude Code / Codex по ACP
+
+    def _acp_window(self, scenario: str):
+        """Окно с выбранным «Claude Code · подписка», агент — тестовый `tests/fake_acp_agent.py`."""
+        import functools
+        from unittest import mock
+
+        from mkga.ai import acp
+
+        patcher = mock.patch.dict("os.environ", {"MKGA_HOME": str(self.base / "home")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        window = self._make([Reply(text="x")])
+        fake = Path(__file__).resolve().parent / "fake_acp_agent.py"
+        window.acp.session_factory = functools.partial(
+            acp.AcpSession, command=[sys.executable, str(fake), scenario])
+        window.acp.mcp_server = {}
+        spec = acp.agent_spec("claude-code")
+        window.select_acp(spec)
+        self.assertEqual(window._model_var.get(), "Claude Code · подписка")
+        return window
+
+    def test_acp_agent_asks_permission_in_transcript(self) -> None:
+        window = self._acp_window("permission")
+        self._send("запиши файл")
+        self.assertTrue(self._pump(10, lambda: window.acp._cards), "нет карточки разрешения")
+        card = window.acp._cards[0]
+        self.assertIn("Запись файла", card.label.cget("text"))
+        self.assertEqual([b.cget("text") for b in card.buttons], ["Разрешить", "Отклонить"])
+        card.buttons[0].invoke()
+        self.assertTrue(self._pump(10, lambda: not window._running), "ход агента не завершился")
+        transcript = window.text.get("1.0", "end")
+        self.assertIn("записано", transcript)
+        self.assertTrue(card.done)
+        saved = self.history.load(self.history.list()[0].id)
+        self.assertEqual(saved.provider, "acp:claude-code")
+
+    def test_acp_agent_missing_shows_install_command(self) -> None:
+        from unittest import mock
+
+        from mkga.ai import acp
+
+        window = self._acp_window("basic")
+        window.acp.session_factory = acp.AcpSession          # настоящий поиск адаптера
+        with mock.patch.object(acp, "resolve_command", lambda spec, **kw: None):
+            self._send("привет")
+            self.assertTrue(self._pump(10, lambda: not window._running), "ход не завершился")
+        transcript_cards = [w for w in window.text.window_names()]
+        self.assertTrue(transcript_cards, "нет карточки установки")
+        self.assertIn("адаптер не установлен", window._status_var.get())
+
+    def test_acp_agent_answers_and_keeps_context_process(self) -> None:
+        window = self._acp_window("basic")
+        self._send("Как дела")
+        self.assertTrue(self._pump(10, lambda: not window._running), "ход не завершился")
+        transcript = window.text.get("1.0", "end")
+        self.assertIn("Привет: Как дела", transcript)
+        self.assertIn("План:", transcript)
+        first = window.acp._session
+        self.assertTrue(first is not None and first.alive)
+        self._send("Ещё")
+        self.assertTrue(self._pump(10, lambda: not window._running), "второй ход не завершился")
+        self.assertIs(window.acp._session, first)              # тот же процесс: контекст у агента
+        window.new_conversation()
+        self.assertIsNone(window.acp._session)
+        self.assertFalse(first.alive)
+
     @staticmethod
     def config_get(window, name):
         return window.config.get(name)

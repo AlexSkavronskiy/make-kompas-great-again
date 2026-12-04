@@ -1,0 +1,250 @@
+"""Claude Code и Codex прямо в окне агента (ACP, `mkga.ai.acp`).
+
+Человек выбирает в списке моделей «Claude Code · подписка» или «Codex · подписка». Окно запускает его собственный
+адаптер ACP (установлен командой npm, MKGA ничего не скачивает), вход выполняется в самом агенте, MKGA токенов не
+видит. Инструменты MKGA агент получает MCP-сервером, запись файлов идёт через то же окно подтверждения.
+
+Здесь только связка с окном: процесс агента живёт, пока открыт разговор (контекст хранит агент); ход идёт в фоновом
+потоке, события приходят в окно через `window.post("agent", ...)`, а запрос разрешения превращается в карточку с
+кнопками агента в переписке. Пока человек не ответил, ход стоит.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import threading
+from pathlib import Path
+
+from mkga.ai import acp
+from mkga.ai import paths as ai_paths
+
+__all__ = ["AcpBridge", "LABEL_SUFFIX", "label_of", "work_dir"]
+
+LABEL_SUFFIX = " · подписка"
+
+#: подписи кнопок разрешения по виду варианта ACP (если агент прислал пустое имя)
+_KIND_LABEL = {
+    "allow_once": "Разрешить",
+    "allow_always": "Разрешать всегда",
+    "reject_once": "Отклонить",
+    "reject_always": "Запрещать всегда",
+}
+
+
+def label_of(spec: acp.AgentSpec) -> str:
+    return spec.title + LABEL_SUFFIX
+
+
+def work_dir(spec: acp.AgentSpec) -> Path:
+    """Рабочая папка агента: своя папка в данных MKGA, а не папка с проектами человека.
+
+    Агенты (Claude Code, Codex) умеют сами править файлы в рабочей папке; детали КОМПАС они создают только
+    инструментами MKGA (папка `Документы\\MKGA-AI` или та, что назовёт человек), с окном подтверждения.
+    """
+    return ai_paths.data_dir().parent / "acp" / spec.id
+
+
+def _short(value, limit: int = 300) -> str:
+    text = str(value)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+class AcpBridge:
+    """Процесс агента ACP для окна и ход разговора в фоновом потоке."""
+
+    def __init__(self, window, *, session_factory=acp.AcpSession, mcp_server=None,
+                 launcher=subprocess.Popen):
+        self.window = window
+        self.session_factory = session_factory
+        self.mcp_server = mcp_server          # None -> acp.mkga_mcp_server()
+        self.launcher = launcher
+        self._session: acp.AcpSession | None = None
+        self._key: tuple[str, str] | None = None     # (id разговора, id агента)
+        self._lock = threading.Lock()
+        self._cards: list = []
+        self.problem_shown = False      # в этом ходе показана карточка «не установлен» / «нужен вход»
+
+    # ------------------------------------------------------------------ сессия
+
+    def _servers(self) -> list[dict]:
+        server = self.mcp_server if self.mcp_server is not None else acp.mkga_mcp_server()
+        return [server] if server else []
+
+    def _ensure(self, spec: acp.AgentSpec, conv_id: str) -> tuple[acp.AcpSession, bool]:
+        """Живая сессия для разговора; True, если она новая (агент не знает прежней переписки)."""
+        with self._lock:
+            key = (conv_id, spec.id)
+            if self._session is not None and self._key == key and self._session.alive \
+                    and self._session.session_id:
+                return self._session, False
+            old, self._session, self._key = self._session, None, None
+        if old is not None:
+            old.close()
+        cwd = work_dir(spec)
+        cwd.mkdir(parents=True, exist_ok=True)      # служебная папка MKGA, не файлы человека
+        session = self.session_factory(spec, cwd=cwd, mcp_servers=self._servers())
+        with self._lock:
+            self._session, self._key = session, key
+        session.start()                              # AcpError уходит наверх (missing / auth / ...)
+        return session, True
+
+    def close(self) -> None:
+        with self._lock:
+            session, self._session, self._key = self._session, None, None
+        if session is not None:
+            session.close()
+        self.finish_cards("Разговор закрыт")
+
+    def finish_cards(self, note: str = "") -> None:
+        cards, self._cards = self._cards, []
+        for card in cards:
+            try:
+                card.finish(note)
+            except Exception:  # noqa: BLE001 - окно могли закрыть
+                pass
+
+    # ------------------------------------------------------------------ ход (фоновый поток)
+
+    def turn(self, spec: acp.AgentSpec, conv_id: str, history: list[dict], text: str,
+             cancel: threading.Event) -> list[dict]:
+        """Один ход разговора. События идут в окно; возвращает добавленные сообщения истории."""
+        post = self.window.post
+
+        def on_event(event: dict) -> None:
+            post("agent", event)
+
+        try:
+            session, fresh = self._ensure(spec, conv_id)
+        except acp.AcpError as exc:
+            post("acp_problem", {"spec": spec, "kind": exc.kind, "message": str(exc),
+                                 "methods": list(getattr(self._session, "auth_methods", None) or [])})
+            on_event({"type": "done"})
+            return []
+        except OSError as exc:
+            on_event({"type": "error", "message": f"Агент не запустился: {exc}", "kind": "other"})
+            on_event({"type": "done"})
+            return []
+
+        prompt = text
+        if fresh:
+            earlier = acp.history_preamble(history)
+            if earlier:
+                prompt = earlier + "\n\n" + text
+
+        def ask(tool: acp.ToolInfo, options: list[dict]) -> str | None:
+            return self._ask_permission(tool, options, cancel)
+
+        try:
+            return session.prompt(prompt, on_event, ask, cancel)
+        except acp.AcpError as exc:          # prompt сам сообщает ошибки событиями; это запасной путь
+            on_event({"type": "error", "message": str(exc), "kind": exc.kind})
+            on_event({"type": "done"})
+            return []
+
+    def _ask_permission(self, tool: acp.ToolInfo, options: list[dict],
+                        cancel: threading.Event) -> str | None:
+        """Показать карточку с вариантами агента и ждать выбора человека (или отмены хода)."""
+        answer: dict = {}
+        chosen = threading.Event()
+
+        def reply(option_id: str | None) -> None:
+            answer["id"] = option_id
+            chosen.set()
+
+        self.window.post("acp_permission", {"tool": tool, "options": options, "reply": reply})
+        while not chosen.wait(0.2):
+            if cancel.is_set():
+                return None
+        return answer.get("id")
+
+    # ------------------------------------------------------------------ окно (главный поток)
+
+    def show_permission(self, payload: dict) -> None:
+        """Карточка «Агент просит …» с кнопками вариантов ACP."""
+        tool: acp.ToolInfo = payload["tool"]
+        reply = payload["reply"]
+        self.window.render.flush_stream()
+        details = ""
+        if tool.arguments:
+            details = "; ".join(f"{k}: {_short(v, 160)}" for k, v in list(tool.arguments.items())[:4])
+        actions = []
+        for option in payload.get("options") or []:
+            option_id = option.get("optionId")
+            name = option.get("name") or _KIND_LABEL.get(option.get("kind"), str(option_id))
+            primary = option.get("kind") == "allow_once"
+            actions.append((name, lambda oid=option_id: reply(oid), primary))
+        if not actions:
+            reply(None)
+            return
+        card = self.window.render.add_actions(f"Агент просит: {tool.title or 'действие'}", actions,
+                                              note=details)
+        self._cards.append(card)
+        self.window.set_status("Агент ждёт вашего решения")
+
+    def show_problem(self, payload: dict) -> None:
+        """Агент не установлен или нужен вход: понятная карточка с кнопками."""
+        spec: acp.AgentSpec = payload["spec"]
+        kind = payload.get("kind")
+        render = self.window.render
+        render.flush_stream()
+        self.problem_shown = True
+        if kind == "missing":
+            text = (f"{spec.title} в окне MKGA работает через адаптер ACP. Установите его один раз (нужен Node.js), "
+                    f"команда в терминале:\n{spec.install}\n"
+                    f"Вход в {spec.title} нужен свой: {spec.account}. Потом отправьте сообщение снова.")
+            render.add_actions(text, [("Копировать команду", lambda: self.window.copy_text(spec.install), True)])
+            self.window.set_status(f"{spec.title}: адаптер не установлен")
+            return
+        if kind == "auth":
+            actions = []
+            for method in payload.get("methods") or []:
+                actions.append((f"Войти: {method.get('name') or method.get('id')}",
+                                lambda m=method: self.login(spec, m), not actions))
+            text = f"{spec.title} просит войти ({spec.account}). {spec.login}"
+            if actions:
+                render.add_actions(text, actions, note="После входа отправьте сообщение снова.")
+            else:
+                render.add_system(text)
+            self.window.set_status(f"{spec.title}: нужен вход")
+            return
+        render.add_error(str(payload.get("message") or "агент не запустился"), "other")
+        render.add_system(f"Если агент просит вход: {spec.login}")
+
+    def login(self, spec: acp.AgentSpec, method: dict) -> None:
+        """Вход: терминальный способ открывает окно консоли агента, остальные выполняет сам агент."""
+        session = self._session
+        if session is None:
+            self.window.render.add_system("Отправьте сообщение снова: агент перезапустится и предложит вход.")
+            return
+        command = session.login_command(method)
+        if command is not None:
+            env = dict(os.environ)
+            env.update({str(k): str(v) for k, v in (method.get("env") or {}).items()})
+            flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+            try:
+                self.launcher(command, env=env, creationflags=flags)
+            except OSError as exc:
+                self.window.render.add_error(f"Окно входа не открылось: {exc}", "other")
+                return
+            self.window.render.add_system("Открыто окно входа агента. Войдите там и отправьте сообщение снова.")
+            self.close_session_only()
+            return
+
+        def work() -> None:
+            try:
+                session.authenticate(str(method.get("id")))
+                session.new_session()
+            except acp.AcpError as exc:
+                self.window.post("log", f"Вход не удался: {exc}", "error")
+                return
+            self.window.post("acp_note", "Вход выполнен, можно писать.")
+
+        threading.Thread(target=work, daemon=True, name="mkga-acp-login").start()
+
+    def close_session_only(self) -> None:
+        """Перезапустить агента при следующем сообщении (после входа в отдельном окне)."""
+        with self._lock:
+            session, self._session, self._key = self._session, None, None
+        if session is not None:
+            session.close()

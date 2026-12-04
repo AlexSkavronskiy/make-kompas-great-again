@@ -1,8 +1,9 @@
 """Окно «Работать по подписке»: подключить MKGA к Claude Desktop, Claude Code, Codex и поставить их окно рядом с КОМПАС.
 
-Подписку (Claude Pro/Max, ChatGPT Plus) сторонняя программа использовать не может, поэтому работа идёт наоборот:
-приложение провайдера запускает MCP-сервер MKGA и получает его инструменты. Окно объясняет это тремя шагами,
-даёт примеры запросов (кнопка «Копировать») и по каждому приложению показывает, что делать дальше.
+Два пути. Прямо в окне MKGA: Claude Code или Codex человека запускается через адаптер ACP (вход по подписке
+выполняет сам агент, MKGA токенов не видит; `acp_ui.py`). Или в окне их приложения: приложение запускает MCP-сервер
+MKGA и получает его инструменты. Окно объясняет это тремя шагами, даёт примеры запросов (щелчок копирует) и по
+каждому приложению показывает, что делать дальше.
 Кнопки «Подключить» / «Отключить» пишут настройку в файл приложения через сессию отката
 (`mkga.mcp.client_install`), «… рядом с КОМПАС» делит экран (`mkga.ui.dock`). Всё в главном потоке.
 """
@@ -13,6 +14,7 @@ import os
 import tkinter as tk
 from tkinter import ttk
 
+from mkga.ai import acp
 from mkga.core.safe_io import SafeIOError
 from mkga.mcp import client_install
 from mkga.mcp.client_config import ClientConfigError
@@ -21,8 +23,12 @@ from mkga.ui.tooltip import help_icon
 
 __all__ = ["ClientsDialog", "EXAMPLES", "STEPS"]
 
-SUBTITLE = ("Есть подписка Claude или ChatGPT? Тогда не нужен ключ API: подключите MKGA к приложению Claude или Codex "
-            "и пишите в нём, что сделать в КОМПАС.")
+SUBTITLE = ("Есть подписка Claude или ChatGPT? Ключ API не нужен. Два пути: Claude Code или Codex прямо в этом окне "
+            "(сверху справа) или MKGA в окне их приложения (ниже).")
+
+IN_WINDOW = ("Агент работает в чате этого окна: выберите его в списке моделей сверху. Нужен адаптер ACP (ставится "
+             "один раз командой npm, нужен Node.js) и вход в сам агент по вашей подписке. MKGA ключей и токенов не "
+             "видит, каждое действие агента показывает с кнопками «Разрешить» и «Отклонить».")
 
 STEPS = (
     ("Подключите приложение", "Кнопка «Подключить» справа. Один раз, потом подключение остаётся."),
@@ -83,7 +89,7 @@ class ClientsDialog(tk.Toplevel):
         self.title("Работать по подписке: Claude, Codex")
         self.transient(owner)
         self.configure(background=t.palette.bg)
-        height = min(t.px(700), max(t.px(560), self.winfo_screenheight() - t.px(80)))
+        height = min(t.px(860), max(t.px(560), self.winfo_screenheight() - t.px(80)))
         self.geometry(f"{t.px(1040)}x{height}")
         self.minsize(t.px(860), t.px(520))
         self.columnconfigure(0, weight=1)
@@ -165,7 +171,8 @@ class ClientsDialog(tk.Toplevel):
         right = ttk.Frame(frame)
         right.grid(row=2, column=1, sticky="nsew")
         right.columnconfigure(0, weight=1)
-        for index, item in enumerate(client_install.CLIENTS):
+        self._build_in_window(right)
+        for index, item in enumerate(client_install.CLIENTS, 1):
             card = ttk.Frame(right, style="Card.TFrame", padding=t.pad_small + t.px(4))
             card.grid(row=index, column=0, sticky="ew", pady=(0, t.pad_small))
             card.columnconfigure(0, weight=1)
@@ -194,18 +201,55 @@ class ClientsDialog(tk.Toplevel):
                                   "disconnect": disconnect, "beside": beside}
 
         options = ttk.Frame(right)
-        options.grid(row=len(client_install.CLIENTS), column=0, sticky="w")
+        options.grid(row=len(client_install.CLIENTS) + 1, column=0, sticky="w")
         self.read_only_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(options, text="Подключать в режиме «только чтение»",
                         variable=self.read_only_var).grid(row=0, column=0)
         help_icon(options, READ_ONLY_HELP, card=False).grid(row=0, column=1, padx=(t.px(4), 0))
         ttk.Label(right, text=CAN, style="Small.Muted.TLabel", wraplength=t.px(540), justify="left").grid(
-            row=len(client_install.CLIENTS) + 1, column=0, sticky="w", pady=(t.pad_small, 0))
+            row=len(client_install.CLIENTS) + 2, column=0, sticky="w", pady=(t.pad_small, 0))
+
+    def _build_in_window(self, right) -> None:
+        """Карточка «Прямо в окне MKGA»: Claude Code и Codex по ACP."""
+        t = self.theme
+        card = ttk.Frame(right, style="Card.TFrame", padding=t.pad_small + t.px(4))
+        card.grid(row=0, column=0, sticky="ew", pady=(0, t.pad_small))
+        card.columnconfigure(1, weight=1)
+        ttk.Label(card, text="Прямо в окне MKGA", style="Card.Heading.TLabel").grid(
+            row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(card, text=IN_WINDOW, style="Card.Small.Muted.TLabel", wraplength=t.px(500),
+                  justify="left").grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, t.px(4)))
+        self.acp_rows: dict[str, dict] = {}
+        for index, spec in enumerate(acp.AGENTS, 2):
+            ttk.Label(card, text=spec.title, style="Card.TLabel").grid(row=index, column=0, sticky="w",
+                                                                        pady=(t.px(2), 0))
+            status = ttk.Label(card, text="", style="Card.Small.Muted.TLabel")
+            status.grid(row=index, column=1, sticky="w", padx=(t.pad_small, 0))
+            buttons = ttk.Frame(card, style="CardInner.TFrame")
+            buttons.grid(row=index, column=2, sticky="e")
+            use = ttk.Button(buttons, text="Выбрать в чате", style="Card.Primary.TButton",
+                             command=lambda s=spec: self.use_acp(s))
+            use.grid(row=0, column=0)
+            install = ttk.Button(buttons, text="Команда установки", style="Card.TButton",
+                                 command=lambda s=spec: self.copy_install(s))
+            install.grid(row=0, column=1, padx=(t.px(6), 0))
+            self.acp_rows[spec.id] = {"status": status, "use": use, "install": install}
 
     # ------------------------------------------------------------------ состояние
 
     def refresh(self) -> None:
         p = self.theme.palette
+        for spec in acp.AGENTS:
+            row = self.acp_rows.get(spec.id)
+            if row is None:
+                continue
+            ready = acp.resolve_command(spec) is not None
+            try:
+                row["status"].configure(text="✓ адаптер установлен" if ready else "адаптер не установлен",
+                                        foreground=p.ok if ready else p.muted)
+                row["use"].configure(style="Card.Primary.TButton" if ready else "Card.TButton")
+            except tk.TclError:
+                return
         for item in client_install.CLIENTS:
             row = self.rows[item.id]
             current = client_install.state(item.id)
@@ -244,6 +288,23 @@ class ClientsDialog(tk.Toplevel):
         except tk.TclError:
             return
         self.say(f"Скопировано: «{text}». Вставьте в чат приложения (Ctrl+V).")
+
+    def copy_install(self, spec: acp.AgentSpec) -> None:
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(spec.install)
+        except tk.TclError:
+            return
+        self.say(f"Скопировано: {spec.install}\nВставьте в терминал (PowerShell), выполните, затем войдите в "
+                 f"{spec.title} ({spec.account}) и нажмите «Выбрать в чате».")
+
+    def use_acp(self, spec: acp.AgentSpec) -> None:
+        """Выбрать агента в списке моделей окна чата и закрыть это окно."""
+        select = getattr(self.window, "select_acp", None)
+        if select is None:
+            return
+        select(spec)
+        self.destroy()
 
     def connect(self, client_id: str) -> None:
         item = client_install.client(client_id)

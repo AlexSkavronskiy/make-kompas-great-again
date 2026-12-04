@@ -198,6 +198,38 @@ class _Writable:
         return False
 
 
+class ActionCard:
+    """Карточка с кнопками в переписке: решение принимается один раз."""
+
+    def __init__(self, frame, label):
+        self.frame = frame
+        self.label = label
+        self.buttons: list = []
+        self.done = False
+
+    def press(self, command, caption: str) -> None:
+        if self.done:
+            return
+        self.finish(f"Выбрано: {caption}")
+        command()
+
+    def finish(self, note: str = "") -> None:
+        """Погасить кнопки и дописать итог (повторный вызов ничего не делает)."""
+        if self.done:
+            return
+        self.done = True
+        for button in self.buttons:
+            try:
+                button.state(["disabled"])
+            except tk.TclError:
+                pass
+        if note:
+            try:
+                self.label.configure(text=f"{self.label.cget('text')}\n{note}")
+            except tk.TclError:
+                pass
+
+
 class TranscriptRenderer:
     """Переносит сообщения агента в виджет переписки.
 
@@ -220,6 +252,7 @@ class TranscriptRenderer:
         self._tag_calls: dict[str, str] = {}
         self._counter = 0
         self._stream_mark: str | None = None
+        self._stream_text = ""
         self._gap_tags: set[str] = set()
         self._fonts: list = []
         self._configure_tags()
@@ -390,11 +423,13 @@ class TranscriptRenderer:
         self._tool.clear()
         self._tag_calls.clear()
         self._stream_mark = None
+        self._stream_text = ""
 
     def append_delta(self, delta: str) -> None:
         """Дописать кусок потокового ответа модели (как есть, без разметки)."""
         if not delta:
             return
+        self._stream_text += delta
         at = self._at_bottom()
         with _Writable(self.text):
             first = self._stream_mark is None
@@ -413,6 +448,7 @@ class TranscriptRenderer:
         """Заменить потоковый текст готовым ответом с разметкой."""
         at = self._at_bottom()
         text, _images = message_parts(message)
+        self._stream_text = ""
         with _Writable(self.text):
             if self._stream_mark is not None:
                 try:
@@ -424,6 +460,13 @@ class TranscriptRenderer:
             if text.strip():
                 self._insert_blocks(text, ("assistant",), gap=GAP_MESSAGE)
         self._follow(at)
+
+    def flush_stream(self) -> None:
+        """Оформить уже пришедший кусок потокового ответа (агент ACP перемежает текст с инструментами и планом:
+        следующая строка инструмента встаёт после этого куска, а не стирается в конце хода)."""
+        if self._stream_mark is None:
+            return
+        self.finish_assistant({"role": "assistant", "content": [{"type": "text", "text": self._stream_text}]})
 
     def add_assistant(self, text: str) -> None:
         """Готовый ответ модели (например, из сохранённого разговора)."""
@@ -475,6 +518,56 @@ class TranscriptRenderer:
         at = self._at_bottom()
         with _Writable(self.text):
             self._insert_line(str(text or ""), ("system",), GAP_MESSAGE)
+        self._follow(at)
+
+    def add_actions(self, text: str, actions, *, note: str = "") -> "ActionCard":
+        """Карточка с кнопками прямо в переписке (запрос разрешения агента, вход, установка).
+
+        actions: [(подпись, функция, главная ли кнопка)]. Нажатие вызывает функцию и гасит все кнопки карточки
+        (решение принимается один раз); `ActionCard.finish(текст)` гасит их извне (отмена, конец хода).
+        """
+        at = self._at_bottom()
+        t = self.theme
+        frame = tk.Frame(self.text, background=t.palette.surface, highlightthickness=1,
+                         highlightbackground=t.palette.border, padx=t.px(10), pady=t.px(8))
+        label = tk.Label(frame, text=str(text or ""), background=t.palette.surface, foreground=t.palette.text,
+                         font=tkfont.nametofont("TkTextFont"), justify="left", anchor="w",
+                         wraplength=max(t.px(240), self._content - t.px(40)))
+        label.pack(fill="x", anchor="w")
+        if note:
+            tk.Label(frame, text=note, background=t.palette.surface, foreground=t.palette.muted,
+                     font=t.font_small, justify="left", anchor="w",
+                     wraplength=max(t.px(240), self._content - t.px(40))).pack(fill="x", anchor="w", pady=(t.px(2), 0))
+        row = tk.Frame(frame, background=t.palette.surface)
+        row.pack(fill="x", anchor="w", pady=(t.px(6), 0))
+        card = ActionCard(frame, label)
+        from tkinter import ttk
+        for caption, command, primary in actions:
+            button = ttk.Button(row, text=caption, style="Card.Primary.TButton" if primary else "Card.TButton",
+                                command=lambda fn=command, c=caption: card.press(fn, c))
+            button.pack(side="left", padx=(0, t.px(6)))
+            card.buttons.append(button)
+        with _Writable(self.text):
+            self._ensure_newline()
+            start = self.text.index(self._end())
+            self.text.window_create(self._end(), window=frame, padx=0, pady=t.px(4))
+            self._apply_gap(start, GAP_MESSAGE)
+            self.text.insert(self._end(), "\n")
+        self._follow(at)
+        return card
+
+    def add_plan(self, entries) -> None:
+        """План агента: строки «☐ / ◐ / ☑ пункт» (ACP присылает план целиком при каждом изменении)."""
+        marks = {"completed": "☑", "in_progress": "◐"}
+        lines = []
+        for entry in entries or []:
+            if isinstance(entry, dict) and str(entry.get("content") or "").strip():
+                lines.append(f"{marks.get(entry.get('status'), '☐')} {str(entry['content']).strip()}")
+        if not lines:
+            return
+        at = self._at_bottom()
+        with _Writable(self.text):
+            self._insert_line("План:\n" + "\n".join(lines), ("system",), GAP_MESSAGE)
         self._follow(at)
 
     def add_tool_start(self, call_id: str, name: str, arguments: dict) -> None:
