@@ -244,7 +244,7 @@ class AgentWindowTests(unittest.TestCase):
             self.assertIn("ключ", dialog.status_label.cget("text").lower())
             dialog.key_var.set("sk-new")
             dialog._check()
-            self.assertTrue(self._pump(3, lambda: dialog._models), "модели не загрузились")
+            self.assertTrue(self._pump(3, lambda: "m-small" in dialog._models), "модели не загрузились")
             self.assertEqual(calls, ["sk-new"])
             self.assertEqual(dialog.model_var.get(), "m-small")
             self.assertEqual(dialog.ctx_var.get(), "64000")

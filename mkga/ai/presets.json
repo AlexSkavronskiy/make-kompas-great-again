@@ -74,7 +74,7 @@
   },
   {
    "id": "qwen-intl",
-   "title": "Qwen (Alibaba Cloud, Сингапур)",
+   "title": "Qwen (Alibaba Cloud)",
    "kind": "openai_compatible",
    "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
    "models": [],
@@ -90,7 +90,7 @@
   },
   {
    "id": "qwen-cn",
-   "title": "Qwen (Alibaba Cloud, Пекин)",
+   "title": "Qwen (Alibaba Cloud China)",
    "kind": "openai_compatible",
    "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
    "models": [],
@@ -121,8 +121,24 @@
    "setup_url": null
   },
   {
+   "id": "ollama-cloud",
+   "title": "Ollama Cloud (по ключу)",
+   "kind": "openai_compatible",
+   "base_url": "https://ollama.com/v1",
+   "models": [],
+   "model": "",
+   "context_window": null,
+   "needs_key": true,
+   "country": null,
+   "account": null,
+   "notes": "Облачные модели Ollama напрямую, без приложения на компьютере: ключ из аккаунта Ollama. Названия моделей без «:cloud». Если приложение Ollama уже установлено, проще выбрать «Ollama».",
+   "key_url": "https://ollama.com/settings/keys",
+   "pricing_url": "https://ollama.com/pricing",
+   "setup_url": null
+  },
+  {
    "id": "ollama",
-   "title": "Ollama (локально)",
+   "title": "Ollama",
    "kind": "openai_compatible",
    "base_url": "http://localhost:11434/v1",
    "models": [],
@@ -131,14 +147,14 @@
    "needs_key": false,
    "country": null,
    "account": null,
-   "notes": "Локальный сервер Ollama: данные не покидают компьютер, ключ не нужен.",
+   "notes": "Приложение Ollama на этом компьютере. Модели, скачанные в него, работают без интернета и ключа. Облачные модели Ollama (название оканчивается на «cloud», например gemma4:cloud) тоже идут через приложение: войдите в нём в свой аккаунт Ollama; такие запросы уходят на серверы Ollama.",
    "key_url": null,
    "pricing_url": null,
    "setup_url": "https://ollama.com/download"
   },
   {
    "id": "lmstudio",
-   "title": "LM Studio (локально)",
+   "title": "LM Studio",
    "kind": "openai_compatible",
    "base_url": "http://localhost:1234/v1",
    "models": [],

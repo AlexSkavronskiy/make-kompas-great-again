@@ -828,14 +828,15 @@ class AgentWindow(WindowBase):
     def _consent_ok(self, provider) -> bool:
         if not ai_config.needs_consent(provider):
             return True
-        state = ai_config.consent_state(provider.base_url)
+        address = ai_config.consent_address(provider)
+        state = ai_config.consent_state(address)
         if state is None:
             try:
                 allowed = ask_consent(self.root, provider, self._preset(provider))
             except Exception:  # noqa: BLE001 - не показали окно, значит не разрешаем
                 allowed = False
             try:
-                ai_config.set_consent(provider.base_url, allowed)
+                ai_config.set_consent(address, allowed)
             except ai_config.ConfigError as exc:
                 self.log(f"Согласие не сохранено: {exc}", tag="error")
             state = allowed

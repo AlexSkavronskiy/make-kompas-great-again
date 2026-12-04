@@ -93,10 +93,13 @@ HELP = {
         "Ключ хранится только в Диспетчере учётных данных Windows и в файлы MKGA не попадает."
     ),
     "server": (
-        "Модель работает на вашем компьютере в отдельной программе (Ollama или LM Studio). Ключ не нужен, "
-        "данные никуда не отправляются.\n\n"
-        "Установите программу по ссылке, скачайте в ней модель и оставьте программу запущенной. Затем "
-        "нажмите «Проверить подключение»: MKGA получит список скачанных моделей."
+        "MKGA обращается к приложению (Ollama или LM Studio) на этом компьютере, ключ не нужен.\n\n"
+        "Модели, скачанные в приложение, работают на компьютере: бесплатно, данные никуда не уходят.\n\n"
+        "Облачные модели Ollama (название оканчивается на «cloud», например deepseek-v4.1-flash:cloud) тоже "
+        "идут через приложение: войдите в нём в аккаунт Ollama. Такие запросы уходят на серверы Ollama, "
+        "поэтому перед первым из них MKGA спросит согласие.\n\n"
+        "Установите приложение по ссылке «скачать», оставьте его запущенным и нажмите «Проверить подключение»: "
+        "MKGA получит список моделей."
     ),
     "model": (
         "Какая нейросеть будет отвечать. Список приходит от провайдера после проверки ключа.\n\n"
@@ -134,16 +137,33 @@ HELP = {
 
 # Короткое описание плитки выбора; полное — в presets.json (notes).
 TILE_HINTS = {
-    "anthropic": "Модели Claude. Серверы: США",
-    "openai": "Модели GPT. Серверы: США",
-    "gemini": "Модели Google Gemini. Серверы: США",
-    "deepseek": "Недорогие модели. Серверы: Китай",
-    "qwen-intl": "Alibaba Cloud. Серверы: Сингапур",
-    "qwen-cn": "Alibaba Cloud. Серверы: Китай",
+    "anthropic": "Модели Claude",
+    "openai": "Модели GPT",
+    "gemini": "Модели Google Gemini",
+    "deepseek": "Недорогие модели DeepSeek",
+    "qwen-intl": "Модели Qwen, международный аккаунт Alibaba Cloud",
+    "qwen-cn": "Модели Qwen, аккаунт Alibaba Cloud China",
     "openrouter": "Сотни моделей по одному ключу",
-    "ollama": "Бесплатно, нужна программа Ollama",
-    "lmstudio": "Бесплатно, нужна программа LM Studio",
+    "ollama-cloud": "Облачные модели Ollama без приложения",
+    "ollama": "Свои модели бесплатно и облачные :cloud",
+    "lmstudio": "Свои модели на компьютере, бесплатно",
 }
+
+SUBSCRIPTION_TEXT = (
+    "Подписка (Claude Pro/Max, ChatGPT Plus, Google AI Pro) и доступ по API — разные вещи.\n\n"
+    "Подписку можно использовать только в программах самого провайдера: Claude Code и Claude Desktop "
+    "у Anthropic, Codex у OpenAI. Сторонним программам, в том числе MKGA, Anthropic прямо запрещает "
+    "входить через подписку; у OpenAI ChatGPT и API — отдельные счета. Поэтому окно «ИИ-агент» "
+    "работает только по ключу API (оплата за токены) или с моделями через приложение на компьютере.\n\n"
+    "Как работать по подписке без оплаты API: подключите MKGA к Claude Code, Claude Desktop или Codex "
+    "как MCP-сервер. Тогда модель из вашей подписки получает те же инструменты MKGA (каталог, чтение "
+    "детали, рецепты, версии), а запись в файлы так же идёт только после «Разрешить».\n\n"
+    "Готовые настройки выдаёт команда в папке MKGA:\n"
+    "    mkga-cli.exe mcp-config --client claude-code\n"
+    "    mkga-cli.exe mcp-config --client claude-desktop --install\n"
+    "    mkga-cli.exe mcp-config --client codex\n\n"
+    "Подробно: docs/MCP.md в репозитории MKGA."
+)
 
 
 class _Tile(tk.Frame):
@@ -280,10 +300,12 @@ class ProvidersDialog(tk.Toplevel):
             ttk.Label(page, text=str(exc), style="Card.TLabel").grid(row=2, column=0, columnspan=2)
         cloud = [item for item in presets if item.get("needs_key")]
         local = [item for item in presets if not item.get("needs_key")]
+        self.subscription_tile = _Tile(page, t, "У меня подписка Claude или ChatGPT",
+                                       "Как работать по подписке без оплаты API", self._show_subscription)
         self.tiles: dict[str, _Tile] = {}
         row = 2
-        for caption, items in (("В облаке: нужен ключ API, оплата у провайдера", cloud),
-                               ("На этом компьютере: без ключа, бесплатно", local)):
+        for caption, items in (("В облаке по ключу API: оплата за токены у провайдера", cloud),
+                               ("Через приложение на компьютере: без ключа", local)):
             if not items:
                 continue
             ttk.Label(page, text=caption, style="Card.TLabel").grid(
@@ -298,6 +320,10 @@ class ProvidersDialog(tk.Toplevel):
                           pady=(0, t.px(6)))
                 self.tiles[pid] = tile
             row += (len(items) + 1) // 2
+        ttk.Label(page, text="По подписке", style="Card.TLabel").grid(
+            row=row, column=0, columnspan=2, sticky="w", pady=(t.pad_small, t.px(4)))
+        self.subscription_tile.grid(row=row + 1, column=0, sticky="ew", padx=(0, t.px(4)), pady=(0, t.px(6)))
+        row += 2
         self.choose_cancel = ttk.Button(page, text="Отмена", style="Card.TButton",
                                         command=self._cancel_choose)
         self.choose_cancel.grid(row=row, column=1, sticky="e", pady=(t.pad_small, 0))
@@ -437,6 +463,9 @@ class ProvidersDialog(tk.Toplevel):
             self.choose_cancel.grid_remove()
         self._show_page(self.choose_page)
 
+    def _show_subscription(self) -> None:
+        messagebox.showinfo("Подписка и ключ API", SUBSCRIPTION_TEXT, parent=self)
+
     def _cancel_choose(self) -> None:
         self._refresh_list(self._current or None)
 
@@ -469,7 +498,7 @@ class ProvidersDialog(tk.Toplevel):
             self.check_btn.grid_configure(column=1, sticky="e", padx=(t.px(6), 0))
             self.check_btn.configure(text="Проверить ключ")
         else:
-            ttk.Label(self.step1_head, text="1.  Программа на компьютере", style="Card.TLabel").grid(
+            ttk.Label(self.step1_head, text="1.  Приложение на компьютере", style="Card.TLabel").grid(
                 row=0, column=0)
             help_icon(self.step1_head, HELP["server"]).grid(row=0, column=1, padx=(t.px(6), 0))
             if preset.get("setup_url"):
@@ -572,7 +601,7 @@ class ProvidersDialog(tk.Toplevel):
             else:
                 self.key_note.configure(text="Вставьте ключ и нажмите «Проверить ключ».")
         else:
-            self.key_note.configure(text="Запустите программу, затем нажмите «Проверить подключение».")
+            self.key_note.configure(text="Запустите приложение, затем нажмите «Проверить подключение».")
         self._update_model_note()
         self.notes_label.configure(text=(preset or {}).get("notes", "") or "")
         if draft:
@@ -825,7 +854,7 @@ class ProvidersDialog(tk.Toplevel):
         if not self._enable_buttons():
             return
         if local:
-            message += "\nПрограмма запущена? Проверьте, что она открыта и в ней скачана модель."
+            message += "\nПриложение запущено? Проверьте, что оно открыто и в нём есть модель (или вход в аккаунт для :cloud)."
         self._set_status(message, True)
 
     def _models_loaded(self, data: list, check: bool, local: bool) -> None:
@@ -841,7 +870,7 @@ class ProvidersDialog(tk.Toplevel):
         self._update_model_note()
         if not self._models:
             self._set_status("Подключение есть, но моделей нет." + (
-                " Скачайте модель в программе." if local else ""), True)
+                " Скачайте модель в приложении." if local else ""), True)
             return
         ok = "Подключение работает." if local else "Ключ работает."
         if not local and self.key_var.get().strip():

@@ -32,6 +32,7 @@ PRESET_TABLE = {
     "qwen-intl": ("openai_compatible", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
     "qwen-cn": ("openai_compatible", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
     "openrouter": ("openai_compatible", "https://openrouter.ai/api/v1"),
+    "ollama-cloud": ("openai_compatible", "https://ollama.com/v1"),
     "ollama": ("openai_compatible", "http://localhost:11434/v1"),
     "lmstudio": ("openai_compatible", "http://localhost:1234/v1"),
 }
@@ -173,6 +174,21 @@ class ConsentTextTest(unittest.TestCase):
         self.assertFalse(needs_consent(provider_from_preset("ollama")))
         self.assertFalse(needs_consent(provider_from_preset("lmstudio")))
         self.assertTrue(needs_consent(provider_from_preset("deepseek")))
+
+    def test_ollama_cloud_model_needs_consent(self) -> None:
+        """Облачная модель через локальное приложение Ollama уходит в сеть: нужно согласие для ollama.com."""
+        from mkga.ai.config import consent_address, is_cloud_model
+        self.assertTrue(is_cloud_model("gemma4:cloud"))
+        self.assertTrue(is_cloud_model("gpt-oss:120b-cloud"))
+        self.assertFalse(is_cloud_model("qwen3:8b"))
+        self.assertFalse(is_cloud_model("cloud"))
+        provider = provider_from_preset("ollama")
+        provider.model = "deepseek-v4.1-flash:cloud"
+        self.assertTrue(needs_consent(provider))
+        self.assertEqual(consent_address(provider), "https://ollama.com")
+        provider.model = "qwen3:8b"
+        self.assertFalse(needs_consent(provider))
+        self.assertEqual(consent_address(provider), "http://localhost:11434/v1")
 
     def test_without_preset_country(self) -> None:
         provider = Provider(

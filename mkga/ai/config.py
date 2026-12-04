@@ -353,9 +353,33 @@ def provider_from_preset(preset_id: str, name: str | None = None) -> Provider:
 # --------------------------------------------------------------------------- согласие
 
 
+OLLAMA_CLOUD = "https://ollama.com"
+
+
+def is_cloud_model(model: str) -> bool:
+    """Облачная модель Ollama, запускаемая через локальное приложение (`gemma4:cloud`, `gpt-oss:120b-cloud`):
+    адрес локальный, но запрос уходит на серверы Ollama."""
+    name = (model or "").strip().lower()
+    if ":" not in name:
+        return False
+    return name.rsplit(":", 1)[1].endswith("cloud")
+
+
+def _local_cloud(provider: Any) -> bool:
+    return is_local(getattr(provider, "base_url", "") or "") and is_cloud_model(getattr(provider, "model", "") or "")
+
+
 def needs_consent(provider: Provider) -> bool:
-    """Нужно ли согласие на отправку данных: всё, что не на этом компьютере."""
-    return not is_local(getattr(provider, "base_url", "") or "")
+    """Нужно ли согласие на отправку данных: всё, что уходит с этого компьютера
+    (облачные провайдеры и облачные модели Ollama через локальное приложение)."""
+    return not is_local(getattr(provider, "base_url", "") or "") or _local_cloud(provider)
+
+
+def consent_address(provider: Provider) -> str:
+    """Адрес, куда на самом деле уходят данные: для облачной модели через локальный Ollama это ollama.com."""
+    if _local_cloud(provider):
+        return OLLAMA_CLOUD
+    return getattr(provider, "base_url", "") or ""
 
 
 def _preset_for(provider: Any, preset: dict | str | None) -> dict | None:
@@ -370,10 +394,12 @@ def _preset_for(provider: Any, preset: dict | str | None) -> dict | None:
 def consent_text(provider: Provider, preset: dict | None = None) -> str:
     """Текст окна согласия: что и куда уходит, где лежит ключ."""
     name = getattr(provider, "name", "") or "провайдеру"
-    base_url = getattr(provider, "base_url", "") or ""
+    base_url = consent_address(provider)
     info = _preset_for(provider, preset)
     country = (info or {}).get("country")
     host = _host(base_url) or base_url or "неизвестный сервер"
+    if _local_cloud(provider):
+        host += " (облачная модель Ollama: запросы идут через приложение Ollama на серверы Ollama)"
 
     lines = [
         f"Отправлять данные в «{name}»?",
