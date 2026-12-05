@@ -100,6 +100,7 @@ class DocumentConsistencyTests(unittest.TestCase):
         import mkga
         self.assertIn(f"Версия {mkga.__version__} Beta", read("README.md"))
         self.assertRegex(read("CHANGELOG.md"), rf"(?m)^## {re.escape(mkga.__version__)} Beta")
+        self.assertRegex(read("pyproject.toml"), rf'(?m)^version = "{re.escape(mkga.__version__)}"')
 
     def test_readme_and_roadmap_name_the_current_mod_version(self):
         import json

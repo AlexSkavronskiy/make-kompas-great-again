@@ -6,7 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Такие отчёты очень нужны: проект проверялся только на КОМПАС-3D v24 (полная версия). Отчёт заполняет матрицу
+        Такие отчёты очень нужны: проект проверялся на КОМПАС-3D v24 и v25 (полные версии); учебная и другие версии
+        не проверялись. Отчёт заполняет матрицу
         совместимости (`docs/COMPATIBILITY.md`). Как запустить проверки: `docs/VERIFICATION.md`.
         Проверки создают **собственный пустой документ** и пишут только во временную папку; ваши документы не трогаются.
   - type: input
@@ -32,7 +33,7 @@ body:
     id: mkga
     attributes:
       label: Версия MKGA и способ запуска
-      placeholder: "0.1.0, из исходников (Python 3.12)"
+      placeholder: "0.3.0, из исходников (Python 3.12)"
     validations:
       required: true
   - type: input
@@ -46,6 +47,10 @@ body:
       options:
         - label: "tests.test_live_kompas: подключение, версия API7 и API5, save_as с откатом"
         - label: "tests.test_live_model3d: построение тел, сверка объёма"
+        - label: "tests.test_live_components: каталог комплектующих, создание детали"
+        - label: "tests.test_live_recipe и tests.test_live_inspect: рецепты и чтение детали"
+        - label: "tests.test_live_versions: версии и GitCAD"
+        - label: "Окна трёх модов в поставке (каталог, GitCAD, «ИИ-агент») открываются и подключаются к КОМПАС"
         - label: "Хаб показывает версию и редакцию КОМПАС, мод запускается из хаба"
         - label: "Обычные тесты: python -m unittest discover -s tests -t ."
   - type: textarea
@@ -60,4 +65,4 @@ body:
     id: notes
     attributes:
       label: Замечания
-      description: Что отличалось от версии v24 (имена методов, поведение, значения констант).
+      description: Что отличалось от уже проверенных v24 и v25 (имена методов, поведение, значения констант).

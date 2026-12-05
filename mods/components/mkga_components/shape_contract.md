@@ -1,7 +1,7 @@
 # Контракт новой формы детали (C04)
 
 Каждая новая форма живёт в своём модуле `mkga_components/shape_<имя>.py`. Модуль экспортирует три словаря, ядро мода
-подключает их само (`shapes.EXTRA_MODULES`, `shapes._load_extra`, `drawing._load_extra_drawings`):
+подключает их само (`shapes.EXTRA_MODULES`, `shapes._load_extra`; там же регистрируются чертежи и расшифровки):
 
 ```python
 SHAPES: dict[str, Shape]                 # id формы -> shapes.Shape(...)
@@ -26,14 +26,14 @@ from .drawing import Drawing, Line, Circle, Poly, OUTLINE, THIN, CENTER, HIDDEN,
 - `check(dims, length)`: ShapeError с понятным русским текстом для невозможных размеров (всё, что сломает построение).
 - `volume(dims, length)`: ТОЧНЫЙ объём построенного тела в мм³ (формулой: теорема Паппа `revolved_volume` для тел
   вращения, площадь × толщина для выдавливаний, минус вырезы). Это главная проверка: на живом КОМПАС объём построенной
-  детали сверяется с этим числом с допуском `volume_tol` (1e-6). Поэтому модель должна строить РОВНО то, что считает
+  детали сверяется с этим числом с допуском `volume_tol` (по умолчанию 1e-6; у форм с коническими фасками он шире, а точность держит `verify`). Поэтому модель должна строить РОВНО то, что считает
   формула: если упрощаете (без зубьев, без витков резьбы, без скруглений), упрощайте и формулу, и опишите в `notes` JSON.
 - `build(part, dims, length)`: построение через `mkga.core.model3d.Part` ТОЛЬКО существующими операциями:
   `part.sketch("XOY"|"XOZ"|"YOZ")` с `circle`, `line`, `arc`, `polyline`, `rect`, `regular_polygon`;
   `part.extrude(sk, depth, direction=normal|reverse|both|middle)`, `part.cut_extrude(...)`,
   `part.revolve(sk, axis="OX"|"OY"|"OZ", cut=False)`, `part.thread(radius, length=None, start_near=(x,y,z))`.
   Новых операций (фаски, скругления, смещённые плоскости, массивы) нет и добавлять нельзя.
-  Обязательно прочитайте `docs/MODEL3D.md` (направления выдавливания, знаки осей эскиза на XOZ/YOZ, ловушки) и посмотрите
+  Обязательно прочитайте `../../docs/MODEL3D.md` (направления выдавливания, знаки осей эскиза на XOZ/YOZ, ловушки) и посмотрите
   соседние формы в shapes.py как образец (`_bolt_build`, `_nut_build`, `_pin_build`, `_tbolt_build`).
 - Правило осей мода: ось детали это OY, верх детали в плоскости XOZ (y = 0) или симметрично ей, тело ниже (y < 0).
 - Резьба только условным изображением `part.thread` (на цилиндрической грани радиуса d/2 или отверстия D1/2).
@@ -45,7 +45,7 @@ from .drawing import Drawing, Line, Circle, Poly, OUTLINE, THIN, CENTER, HIDDEN,
 
 ## Данные
 
-`data/standards/<id>.json` по образцу соседних файлов и `docs/ADDING_PARTS.md`: `id`, `category`, `subcategory`, `number`,
+`../data/standards/<id>.json` по образцу соседних файлов и [`../docs/ADDING_PARTS.md`](../docs/ADDING_PARTS.md): `id`, `category`, `subcategory`, `number`,
 `aliases`, `kind_name`, `full_name`, `section: "standard"`, `shape`, `classes`, `lengths` (если есть длина), `source`,
 `verified: false`, `notes`, `sizes` (`lmin`/`lmax` у типоразмеров с длиной). Числа только из черновика с источником,
 который дан в задании (ничего не выдумывать; нет числа, нет типоразмера). Ключи типоразмеров вида "M8", "M2.5", для
