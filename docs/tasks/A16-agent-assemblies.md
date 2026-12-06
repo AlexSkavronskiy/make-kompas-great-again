@@ -1,6 +1,22 @@
 # A16. ИИ-агент: создание сборок
 
-Статус: **не начато**. Пожелание владельца, 04.12.2026.
+Статус: **сделано без живой проверки (06.12.2026)**, живая часть не выполнена. Пожелание владельца, 04.12.2026.
+
+Что сделано (без КОМПАС, на фейке): п. 1 скрипт `tools/probe_assembly_api.py` (по справке SDK, НЕ запускался);
+п. 2 формат в `docs/AI_AND_VERSIONS.md`, раздел 4.4, проверка без КОМПАС (`mkga.core.assembly.parse/evaluate`,
+`recipe_validate`, `python -m mkga recipe validate`); п. 3 исполнитель `mkga/core/assembly.py` (одна сессия, сверка
+числа компонентов, положений, массы с суммой масс деталей и габарита с расчётом), фейк сборки в `mkga/core/fake.py`;
+п. 4 `mkga/mcp/assembly_tools.py` (`assembly_preview`, `assembly_create` с окном подтверждения), `.a3d` в
+`part_inspect` (`assembly.summarize_assembly`); п. 5 `mkga/ai/recipe_format.md` и пример в `docs/MCP.md`; п. 6 все
+файлы в папке сборки, готовые только по относительному пути внутри неё. Тесты `tests/test_assembly.py`.
+
+**Безопасность до живой проверки:** на настоящем КОМПАС исполнитель отказывает до построения, если рецепту нужны
+операции не из `assembly.VERIFIED_OPS` (проверены только новая сборка и вставка из файла); владелец снимает запрет
+для проверки переменной `MKGA_ASSEMBLY_UNVERIFIED=1`. Осталось: `python tools/probe_assembly_api.py all` и
+`MKGA_LIVE_KOMPAS=1 python -m unittest tests.test_live_assembly -v` на v25, перенос результатов в
+`docs/MODEL3D.md` и `VERIFIED_OPS`, затем агент в окне мода по текстовому заданию (критерий «Готово, когда»).
+Вопросы к проверке: значения `MateConstraintType`, читается ли габарит сборки (`ResultBodies`), фиксирует ли КОМПАС
+первый вставленный компонент сам, нужен ли `RebuildModel`.
 
 ## Зачем
 
