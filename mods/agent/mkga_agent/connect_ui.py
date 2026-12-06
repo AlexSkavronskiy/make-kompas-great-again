@@ -28,6 +28,7 @@ from tkinter import messagebox, ttk
 
 from mkga.ai import accounts, acp
 from mkga.ai.credentials import KeyStoreError
+from mkga.ui.theme import geometry_over
 
 from . import account_ui
 from .acp_ui import label_of, work_dir
@@ -78,7 +79,7 @@ class ConnectDialog(tk.Toplevel):
         self.transient(window.root)
         self.configure(background=t.palette.bg)
         height = min(t.px(640), max(t.px(520), self.winfo_screenheight() - t.px(80)))
-        self.geometry(f"{t.px(680)}x{height}")
+        self.geometry(geometry_over(window.root, t.px(680), height))     # над окном агента, не в углу экрана
         self.minsize(t.px(560), t.px(480))
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)

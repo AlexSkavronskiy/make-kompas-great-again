@@ -19,6 +19,7 @@ from mkga.mcp import client_install
 from mkga.mcp.client_config import ClientConfigError
 from mkga.ui import dock
 from mkga.ui.tooltip import help_icon
+from mkga.ui.theme import geometry_over
 
 __all__ = ["ClientsDialog", "EXAMPLES", "STEPS"]
 
@@ -86,7 +87,7 @@ class ClientsDialog(tk.Toplevel):
         self.transient(owner)
         self.configure(background=t.palette.bg)
         height = min(t.px(700), max(t.px(560), self.winfo_screenheight() - t.px(80)))
-        self.geometry(f"{t.px(1040)}x{height}")
+        self.geometry(geometry_over(owner, t.px(1040), height))
         self.minsize(t.px(860), t.px(520))
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
