@@ -377,7 +377,10 @@ try {
 }
 if (-not $NoRestart) {
     $exePath = Join-Path $AppDir $Exe
-    if (Test-Path -LiteralPath $exePath) { Start-Process -FilePath $exePath -WorkingDirectory $AppDir }
+    # Хаб после обновления открывается обычным окном и поверх остальных (в 1 из 4 живых проб 06.12.2026 он запускался
+    # свёрнутым): -WindowStyle Normal и метка MKGA_AFTER_UPDATE, по ней хаб сам выводит окно вперёд.
+    $env:MKGA_AFTER_UPDATE = '1'
+    if (Test-Path -LiteralPath $exePath) { Start-Process -FilePath $exePath -WorkingDirectory $AppDir -WindowStyle Normal }
 }
 if ($ok) { exit 0 } else { exit 1 }
 """

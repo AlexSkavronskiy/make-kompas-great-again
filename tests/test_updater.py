@@ -311,6 +311,10 @@ class ApplyScriptTests(unittest.TestCase):
         self.assertEqual(other, [])
         self.assertEqual(updater.blocking_programs(self.target, exclude_pid=procs[0].pid), [])
 
+    def test_script_restarts_the_hub_as_a_normal_window_marked_after_update(self):
+        self.assertIn("-WindowStyle Normal", updater.APPLY_SCRIPT)
+        self.assertIn("$env:MKGA_AFTER_UPDATE = '1'", updater.APPLY_SCRIPT)
+
     def test_script_is_written_with_a_bom_so_powershell_reads_cyrillic(self):
         path = updater.write_script(self.work)
         self.assertTrue(path.read_bytes().startswith(b"\xef\xbb\xbf"))

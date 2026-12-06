@@ -375,6 +375,23 @@ class HubTests(unittest.TestCase):
         self.assertTrue(win.h_warn.winfo_ismapped())
         self.assertIn("new.txt", win.h_warn.cget("text"))
 
+    def test_bring_to_front_restores_a_minimized_window(self):
+        """После перезапуска обновлением окно разворачивается и на время встаёт поверх остальных."""
+        win = self._hub()
+        win.root.update()
+        win.root.iconify()
+        win.root.update()
+        calls = []
+        real = win.root.attributes
+        with mock.patch.object(win.root, "attributes",
+                               side_effect=lambda *a: calls.append(a) or real(*a)):   # без оконного менеджера Xvfb
+            win.bring_to_front(topmost_ms=50)                                       # не хранит -topmost: смотрим вызовы
+            win.root.update()
+            self.assertEqual(win.root.state(), "normal")
+            self.assertEqual(calls, [("-topmost", True)])
+            settle(win, lambda: len(calls) == 2)
+        self.assertEqual(calls[1], ("-topmost", False))
+
     def test_history_long_names_keep_their_extensions(self):
         """Два файла с одинаковым длинным началом различимы: имя сокращается серединой, расширение видно."""
         self._make_history()

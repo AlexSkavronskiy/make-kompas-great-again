@@ -432,6 +432,24 @@ class HubWindow(WindowBase):
         self._set_visible_page(self._mods_page)
         self.refresh_rows()
 
+    def bring_to_front(self, topmost_ms: int = 1500) -> None:
+        """Развернуть окно, поднять поверх остальных и дать фокус (после перезапуска обновлением).
+
+        Windows иногда показывает окно процесса, запущенного из скрытого скрипта, свёрнутым или позади других (живая
+        проба 06.12.2026: 1 раз из 4 хаб после обновления был только кнопкой в панели задач). «Поверх всех» только на
+        `topmost_ms`, чтобы окно не мешало дальше.
+        """
+        root = self.root
+        try:
+            if root.state() in ("iconic", "withdrawn"):
+                root.deiconify()
+            root.lift()
+            root.attributes("-topmost", True)
+            root.focus_force()
+            root.after(topmost_ms, lambda: root.winfo_exists() and root.attributes("-topmost", False))
+        except tk.TclError:
+            pass
+
     def _set_visible_page(self, page: ttk.Frame) -> None:
         """Показать одну страницу, другую убрать из раскладки (`grid_remove`), а не просто закрыть сверху.
 
@@ -1159,10 +1177,14 @@ def run_hub(registry: str, mods_dir: str | Path, store: BackupStore | None = Non
     mods_dir = Path(mods_dir)
     settings_path = mods_dir.parent / "data" / "hub" / "settings.json"
     state: dict | None = None
+    after_update = os.environ.pop("MKGA_AFTER_UPDATE", "") == "1"   # запущен скриптом замены после обновления
     while True:
         theme_name = Settings(settings_path).get("theme", "system")
         win = HubWindow(mods_dir=mods_dir, registry=registry, store=store, theme_name=theme_name, state=state,
                         update_ops=updater.UpdateOps(), log_dir=default_log_dir())
+        if after_update:
+            win.root.after_idle(win.bring_to_front)
+            after_update = False
         win.mainloop()
         if not win.restart_requested:
             break
