@@ -160,6 +160,34 @@ def format_size(size: int | None) -> str:
     return ""  # недостижимо
 
 
+def fit_middle(name: str, fits, ellipsis: str = "…") -> str:
+    """Сократить имя файла серединой так, чтобы `fits(text)` было истинно, сохранив расширение целиком.
+
+    «Фрактальный литой кронштейн.m3d» → «Фрактальный…штейн.m3d»: у двух файлов с одинаковым началом остаются видны
+    расширения (`.m3d` и `.mkga.json`), иначе таблица обрезает конец и файлы не различить. `fits` меряет текст
+    (в окне это ширина шрифта в столбце), без окна можно передать проверку длины.
+    """
+    if fits(name):
+        return name
+    suffix = "".join(Path(name).suffixes)
+    if len(suffix) > 12 or len(suffix) >= len(name):     # «точки» в середине имени, а не расширение
+        suffix = ""
+    stem = name[:len(name) - len(suffix)]
+    head_tail = len(stem)
+    best = ellipsis + suffix
+    lo, hi = 0, head_tail
+    while lo <= hi:                                       # сколько символов имени оставить (поровну с краёв)
+        keep = (lo + hi) // 2
+        head = (keep + 1) // 2
+        tail = keep // 2
+        text = stem[:head] + ellipsis + (stem[len(stem) - tail:] if tail else "") + suffix
+        if fits(text):
+            best, lo = text, keep + 1
+        else:
+            hi = keep - 1
+    return best
+
+
 @dataclass(frozen=True)
 class FileChange:
     """Один файл сессии: что с ним сделал мод и (после проверки) менялся ли он потом.

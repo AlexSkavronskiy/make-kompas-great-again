@@ -262,3 +262,32 @@ class LauncherTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FitMiddleTests(unittest.TestCase):
+    """Имена файлов в карточке истории: сокращение серединой с видимым расширением."""
+
+    def test_short_name_unchanged(self):
+        from mkga.hub_model import fit_middle
+        self.assertEqual(fit_middle("Деталь.m3d", lambda t: len(t) <= 20), "Деталь.m3d")
+
+    def test_same_start_different_extensions_stay_distinct(self):
+        from mkga.hub_model import fit_middle
+        fits = lambda t: len(t) <= 18  # noqa: E731
+        a = fit_middle("Фрактальный литой кронштейн.m3d", fits)
+        b = fit_middle("Фрактальный литой кронштейн.mkga.json", fits)
+        self.assertTrue(a.endswith(".m3d") and b.endswith(".mkga.json"), (a, b))
+        self.assertNotEqual(a, b)
+        self.assertTrue(a.startswith("Фрак") and "…" in a)
+        self.assertLessEqual(len(a), 18)
+        self.assertLessEqual(len(b), 18)
+
+    def test_dots_inside_name_are_not_an_extension(self):
+        from mkga.hub_model import fit_middle
+        got = fit_middle("a.b.c.d.e.f.verylongsuffixname", lambda t: len(t) <= 18)
+        self.assertLessEqual(len(got), 18)
+        self.assertIn("…", got)
+
+    def test_nothing_fits_keeps_extension(self):
+        from mkga.hub_model import fit_middle
+        self.assertEqual(fit_middle("Длинное имя файла.m3d", lambda t: False), "….m3d")

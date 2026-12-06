@@ -375,6 +375,25 @@ class HubTests(unittest.TestCase):
         self.assertTrue(win.h_warn.winfo_ismapped())
         self.assertIn("new.txt", win.h_warn.cget("text"))
 
+    def test_history_long_names_keep_their_extensions(self):
+        """Два файла с одинаковым длинным началом различимы: имя сокращается серединой, расширение видно."""
+        self._make_history()
+        long = "Фрактальный литой кронштейн с длинным названием для проверки"
+        part, meta = self.base / f"{long}.m3d", self.base / f"{long}.mkga.json"
+        with self.store.begin("fasteners", "Деталь и рецепт") as s:
+            s.write_text(part, "деталь")
+            s.write_text(meta, "{}")
+        win = self._hub()
+        win.show_page("history")
+        newest = win.history_tree.get_children()[0]
+        win.history_tree.selection_set(newest)
+        win._on_history_select()
+        win.root.update()
+        names = [win.h_files.item(i, "values")[0] for i in win.h_files.get_children()]
+        self.assertEqual(len(names), 2)
+        self.assertTrue(names[0].endswith(".m3d") and names[1].endswith(".mkga.json"), names)
+        self.assertTrue(all("…" in n for n in names), names)
+
     def test_undo_conflict_asks_and_can_be_declined(self):
         f = self._make_history()
         f.write_text("правка пользователя после операции", encoding="utf-8")

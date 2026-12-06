@@ -21,7 +21,7 @@ import threading
 import tkinter as tk
 import urllib.error
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font, messagebox, ttk
 from typing import Callable
 
 from .. import __version__
@@ -30,10 +30,11 @@ from ..bundled import BUNDLED_REPO, BundledMod, bundled_by_id, load_bundled, mer
 from ..core.safe_io import BackupStore
 from ..core.settings import Settings
 from ..core.versions import OK, REFUSE, check_version
+from ..appdata import visible_path
 from ..hub_log import LogFile, default_log_dir
 from ..hub_model import (
-    AVAILABLE, INSTALLED, LOCAL, UPDATE, HistoryRow, ModRow, build_rows, check_history_row, filter_rows, history_rows,
-    missing_requirements, plan_text, undo_plan_text,
+    AVAILABLE, INSTALLED, LOCAL, UPDATE, HistoryRow, ModRow, build_rows, check_history_row, filter_rows, fit_middle,
+    history_rows, missing_requirements, plan_text, undo_plan_text,
 )
 from ..installer import (
     InstallError, PlannedChange, install_from_registry, install_zip, list_installed, plan_install, plan_install_entry,
@@ -377,8 +378,8 @@ class HubWindow(WindowBase):
         files.rowconfigure(0, weight=1)
         self.h_files = ttk.Treeview(files, columns=("file", "action", "size"), show="headings", selectmode="browse",
                                     height=5)
-        for col, title, w, stretch in (("file", "ФАЙЛ", 100, True), ("action", "ДЕЙСТВИЕ", 80, False),
-                                       ("size", "РАЗМЕР", 130, True)):
+        for col, title, w, stretch in (("file", "ФАЙЛ", 130, True), ("action", "ДЕЙСТВИЕ", 80, False),
+                                       ("size", "РАЗМЕР", 120, False)):
             self.h_files.heading(col, text=title, anchor="w")
             self.h_files.column(col, width=t.px(w), stretch=stretch)
         self.h_files.tag_configure("changed", foreground=p.error)
@@ -387,6 +388,7 @@ class HubWindow(WindowBase):
         fsb.grid(row=0, column=1, sticky="ns")
         self.h_files.configure(yscrollcommand=fsb.set)
         self.h_files.bind("<<TreeviewSelect>>", lambda _e: self._show_history_file())
+        self.h_files.bind("<Configure>", lambda _e: self._fit_history_names(), add="+")
         self.h_path = ttk.Label(box, style="Card.Small.Muted.TLabel", wraplength=width, justify="left")
         self.h_path.grid(row=5, column=0, sticky="w", pady=(t.pad_small, 0))
         self.h_box.grid_remove()
@@ -399,7 +401,7 @@ class HubWindow(WindowBase):
         page.columnconfigure(0, weight=1)
         ttk.Label(page, text="Журнал", style="Title.TLabel").grid(row=0, column=0, sticky="w")
         if self.log_file is not None:
-            where = (f"Действия хаба и вывод запущенных модов. Копия пишется в файлы {self.log_file.directory} "
+            where = (f"Действия хаба и вывод запущенных модов. Копия пишется в файлы {visible_path(self.log_file.directory)} "
                      "(hub-<дата>.log, не больше 5 файлов по 1 МБ, старые удаляются сами).")
         else:
             where = "Действия хаба и вывод запущенных модов. Запись журнала в файл в этом окне отключена."
@@ -421,14 +423,38 @@ class HubWindow(WindowBase):
         if key == "log":
             return
         if key == "history":
-            self._history_page.tkraise()
+            self._set_visible_page(self._history_page)
             self.refresh_history()
             return
         self._title.configure(text="Каталог" if key == "catalog" else "Установленные")
         for b in (self._file_btn, self._folder_btn):
             b.grid() if key == "catalog" else b.grid_remove()
-        self._mods_page.tkraise()
+        self._set_visible_page(self._mods_page)
         self.refresh_rows()
+
+    def _set_visible_page(self, page: ttk.Frame) -> None:
+        """Показать одну страницу, другую убрать из раскладки (`grid_remove`), а не просто закрыть сверху.
+
+        Закрытая `tkraise` страница всё равно раскладывается при каждом изменении размера окна: с карточкой файлов
+        истории это заметно удлиняло шаг перерисовки хаба (замер владельца 06.12.2026, 200%: p95 372 мс).
+        """
+        for other in (self._mods_page, self._history_page):
+            if other is page:
+                other.grid()
+            else:
+                other.grid_remove()
+
+    def fit_min_size(self) -> None:
+        """Минимальный размер окна считается по ОБЕИМ страницам (каталог и история), чтобы при переключении окно
+        не оказалось меньше нужного; потом скрытая страница снова убирается из раскладки."""
+        hidden = [p for p in (self._mods_page, self._history_page) if not p.winfo_manager()]
+        for p in hidden:
+            p.grid()
+        try:
+            super().fit_min_size()
+        finally:
+            for p in hidden:
+                p.grid_remove()
 
     def _show_log_page(self, on: bool) -> None:
         """Страница «Журнал»: шапка вместо страниц, карточка журнала растягивается на всю высоту."""
@@ -459,10 +485,11 @@ class HubWindow(WindowBase):
         except OSError as e:
             self.log(f"Папка журналов недоступна: {e}", tag="error")
             return
+        shown = visible_path(folder)                       # Python из Store: настоящая папка в Packages\...\LocalCache
         if hasattr(os, "startfile"):
-            os.startfile(folder)  # noqa: S606  (папка журналов самого MKGA)
+            os.startfile(shown)  # noqa: S606  (папка журналов самого MKGA)
         else:
-            self.log(f"Папка журналов: {folder}", tag="muted")
+            self.log(f"Папка журналов: {shown}", tag="muted")
 
     def refresh_rows(self) -> None:
         self.rows = build_rows(merge_entries(self.entries, list(self._bundled.values())), list_installed(self.mods_dir))
@@ -765,10 +792,11 @@ class HubWindow(WindowBase):
 
     def _open_mods_dir(self) -> None:
         self.mods_dir.mkdir(parents=True, exist_ok=True)
+        shown = visible_path(self.mods_dir)
         if hasattr(os, "startfile"):
-            os.startfile(self.mods_dir)  # noqa: S606  (папка модов самого MKGA)
+            os.startfile(shown)  # noqa: S606  (папка модов самого MKGA)
         else:
-            self.log(f"Папка модов: {self.mods_dir}", tag="muted")
+            self.log(f"Папка модов: {shown}", tag="muted")
 
     # =========================== история и откат ======================================================
     def refresh_history(self) -> None:
@@ -840,7 +868,25 @@ class HubWindow(WindowBase):
             self.h_files.insert("", "end", iid=str(i), values=(c.name, c.action_label, c.size_text),
                                 tags=("changed",) if c.changed_after else ())
         self._history_files = row.changes
+        self._fit_history_names()
         self._show_history_file()
+
+    def _fit_history_names(self) -> None:
+        """Имена файлов в столбце «Файл» сокращаются серединой, расширение видно всегда (`fit_middle`).
+
+        Иначе таблица обрезает конец имени, и «Деталь.m3d» не отличить от «Деталь.mkga.json». Полное имя и путь
+        показываются под таблицей при выборе строки.
+        """
+        changes = self._history_files
+        if not changes:
+            return
+        fnt = font.nametofont("TkDefaultFont")
+        room = max(int(self.h_files.column("file", "width")) - self.theme.px(14), self.theme.px(30))
+        fits = lambda text: fnt.measure(text) <= room  # noqa: E731
+        for i, c in enumerate(changes):
+            iid = str(i)
+            if self.h_files.exists(iid):
+                self.h_files.set(iid, "file", fit_middle(c.name, fits))
 
     def _show_history_file(self) -> None:
         """Под таблицей: полный путь выбранного файла (или подсказка). Содержимое файлов не показывается."""
