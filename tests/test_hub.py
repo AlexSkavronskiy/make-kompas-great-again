@@ -143,22 +143,43 @@ class HubTests(unittest.TestCase):
         self.assertTrue(win.d_compat.cget("text").startswith("!"))
 
     # --- установка, удаление, запуск -----------------------------------------------------------
-    def test_install_updates_the_list(self):
+    def test_install_shows_the_plan_first_and_updates_the_list(self):
         win = self._hub()
         self._select("fasteners")
-        win._install_selected()
-        win.wait_idle()
+        with mock.patch("tkinter.messagebox.askyesno", return_value=False) as ask:   # отказались после плана
+            win._install_selected()
+            win.wait_idle()
+        self.assertEqual(self.installed_calls, [])                    # ничего не скачано и не поставлено
+        self.assertIn(str(self.mods / "fasteners"), ask.call_args[0][1])
+        self.assertIn("Будет создана папка", ask.call_args[0][1])
+        self.assertIn("Установка «Метизы» отменена", self.log())
+        with mock.patch("tkinter.messagebox.askyesno", return_value=True):
+            win._install_selected()
+            win.wait_idle()
         self.assertEqual(self.installed_calls, ["fasteners"])
         self.assertEqual(win.tree.item("fasteners", "values")[2], "Установлен")
         self.assertIn("Установлено: Метизы", self.log())
+
+    def test_update_plan_names_the_replaced_version(self):
+        self._write_mod("fasteners", "0.1.0")
+        win = self._hub()
+        self._select("fasteners")
+        with mock.patch("tkinter.messagebox.askyesno", return_value=False) as ask:
+            win._install_selected()
+            win.wait_idle()
+        text = ask.call_args[0][1]
+        self.assertIn("Будет заменена папка", text)
+        self.assertIn("0.1.0 Beta → 0.2.0 Beta", text)
+        self.assertEqual(self.installed_calls, [])
 
     def test_install_error_is_reported_not_raised(self):
         from mkga.installer import InstallError
         win = self._hub()
         win._installer = mock.Mock(side_effect=InstallError("хеш архива не совпал с реестром"))
         self._select("fasteners")
-        win._install_selected()
-        win.wait_idle()
+        with mock.patch("tkinter.messagebox.askyesno", return_value=True):
+            win._install_selected()
+            win.wait_idle()
         self.assertIn("хеш архива не совпал", self.log())
         self.assertEqual(win.tree.item("fasteners", "values")[2], "Не установлен")
 
@@ -166,9 +187,13 @@ class HubTests(unittest.TestCase):
         self._write_mod("converter", "1.0.0")
         win = self._hub()
         self._select("converter")
-        with mock.patch("tkinter.messagebox.askyesno", return_value=False):
+        with mock.patch("tkinter.messagebox.askyesno", return_value=False) as ask:
             win._uninstall_selected()
+            win.wait_idle()
         self.assertTrue((self.mods / "converter").exists())      # отказались: ничего не удалено
+        text = ask.call_args[0][1]
+        self.assertIn(f"Будет удалена папка {self.mods / 'converter'}", text)
+        self.assertIn("файлов 2", text)
         with mock.patch("tkinter.messagebox.askyesno", return_value=True):
             win._uninstall_selected()
             win.wait_idle()
@@ -207,19 +232,32 @@ class HubTests(unittest.TestCase):
         settle(win, lambda: "не запущен: ему нужны пакеты" in self.log())
 
     def test_install_from_file_warns_first(self):
+        from tests.helpers import good_manifest, make_zip
+        archive = make_zip(self.base / "mod.zip", good_manifest(id="from-zip", version="0.0.1", name="Из файла"))
         win = self._hub()
-        win._zip_installer = mock.Mock(return_value=self._write_mod("from-zip", "0.0.1"))
-        with mock.patch("tkinter.filedialog.askopenfilename", return_value="C:/x/mod.zip"), \
+        with mock.patch("tkinter.filedialog.askopenfilename", return_value=str(archive)), \
                 mock.patch("tkinter.messagebox.askyesno", return_value=False) as ask:
             win._install_from_file()
-        win._zip_installer.assert_not_called()                    # отказались после предупреждения
+            win.wait_idle()
+        self.assertFalse(self.mods.exists())                      # отказались после предупреждения: ничего не создано
         self.assertIn("выполняет код", ask.call_args[0][1])
-        with mock.patch("tkinter.filedialog.askopenfilename", return_value="C:/x/mod.zip"), \
+        self.assertIn(f"Будет создана папка {self.mods / 'from-zip'}", ask.call_args[0][1])
+        with mock.patch("tkinter.filedialog.askopenfilename", return_value=str(archive)), \
                 mock.patch("tkinter.messagebox.askyesno", return_value=True):
             win._install_from_file()
             win.wait_idle()
-        win._zip_installer.assert_called_once()
         self.assertIn("from-zip", self._ids())
+
+    def test_broken_archive_is_reported_before_any_question(self):
+        bad = self.base / "bad.zip"
+        bad.write_bytes(b"not a zip")
+        win = self._hub()
+        with mock.patch("tkinter.filedialog.askopenfilename", return_value=str(bad)), \
+                mock.patch("tkinter.messagebox.askyesno", return_value=True) as ask:
+            win._install_from_file()
+            win.wait_idle()
+        ask.assert_not_called()
+        self.assertIn("не является zip-архивом", self.log())
 
     # --- история и откат ------------------------------------------------------------------------
     def _make_history(self):
@@ -276,10 +314,12 @@ class HubTests(unittest.TestCase):
         self.assertEqual(self._ids(), [mod.id])
         self.assertEqual(win.tree.item(mod.id, "values")[2], "Не установлен")
         self._select(mod.id)
-        with mock.patch.object(win, "_installer", side_effect=AssertionError("сеть не нужна")):
+        with mock.patch.object(win, "_installer", side_effect=AssertionError("сеть не нужна")), \
+                mock.patch("tkinter.messagebox.askyesno", return_value=True) as ask:
             win._install_selected()
             settle(win, lambda: win.tree.item(mod.id, "values")[2] == "Установлен")
         self.assertIn("из поставки", self.log())
+        self.assertIn("файлов", ask.call_args[0][1])               # план поставки знает состав архива заранее
 
     def test_history_lists_and_undoes(self):
         f = self._make_history()
@@ -288,15 +328,76 @@ class HubTests(unittest.TestCase):
         (row_id,) = win.history_tree.get_children()
         self.assertEqual(win.history_tree.item(row_id, "values")[3], "Применено")
         self.assertTrue(win.undo_btn.instate(["disabled"]))       # ничего не выбрано
+        self.assertFalse(win.h_box.winfo_ismapped())
         win.history_tree.selection_set(row_id)
-        win._update_history_buttons()
+        win._on_history_select()
         self.assertFalse(win.undo_btn.instate(["disabled"]))
+        with mock.patch("tkinter.messagebox.askyesno", return_value=False) as ask:   # сначала план, отказ
+            win._undo_selected()
+            win.wait_idle()
+        self.assertIn("f.txt: вернётся прежний", ask.call_args[0][1])
+        self.assertEqual(f.read_text(encoding="utf-8"), "после")   # ничего не тронуто
         with mock.patch("tkinter.messagebox.askyesno", return_value=True):
             win._undo_selected()
             win.wait_idle()
         self.assertEqual(f.read_text(encoding="utf-8"), "до")
         self.assertEqual(win.history_tree.item(row_id, "values")[3], "Откачено")
         self.assertIn("Откат выполнен", self.log())
+
+    def test_history_details_list_the_files_of_the_selected_entry(self):
+        f = self._make_history()
+        created = self.base / "new.txt"
+        with self.store.begin("fasteners", "Две правки") as s:
+            s.write_text(f, "после после")
+            s.write_text(created, "новый")
+        win = self._hub()
+        win.show_page("history")
+        newest = win.history_tree.get_children()[0]
+        win.history_tree.selection_set(newest)
+        win._on_history_select()
+        settle(win, lambda: newest in win._history_checks)          # размеры «после» проверены в фоне
+        win.root.update()
+        self.assertTrue(win.h_box.winfo_ismapped())
+        self.assertEqual(win.h_title.cget("text"), "Две правки")
+        rows = [win.h_files.item(i, "values") for i in win.h_files.get_children()]
+        self.assertEqual([r[:2] for r in rows], [("f.txt", "Изменён"), ("new.txt", "Создан")])
+        self.assertEqual(rows[0][2], "10 Б → 21 Б")                  # «после» и «после после» в UTF-8
+        self.assertEqual(rows[1][2], "— → 10 Б")
+        self.assertFalse(win.h_warn.winfo_ismapped())
+        win.h_files.selection_set(win.h_files.get_children()[1])
+        win._show_history_file()
+        self.assertEqual(win.h_path.cget("text"), str(created.resolve()))
+        # файл правят после операции: карточка предупреждает
+        created.write_text("правка пользователя", encoding="utf-8")
+        win.refresh_history()
+        settle(win, lambda: newest in win._history_checks)
+        win.root.update()
+        self.assertTrue(win.h_warn.winfo_ismapped())
+        self.assertIn("new.txt", win.h_warn.cget("text"))
+
+    def test_history_long_names_keep_their_extensions(self):
+        """Два файла с одинаковым длинным началом различимы: имя сокращается серединой, расширение видно."""
+        self._make_history()
+        long = "Фрактальный литой кронштейн с длинным названием для проверки"
+        part, meta = self.base / f"{long}.m3d", self.base / f"{long}.mkga.json"
+        with self.store.begin("fasteners", "Деталь и рецепт") as s:
+            s.write_text(part, "деталь")
+            s.write_text(meta, "{}")
+        win = self._hub()
+        win.show_page("history")
+        newest = win.history_tree.get_children()[0]
+        win.history_tree.selection_set(newest)
+        win._on_history_select()
+        win.root.update()
+        names = [win.h_files.item(i, "values")[0] for i in win.h_files.get_children()]
+        self.assertEqual(len(names), 2)
+        self.assertTrue(names[0].endswith(".m3d") and names[1].endswith(".mkga.json"), names)
+        self.assertTrue(all("…" in n for n in names), names)
+        # столбец «Размер» вмещает самый длинный текст размера
+        from tkinter import font
+        fnt = font.nametofont("TkDefaultFont")
+        sizes = [win.h_files.item(i, "values")[2] for i in win.h_files.get_children()]
+        self.assertGreaterEqual(int(win.h_files.column("size", "width")), max(fnt.measure(t) for t in sizes))
 
     def test_undo_conflict_asks_and_can_be_declined(self):
         f = self._make_history()
@@ -307,11 +408,51 @@ class HubTests(unittest.TestCase):
         win.history_tree.selection_set(row_id)
         win._update_history_buttons()
         answers = iter([True, False])                              # подтвердить откат, отказаться от force
-        with mock.patch("tkinter.messagebox.askyesno", side_effect=lambda *a, **k: next(answers)):
+        with mock.patch("tkinter.messagebox.askyesno", side_effect=lambda *a, **k: next(answers)) as ask:
             win._undo_selected()
             win.wait_idle()
         self.assertEqual(f.read_text(encoding="utf-8"), "правка пользователя после операции")  # не затёрто
         self.assertIn("Откат отменён", self.log())
+        self.assertIn("Внимание: после операции изменены файлы: f.txt", ask.call_args_list[0][0][1])
+        self.assertIn("правки в них будут потеряны", ask.call_args_list[1][0][1])
+        answers = iter([True, True])                               # явное второе согласие: force
+        with mock.patch("tkinter.messagebox.askyesno", side_effect=lambda *a, **k: next(answers)):
+            win._undo_selected()
+            win.wait_idle()
+        self.assertEqual(f.read_text(encoding="utf-8"), "до")
+
+    # --- журнал -------------------------------------------------------------------------------------
+    def test_log_page_and_mod_output_saved_to_the_log_file(self):
+        logs = self.base / "logs"
+        self._write_mod("converter", "1.0.0")
+        win = self._hub(log_dir=logs)
+        self._select("converter")
+        win._run_selected()
+        (_mods_dir, _mod_id, on_line, on_exit), = self.launched
+        on_line("строка из мода")
+        on_exit(0)
+        settle(win, lambda: "завершён" in self.log())
+        (log_file,) = logs.glob("hub-*.log")
+        text = log_file.read_text(encoding="utf-8")
+        self.assertIn("[converter] строка из мода", text)
+        self.assertIn("[converter] завершён", text)
+        win.show_page("log")
+        win.root.update()
+        self.assertTrue(win._log_page.winfo_ismapped())
+        self.assertFalse(win._pages.winfo_ismapped())
+        self.assertIn(str(logs), win.log_hint.cget("text"))
+        self.assertFalse(win.log_dir_btn.instate(["disabled"]))
+        win.show_page("catalog")
+        win.root.update()
+        self.assertFalse(win._log_page.winfo_ismapped())
+        self.assertTrue(win._pages.winfo_ismapped())
+
+    def test_without_log_dir_nothing_is_written(self):
+        win = self._hub()
+        self.assertIsNone(win.log_file)
+        win.show_page("log")
+        win.root.update()
+        self.assertTrue(win.log_dir_btn.instate(["disabled"]))
 
     # --- состояние -----------------------------------------------------------------------------
     def test_export_state_survives_a_theme_switch(self):

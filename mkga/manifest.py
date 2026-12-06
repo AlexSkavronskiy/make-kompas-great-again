@@ -15,6 +15,11 @@ SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 KINDS = ("app", "macro", "library")
 MIN_KOMPAS_VERSION = 17  # с v17 (в т.ч. Home) доступны API и SDK
 
+# Значок мода (поле `icon`, T09): квадратный PNG внутри папки мода.
+ICON_MIN_SIDE = 16
+ICON_MAX_SIDE = 256
+ICON_MAX_BYTES = 512 * 1024
+
 REQUIRED_KEYS = (
     "id", "name", "version", "description", "author", "license", "kind", "entry",
 )
@@ -38,6 +43,7 @@ class Manifest:
     homepage: str = ""
     tags: tuple[str, ...] = ()
     requires: tuple[str, ...] = ()  # pip-пакеты, например "pywin32"
+    icon: str = ""                  # значок: относительный путь к PNG в папке мода ("" — значок по умолчанию)
 
 
 def _check_entry(entry: str) -> None:
@@ -48,6 +54,60 @@ def _check_entry(entry: str) -> None:
         raise ManifestError(f"entry: недопустимый путь {entry!r}")
     if p.suffix != ".py":
         raise ManifestError("entry: ожидается .py-файл")
+
+
+def _check_relative(field: str, value: str) -> PurePosixPath:
+    p = PurePosixPath(value.replace("\\", "/"))
+    if (p.is_absolute() or ".." in p.parts or re.match(r"^[A-Za-z]:", value) or value.startswith(("/", "\\"))
+            or not p.parts or p.name in ("", ".")):
+        raise ManifestError(f"{field}: недопустимый путь {value!r}")
+    return p
+
+
+def _check_icon_field(icon: Any) -> str:
+    if not isinstance(icon, str) or not icon.strip():
+        raise ManifestError("icon: ожидается непустая строка, путь к PNG внутри папки мода, например \"icon.png\"")
+    if len(icon) > 200:
+        raise ManifestError("icon: слишком длинный путь")
+    p = _check_relative("icon", icon)
+    if p.suffix.lower() != ".png":
+        raise ManifestError("icon: ожидается .png-файл")
+    return p.as_posix()
+
+
+def check_icon_file(mod_dir: str | Path, manifest: Manifest) -> Path | None:
+    """Проверить файл значка мода: внутри папки мода (и после разрешения ссылок), PNG, квадрат 16..256 пикселей,
+    8 бит на канал без чересстрочности, не больше ICON_MAX_BYTES. Без поля `icon` вернёт None.
+
+    Вызывается при `mkga validate`, `mkga pack` и установке; окно мода при плохом значке берёт значок по умолчанию.
+    """
+    if not manifest.icon:
+        return None
+    from .png import PngError, check_supported, read_header
+
+    root = Path(mod_dir).resolve()
+    path = (root / manifest.icon).resolve()
+    try:
+        path.relative_to(root)
+    except ValueError:
+        raise ManifestError(f"icon: файл {manifest.icon!r} вне папки мода") from None
+    if not path.is_file():
+        raise ManifestError(f"icon: нет файла {manifest.icon!r} в папке мода")
+    size = path.stat().st_size
+    if size > ICON_MAX_BYTES:
+        raise ManifestError(f"icon: файл {size // 1024} КБ, больше предела {ICON_MAX_BYTES // 1024} КБ")
+    with path.open("rb") as f:
+        head = f.read(64)
+    try:
+        header = read_header(head)
+        check_supported(header)
+    except PngError as e:
+        raise ManifestError(f"icon: {e}") from None
+    w, h = header.width, header.height
+    if w != h or not ICON_MIN_SIDE <= w <= ICON_MAX_SIDE:
+        raise ManifestError(f"icon: нужен квадрат от {ICON_MIN_SIDE}x{ICON_MIN_SIDE} до {ICON_MAX_SIDE}x{ICON_MAX_SIDE} "
+                            f"пикселей (рекомендуется 256x256), а в файле {w}x{h}")
+    return path
 
 
 def parse_manifest(data: Any) -> Manifest:
@@ -80,6 +140,7 @@ def parse_manifest(data: Any) -> Manifest:
         v = data.get(key, [])
         if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
             raise ManifestError(f"{key}: ожидается список строк")
+    icon = _check_icon_field(data["icon"]) if "icon" in data else ""
 
     return Manifest(
         id=data["id"],
@@ -94,11 +155,17 @@ def parse_manifest(data: Any) -> Manifest:
         homepage=str(data.get("homepage", "")),
         tags=tuple(data.get("tags", [])),
         requires=tuple(data.get("requires", [])),
+        icon=icon,
     )
 
 
-def load_manifest(path: str | Path) -> Manifest:
-    """Читает манифест из файла или из папки мода."""
+def load_manifest(path: str | Path, *, check_files: bool = False) -> Manifest:
+    """Читает манифест из файла или из папки мода.
+
+    check_files=True дополнительно проверяет файлы, на которые ссылается манифест (сейчас значок `icon`):
+    так делают `mkga validate`, `mkga pack` и установка. Список установленных модов файлы не проверяет, чтобы
+    мод с испорченным значком не пропадал из хаба (окно возьмёт значок по умолчанию).
+    """
     p = Path(path)
     if p.is_dir():
         p = p / MANIFEST_NAME
@@ -108,4 +175,7 @@ def load_manifest(path: str | Path) -> Manifest:
         raise ManifestError(f"не найден {p}") from e
     except json.JSONDecodeError as e:
         raise ManifestError(f"{p}: некорректный JSON: {e}") from e
-    return parse_manifest(data)
+    manifest = parse_manifest(data)
+    if check_files:
+        check_icon_file(p.parent, manifest)
+    return manifest

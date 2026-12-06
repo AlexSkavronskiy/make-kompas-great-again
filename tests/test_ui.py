@@ -160,6 +160,61 @@ class ThemeTests(unittest.TestCase):
             root.destroy()
 
 
+def _photo_png(photo) -> bytes:
+    """Пиксели картинки Tk (с альфа-каналом) как PNG, закодированный самим Tk: одинаковые пиксели дают одинаковые байты."""
+    data = photo.tk.call(photo.name, "data", "-format", "png")
+    return data if isinstance(data, bytes) else str(data).encode()
+
+
+@unittest.skipUnless(display_available(), "нет дисплея для tkinter")
+class ThemeImageTests(unittest.TestCase):
+    """Ускорение первого кадра (T03) не меняет ни одного пикселя картинок темы."""
+
+    def test_stretch_by_tk_matches_python_stretch(self):
+        from mkga.ui.raster import Image
+        from mkga.ui.theme import make_photo
+        root = tk.Tk()
+        try:
+            box = Image(34, 34)
+            box.flood("#F3F4F7")
+            box.rrect(0, 0, 34, 34, 16, "#FFFFFF", "#2563EB", 2)
+            thumb = Image(24, 20)
+            thumb.rrect(6, 0, 12, 20, 6.0, "#999999")         # ползунок: прозрачные края, растёт только вдоль полосы
+            for im, stretch in ((box, (16, 352, 352)), (box, (16, 34, 100)), (thumb, (7, 24, 200)), (thumb, (7, 200, 20))):
+                with self.subTest(size=stretch):
+                    fast = make_photo(root, im, stretch)
+                    slow = tk.PhotoImage(master=root, data=im.stretched(*stretch).to_base64_png())
+                    self.assertEqual((fast.width(), fast.height()), stretch[1:])
+                    self.assertEqual(_photo_png(fast), _photo_png(slow))
+        finally:
+            root.destroy()
+
+    def test_theme_pictures_same_with_and_without_mask_cache(self):
+        """Кэш масок фигур: картинки темы байт в байт как без кэша (холодный и тёплый кэш, обе палитры)."""
+        from mkga.ui import raster
+        from mkga.ui.theme import DARK, LIGHT, apply_theme
+        original = raster.Image.coverage
+
+        def pictures(palette, *, cache: bool) -> list[bytes]:
+            root = tk.Tk()
+            try:
+                if cache:
+                    theme = apply_theme(root, palette)
+                else:
+                    with mock.patch.object(raster.Image, "coverage", lambda self, sdf, key=None: original(self, sdf, None)):
+                        theme = apply_theme(root, palette)
+                return [_photo_png(ph) for ph in theme.images]
+            finally:
+                root.destroy()
+
+        for palette in (LIGHT, DARK):
+            with self.subTest(palette=palette.name):
+                uncached = pictures(palette, cache=False)
+                raster.clear_masks()
+                self.assertEqual(pictures(palette, cache=True), uncached)     # холодный кэш
+                self.assertEqual(pictures(palette, cache=True), uncached)     # тёплый кэш
+
+
 class BenchHelpersTests(unittest.TestCase):
     def test_size_ladder_goes_up_and_back_within_bounds(self):
         from mkga.ui.bench import size_ladder
@@ -187,6 +242,29 @@ class BenchHelpersTests(unittest.TestCase):
         finally:
             if old is not None:
                 os.environ[bench.ENV_FLAG] = old
+
+
+@unittest.skipUnless(display_available(), "нет дисплея для tkinter")
+class FirstFrameBenchTests(unittest.TestCase):
+    """T03: замер первого кадра по частям (`bench.first_frame`, `measure_window(steps=0)`)."""
+
+    def test_first_frame_is_measured_by_parts(self):
+        import os
+        from mkga.ui import bench
+        from mkga.ui.demo import build_demo
+        with tempfile.TemporaryDirectory() as tmp:
+            win = build_demo(fake_kompas=True, base_dir=Path(tmp), auto_check=False)
+            try:
+                with mock.patch.dict(os.environ, {bench.ENV_T0: "0"}):
+                    res = bench.measure_window(win, "demo", steps=0)
+            finally:
+                win.close()
+                del win
+                gc.collect()
+        for key in ("theme_ms", "build_ms", "first_update_ms", "first_frame_ms", "since_launch_ms"):
+            self.assertGreaterEqual(res[key], 0.0, key)
+        self.assertAlmostEqual(res["first_frame_ms"], res["theme_ms"] + res["build_ms"] + res["first_update_ms"], delta=0.5)
+        self.assertNotIn("median_ms", res)                 # steps=0: без лесенки размеров
 
 
 @unittest.skipUnless(display_available(), "нет дисплея для tkinter")
