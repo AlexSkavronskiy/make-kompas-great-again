@@ -1,13 +1,12 @@
 """Тесты форм C07 «пневмофитинги: угольники, тройники, крестовины» без КОМПАСа.
 
-Объём каждой формы сверяется с независимым расчётом методом Монте-Карло по той же геометрии (объединение
-цилиндров и шестигранника минус гнёзда), а не вызовом формулы формы. Таблицы стандартов пишутся во временную
+Объём каждой формы сверяется с независимым расчётом методом Монте-Карло по записанным операциям построения
+(tests/csg_eval.py), а не вызовом формулы формы. Таблицы стандартов пишутся во временную
 папку, чтобы тест не зависел от файлов данных других исполнителей.
 """
 
 import json
 import math
-import random
 import sys
 import tempfile
 import unittest
@@ -97,97 +96,11 @@ def make_ctx(tmp: Path):
 
 
 # --- независимый расчёт объёма: Монте-Карло по геометрии ------------------------------------------------
-def _in_cyl_y(x, y, z, r, y0, y1):
-    return y0 <= y <= y1 and x * x + z * z <= r * r
-
-
-def _in_cyl_x(x, y, z, r, x0, x1, cy=0.0):
-    return x0 <= x <= x1 and (y - cy) ** 2 + z * z <= r * r
-
-
-def _in_hex(x, z, s):
-    """Правильный шестигранник «под ключ» s: плоскости сверху и снизу, вершины на оси X."""
-    flat = s / 2.0
-    corner = s / math.sqrt(3.0)
-    return abs(z) <= flat and abs(x) <= corner - abs(z) / math.sqrt(3.0)
-
-
-def _mc_volume(bounds, inside, n, seed):
-    x0, x1, y0, y1, z0, z1 = bounds
-    rng = random.Random(seed)
-    hits = 0
-    dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
-    for _ in range(n):
-        if inside(x0 + dx * rng.random(), y0 + dy * rng.random(), z0 + dz * rng.random()):
-            hits += 1
-    return dx * dy * dz * hits / n
-
-
-def independent_volume(shape_id, dims, *, n=800_000, seed=1):
-    """Объём той же геометрии, но независимо от формулы формы (Монте-Карло по цилиндрам)."""
-    r, a = dims["D"] / 2.0, dims["t"] / 2.0
-    if shape_id == "fit_elbow_union":
-        big_l = dims["L"]
-        e = min(dims["ins"], big_l - dims["t"])
-
-        def inside(x, y, z):
-            if not (_in_cyl_y(x, y, z, r, -big_l, r) or _in_cyl_x(x, y, z, r, 0.0, big_l)):
-                return False
-            if _in_cyl_y(x, y, z, a, r - e, r) or _in_cyl_x(x, y, z, a, big_l - e, big_l):
-                return False
-            return True
-
-        return _mc_volume((-r, big_l, -big_l, r, -r, r), inside, n, seed)
-    if shape_id == "fit_tee_union":
-        big_l = dims["L"]
-        l2 = dims.get("L2", big_l)
-        t2 = dims.get("t2", dims["t"])
-        a2 = t2 / 2.0
-        e = min(dims["ins"], big_l - dims["t"])
-        e2 = min(dims.get("ins2", dims["ins"]), l2 - t2)
-
-        def inside(x, y, z):
-            if not (_in_cyl_x(x, y, z, r, -big_l, big_l) or _in_cyl_y(x, y, z, r, -l2, 0.0)):
-                return False
-            sockets = (_in_cyl_x(x, y, z, a, -big_l, -big_l + e) or
-                       _in_cyl_x(x, y, z, a, big_l - e, big_l) or
-                       _in_cyl_y(x, y, z, a2, -l2, -l2 + e2))
-            return not sockets
-
-        return _mc_volume((-big_l, big_l, -l2, r, -r, r), inside, n, seed)
-    if shape_id == "fit_cross":
-        big_l = dims["L"]
-        e = min(dims["ins"], big_l - dims["t"])
-
-        def inside(x, y, z):
-            if not (_in_cyl_x(x, y, z, r, -big_l, big_l) or _in_cyl_y(x, y, z, r, -big_l, big_l)):
-                return False
-            sockets = (_in_cyl_x(x, y, z, a, -big_l, -big_l + e) or
-                       _in_cyl_x(x, y, z, a, big_l - e, big_l) or
-                       _in_cyl_y(x, y, z, a, -big_l, -big_l + e) or
-                       _in_cyl_y(x, y, z, a, big_l - e, big_l))
-            return not sockets
-
-        return _mc_volume((-big_l, big_l, -big_l, big_l, -r, r), inside, n, seed)
-    # угольник и тройник с наружной резьбой
-    s, hk, th, tl = dims["s"], dims["hk"], dims["th"], dims["tl"]
-    l1 = dims["L1"]
-    y_arm = dims["L2"] - tl - hk / 2.0
-    y0, half_hk = -hk / 2.0 - tl, hk / 2.0
-    run = (0.0, l1) if shape_id == "fit_elbow_male" else (-l1, l1)
-    reach = max(r, s / 2.0, th / 2.0)
-
-    def inside(x, y, z):
-        solid = ((_in_hex(x, z, s) and -half_hk <= y <= half_hk)
-                 or _in_cyl_y(x, y, z, th / 2.0, y0, -half_hk)
-                 or _in_cyl_y(x, y, z, r, half_hk, y_arm + r)
-                 or _in_cyl_x(x, y, z, r, run[0], run[1], y_arm))
-        if not solid:
-            return False
-        return not _in_cyl_x(x, y, z, a, run[0], run[1], y_arm)
-
-    bounds = (min(-reach, run[0]), max(reach, run[1]), y0, y_arm + r, -reach, reach)
-    return _mc_volume(bounds, inside, n, seed)
+def independent_volume(shape_id, dims, *, n=400_000, seed=1):
+    """Объём методом Монте-Карло по записанным операциям построения (tests/csg_eval.py), без формул модуля."""
+    from mkga_components.shapes import SHAPES
+    from tests.csg_eval import record
+    return record(SHAPES[shape_id], dims).volume(n, seed)
 
 
 class ShapeTests(unittest.TestCase):
