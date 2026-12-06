@@ -258,6 +258,8 @@ class StoreAndExpandTests(unittest.TestCase):
         self.assertIn(att.DATA_MARK, out[0]["content"][5]["text"])
         self.assertIn("Ø20, длина 40", out[0]["content"][5]["text"])
         self.assertEqual(messages[0]["content"][1]["type"], "attachment")      # история не изменилась
+        self.assertIn("не выдумывай", out[0]["content"][0]["text"])           # как читать чертёж: в задании
+        self.assertNotIn("не выдумывай", messages[0]["content"][0]["text"])
 
         plain = att.expand_for_model(messages, self.store.read_attachment, att.ModelCaps(False, False))
         texts = [b["text"] for b in plain[0]["content"] if b["type"] == "text"]

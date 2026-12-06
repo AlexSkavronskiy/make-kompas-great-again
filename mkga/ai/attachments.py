@@ -497,9 +497,12 @@ def expand_for_model(messages: list[Message], read: Callable[[str], bytes], caps
 
     read(file) возвращает байты копии вложения (`HistoryStore.read_attachment`). Что модель не примет, заменяется
     честной пометкой в тексте, чтобы модель знала о файле и не выдумывала его содержимое. Исходный список не меняется.
+    К тексту последнего сообщения с вложениями добавляется `DRAWING_GUIDE` (как читать чертёж): в системной
+    подсказке его нет, чтобы не платить за него в каждом запросе без вложений.
     """
     out: list[Message] = []
-    for message in messages:
+    last = max((i for i, m in enumerate(messages) if attachments_of(m)), default=-1)
+    for index, message in enumerate(messages):
         if not attachments_of(message):
             out.append(message)
             continue
@@ -511,6 +514,8 @@ def expand_for_model(messages: list[Message], read: Callable[[str], bytes], caps
             content.extend(_expand_block(block, read, caps))
         if not any(b.get("type") == "text" and str(b.get("text") or "").strip() for b in content):
             content.insert(0, {"type": "text", "text": "Задание во вложениях."})
+        if index == last and content[0].get("type") == "text":
+            content[0] = {**content[0], "text": str(content[0].get("text") or "").rstrip() + "\n\n" + DRAWING_GUIDE}
         out.append({**message, "content": content})
     return out
 
