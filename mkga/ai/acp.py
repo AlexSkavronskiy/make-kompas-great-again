@@ -525,6 +525,7 @@ class AcpSession:
         self._initialized = False
 
         self.agent_info: dict = {}
+        self.agent_capabilities: dict = {}
         self.auth_methods: list[dict] = []
         self.session_id: str | None = None
         self.modes: dict = {}
@@ -550,13 +551,14 @@ class AcpSession:
     session_id: str | None
     modes: dict               # {"currentModeId", "availableModes": [{"id","name","description"}]} или {}
 
-    def start(self) -> None:
+    def start(self, open_session: bool = True) -> None:
         """Запустить процесс, `initialize` (protocolVersion 1, clientCapabilities: fs read/write false,
         terminal false; clientInfo CLIENT_INFO), затем `session/new` {cwd (абсолютный), mcpServers}.
         Нет команды -> AcpError("… не установлен …", kind="missing"). Агент вернул protocolVersion != 1 ->
         закрыть и AcpError(kind="protocol"). Ошибка с code == AUTH_REQUIRED на session/new -> AcpError(kind="auth")
         (процесс НЕ закрывать: окно вызовет authenticate и повторит `new_session()`).
-        Повторный start() у живой сессии ничего не делает."""
+        Повторный start() у живой сессии ничего не делает.
+        open_session=False: только `initialize`, без `session/new` (выход из подписки, A15: вход для этого не нужен)."""
         if self._conn is not None and self._conn.alive and self._initialized:
             return
         if self._conn is None or not self._conn.alive:
@@ -590,10 +592,13 @@ class AcpSession:
                 f"Агент говорит на версии протокола {result.get('protocolVersion')}, нужна {PROTOCOL_VERSION}",
                 kind="protocol")
         self.agent_info = result.get("agentInfo") if isinstance(result.get("agentInfo"), dict) else {}
+        caps = result.get("agentCapabilities")
+        self.agent_capabilities = caps if isinstance(caps, dict) else {}
         methods = result.get("authMethods")
         self.auth_methods = [m for m in methods if isinstance(m, dict)] if isinstance(methods, list) else []
         self._initialized = True
-        self.new_session()
+        if open_session:
+            self.new_session()
 
     def new_session(self) -> None:
         """`session/new` заново (после входа). Ставит session_id и modes."""
@@ -613,6 +618,20 @@ class AcpSession:
     def authenticate(self, method_id: str) -> None:
         """`authenticate` {methodId} для способа входа, который выполняет сам агент."""
         self._require().request("authenticate", {"methodId": method_id}, timeout=self._timeout)
+
+    @property
+    def can_logout(self) -> bool:
+        """Агент объявил метод `logout` (`agentCapabilities.auth.logout`, ACP с 21.05.2026; claude-agent-acp с 0.53.0).
+        Без объявления вызывать `logout` нельзя (спецификация)."""
+        auth = self.agent_capabilities.get("auth") if isinstance(self.agent_capabilities, dict) else None
+        return isinstance(auth, dict) and isinstance(auth.get("logout"), dict)
+
+    def logout(self) -> None:
+        """`logout` {}: агент сам завершает вход (MKGA вход не хранит). Только если `can_logout`."""
+        if not self.can_logout:
+            raise AcpError("Агент не умеет выходить по протоколу ACP", kind="protocol", code=-32601)
+        self._require().request("logout", {}, timeout=self._timeout)
+        self.session_id = None
 
     def login_command(self, method: dict) -> list[str] | None:
         """Для способа входа type == "terminal": команда агента + method["args"] (человек входит в отдельном окне

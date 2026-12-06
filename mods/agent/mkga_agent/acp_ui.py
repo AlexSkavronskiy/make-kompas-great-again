@@ -85,6 +85,7 @@ class AcpBridge:
         self._lock = threading.Lock()
         self._cards: list = []
         self.problem_shown = False      # в этом ходе показана карточка «не установлен» / «нужен вход»
+        self._intro_shown_for = None    # id разговора, где уже есть пояснение о разрешениях (A14)
 
     # ------------------------------------------------------------------ сессия
 
@@ -187,6 +188,7 @@ class AcpBridge:
         tool: acp.ToolInfo = payload["tool"]
         reply = payload["reply"]
         self.window.render.flush_stream()
+        self._intro_once()
         details = ""
         if tool.arguments:
             details = "; ".join(f"{k}: {_short(v, 160)}" for k, v in list(tool.arguments.items())[:4])
@@ -205,6 +207,21 @@ class AcpBridge:
         self._cards.append(card)
         self.window.render.scroll_to_end()          # агент ждёт решения: карточка всегда на виду
         self.window.set_status("Агент ждёт вашего решения")
+
+    def _intro_once(self) -> None:
+        """Над первой карточкой разрешения в разговоре: почему агент спрашивает и что запоминается (A14)."""
+        conversation = getattr(self.window, "conversation", None)
+        conv_id = getattr(conversation, "id", None) or ""
+        session = self._session
+        if session is None or self._intro_shown_for == conv_id:
+            return
+        self._intro_shown_for = conv_id
+        from .account_ui import permission_intro      # account_ui сам импортирует этот модуль
+
+        try:
+            permission_intro(self.window, session.spec)
+        except Exception:  # noqa: BLE001 - пояснение не должно мешать карточке разрешения
+            pass
 
     def show_problem(self, payload: dict) -> None:
         """Агент не установлен или нужен вход: понятная карточка с кнопками."""

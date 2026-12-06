@@ -19,6 +19,7 @@ from mkga.ui import dock
 from mkga.ui.base import WindowBase
 from mkga.ui.theme import LIGHT, Palette, palette_by_name
 
+from . import account_ui
 from .acp_ui import AcpBridge, label_of
 from .clients_ui import ClientsDialog
 from .connect_ui import ConnectDialog
@@ -465,9 +466,11 @@ class AgentWindow(WindowBase):
     def _refresh_models(self) -> None:
         self._model_map = {}
         values: list[str] = []
+        hidden = account_ui.hidden_agents(self.ctx)          # «Убрать из MKGA» (A15)
         for spec in acp.AGENTS:
             # агент в списке, только если он установлен (или уже выбран): неготовое не предлагаем
-            if acp.resolve_command(spec) is None and not (self._acp_spec and self._acp_spec.id == spec.id):
+            selected = bool(self._acp_spec and self._acp_spec.id == spec.id)
+            if (acp.resolve_command(spec) is None or spec.id in hidden) and not selected:
                 continue
             self._model_map[label_of(spec)] = ("acp", spec)
             values.append(label_of(spec))
@@ -557,6 +560,7 @@ class AgentWindow(WindowBase):
 
     def select_acp(self, spec: acp.AgentSpec) -> None:
         """Выбрать агента ACP из окна «По подписке» (тот же путь, что выбор в списке моделей)."""
+        account_ui.set_hidden(self.ctx, spec.id, False)
         self._select_acp(spec)
         self._refresh_models()
         self._model_var.set(label_of(spec))
@@ -567,6 +571,31 @@ class AgentWindow(WindowBase):
             self.ctx.settings.set("acp_agent", agent_id)
         except Exception:  # noqa: BLE001 - настройка не критична
             pass
+
+    def forget_acp(self, spec: acp.AgentSpec) -> None:
+        """«Убрать из MKGA» (A15): агент остаётся установленным и с входом, но пропадает из списка над чатом."""
+        account_ui.set_hidden(self.ctx, spec.id, True)
+        if self._acp_spec is not None and self._acp_spec.id == spec.id:
+            self.acp.close_session_only()
+            self._acp_spec = None
+            self._remember_acp("")
+        self.on_providers_changed()
+
+    def provider_removed(self, name: str) -> None:
+        """Подключение удалено в «Подключить ИИ» (A15): модель пропадает из списка, открытые диалоги остаются."""
+        if self._provider is not None and self._provider.name == name:
+            self._provider = None
+            self._model = ""
+        self.on_providers_changed()
+
+    def reset_agent_permissions(self) -> None:
+        """Меню: «Сбросить разрешения агента» (A14), через сессию отката."""
+        if self._running:
+            self.set_status("Дождитесь ответа агента или нажмите «Стоп»")
+            return
+        text = account_ui.reset_permissions(self)
+        if text:
+            self.set_status(text)
 
     def on_providers_changed(self) -> None:
         self._refresh_models()
@@ -1295,6 +1324,7 @@ class AgentWindow(WindowBase):
         menu.add_cascade(label="История…", menu=history_menu)
         menu.add_separator()
         menu.add_command(label="Подключить ИИ…", command=self.open_connect)
+        menu.add_command(label="Сбросить разрешения агента…", command=self.reset_agent_permissions)
         menu.add_command(label=self._beside_text(), command=self.place_beside)
         menu.add_command(label="Проверить КОМПАС", command=self.check_kompas)
         try:
