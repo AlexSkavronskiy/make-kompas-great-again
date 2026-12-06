@@ -41,6 +41,7 @@ def _open_target(target: str) -> None:
     if target == "hub":
         from mkga.ui.hub import run_hub
         (tmp / "mods").mkdir()
+        os.environ.setdefault("MKGA_LOG_DIR", str(tmp / "logs"))   # журнал хаба во временную папку, не в настоящую
         run_hub(str(ROOT / "registry" / "registry.json"), tmp / "mods")
     elif target == "demo":
         from mkga.ui.demo import run_demo
