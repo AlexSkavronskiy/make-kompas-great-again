@@ -44,6 +44,7 @@ from ..manifest import ManifestError
 from ..registry import RegistryEntry, RegistryError, load_registry
 from .. import updater
 from ..runner import ModContext
+from . import mod_icon
 from .base import WindowBase
 from .theme import palette_by_name
 
@@ -101,6 +102,7 @@ class HubWindow(WindowBase):
         if bundled is None:
             bundled, self._bundled_problems = load_bundled()
         self._bundled = bundled_by_id(bundled)           # моды из поставки: ставятся без сети
+        self._row_icons: dict[tuple, mod_icon.IconChoice] = {}
         ctx = ModContext(mod_dir=self.mods_dir, data_dir=self.mods_dir.parent / "data" / "hub",
                          backups=store or BackupStore(), mod_id="hub")
         super().__init__(ctx, "MKGA: хаб модов", size=(1240, 740), min_size=(1000, 600),
@@ -220,7 +222,13 @@ class HubWindow(WindowBase):
         list_card.grid(row=1, column=0, sticky="nsew", padx=(0, t.pad))
         list_card.columnconfigure(0, weight=1)
         list_card.rowconfigure(0, weight=1)
-        self.tree = ttk.Treeview(list_card, columns=("name", "version", "state"), show="headings", selectmode="browse")
+        # колонка #0 только под значок мода (T09); у строк нет вложенности, поэтому без места под треугольник
+        ttk.Style(self.root).layout("Mods.Treeview.Item", [("Treeitem.padding", {"sticky": "nswe", "children": [
+            ("Treeitem.image", {"side": "left", "sticky": ""}), ("Treeitem.text", {"sticky": "nswe"})]})])
+        self.tree = ttk.Treeview(list_card, columns=("name", "version", "state"), show="tree headings",
+                                 selectmode="browse", style="Mods.Treeview")
+        self.tree.heading("#0", text="")
+        self.tree.column("#0", width=t.px(32), minwidth=t.px(32), stretch=False, anchor="center")
         for col, title, width, stretch in (("name", "МОД", 200, True), ("version", "ВЕРСИЯ", 110, False),
                                            ("state", "СОСТОЯНИЕ", 160, False)):
             self.tree.heading(col, text=title, anchor="w")
@@ -467,7 +475,9 @@ class HubWindow(WindowBase):
         rows = self._visible_rows()
         self.tree.delete(*self.tree.get_children())
         for r in rows:
-            self.tree.insert("", "end", iid=r.id, tags=(r.state,), values=(r.name, stage_label(r.version_text) if r.version_text else "", r.state_label))
+            icon = self.icon_photo(self._row_icon(r), self.theme.px(20))
+            self.tree.insert("", "end", iid=r.id, tags=(r.state,), image=icon or "",
+                             values=(r.name, stage_label(r.version_text) if r.version_text else "", r.state_label))
         if self._selected in {r.id for r in rows}:
             self.tree.selection_set(self._selected)
         else:
@@ -516,7 +526,8 @@ class HubWindow(WindowBase):
         self.d_placeholder.grid_remove()
         self.d_box.grid()
         m = row.manifest
-        self.d_name.configure(text=row.name)
+        icon = self.icon_photo(self._row_icon(row), self.theme.px(40))
+        self.d_name.configure(text=row.name, image=icon or "", compound="left")
         self.d_state.configure(text=row.state_label if row.state != UPDATE
                                else f"Есть обновление: {row.latest_tag}", style=_STATE_PILL[row.state])
         self.d_desc.configure(text=row.description)
@@ -537,6 +548,21 @@ class HubWindow(WindowBase):
             self.install_btn.pack(side="left", before=self.run_btn)
         else:
             self.install_btn.pack_forget()
+
+    def _row_icon(self, row: ModRow) -> mod_icon.IconChoice:
+        """Значок мода в списке и карточке: из папки установленного мода, из архива поставки или цветная метка."""
+        key = (row.id, row.version_text, row.is_installed)
+        choice = self._row_icons.get(key)
+        if choice is None:
+            bundle = self._bundled.get(row.id)
+            if row.is_installed:
+                choice = mod_icon.choose_icon(self.mods_dir / row.id, row.id)
+            elif bundle is not None:
+                choice = mod_icon.choose_from_zip(bundle.path, row.id)
+            else:
+                choice = mod_icon.IconChoice(mod_icon.BADGE, row.id)
+            self._row_icons[key] = choice
+        return choice
 
     @staticmethod
     def _set_enabled(button: ttk.Button, enabled: bool) -> None:

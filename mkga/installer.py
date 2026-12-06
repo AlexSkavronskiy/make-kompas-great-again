@@ -113,7 +113,7 @@ def install_zip(
             raise InstallError("файл не является zip-архивом") from e
         mod_root = _find_mod_root(tmp_path / "x")
         try:
-            manifest = load_manifest(mod_root)
+            manifest = load_manifest(mod_root, check_files=True)
         except ManifestError as e:
             raise InstallError(f"манифест: {e}") from e
         if expected_id is not None and manifest.id != expected_id:

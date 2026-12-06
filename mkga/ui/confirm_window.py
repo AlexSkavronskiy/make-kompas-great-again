@@ -17,6 +17,7 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
+from . import mod_icon
 from .theme import apply_theme, enable_dpi_awareness, screen_size, system_palette
 
 HEADER = "ИИ просит создать файлы"
@@ -115,6 +116,8 @@ class ConfirmWindow:
         self.root = tk.Tk()
         self.theme = apply_theme(self.root, system_palette())
         self.root.title(WINDOW_TITLE)
+        self.window_icon = mod_icon.WindowIcon(self.root, mod_icon.IconChoice(mod_icon.MKGA, "mcp"))
+        self.window_icon.install()                  # значок MKGA вместо пера Tk (T09)
         self._build()
         self._fit()
         self.root.protocol("WM_DELETE_WINDOW", self._refuse)
