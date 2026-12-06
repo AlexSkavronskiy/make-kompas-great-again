@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import types
 import unittest
 import zipfile
 from pathlib import Path
@@ -272,6 +273,48 @@ class ApplyScriptTests(unittest.TestCase):
         self.assertTrue(self.staged.exists())
         self.assertIn("ещё запущены", self.log.read_text(encoding="utf-8-sig"))
 
+    def test_stops_mcp_servers_instead_of_waiting_for_them(self):
+        # Регресс 06.12.2026: MCP-сервер (mkga-cli.exe mcp), который держит ИИ-клиент, не давал заменить папку; хаб
+        # открывался через минуты (срок ожидания), обновление не ставилось.
+        cli = self.target / "mkga-cli.exe"
+        shutil.copy(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe", cli)
+        proc = subprocess.Popen(f'"{cli}" /c ping -n 60 127.0.0.1 >nul & rem mcp', stdout=subprocess.DEVNULL,
+                                creationflags=0x08000000)
+        try:
+            started = time.monotonic()
+            run = self.run_script(wait=60)
+            elapsed = time.monotonic() - started
+        finally:
+            proc.kill()
+            proc.wait()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr + self.log.read_text(encoding="utf-8-sig"))
+        self.assertLess(elapsed, 30)
+        self.assertEqual((self.target / "MKGA.exe").read_bytes(), b"new")
+        self.assertIn("MCP-сервер", self.log.read_text(encoding="utf-8-sig"))
+
+    def test_running_programs_sees_processes_from_the_folder(self):
+        ping = shutil.which("ping")
+        shutil.copy(ping, self.target / "MKGA.exe")
+        shutil.copy(ping, self.target / "mkga-cli.exe")
+        procs = [subprocess.Popen([str(self.target / n), "-n", "30", "127.0.0.1"], stdout=subprocess.DEVNULL)
+                 for n in ("MKGA.exe", "mkga-cli.exe")]
+        try:
+            found = updater.running_programs(self.target)
+            blocking = updater.blocking_programs(self.target)
+            other = updater.running_programs(self.staged)
+        finally:
+            for proc in procs:
+                proc.kill()
+                proc.wait()
+        self.assertEqual(sorted(name for _, name in found), ["MKGA.exe", "mkga-cli.exe"])
+        self.assertEqual(blocking, [(procs[0].pid, "MKGA.exe")])     # MCP-серверы скрипт остановит сам
+        self.assertEqual(other, [])
+        self.assertEqual(updater.blocking_programs(self.target, exclude_pid=procs[0].pid), [])
+
+    def test_script_restarts_the_hub_as_a_normal_window_marked_after_update(self):
+        self.assertIn("-WindowStyle Normal", updater.APPLY_SCRIPT)
+        self.assertIn("$env:MKGA_AFTER_UPDATE = '1'", updater.APPLY_SCRIPT)
+
     def test_script_is_written_with_a_bom_so_powershell_reads_cyrillic(self):
         path = updater.write_script(self.work)
         self.assertTrue(path.read_bytes().startswith(b"\xef\xbb\xbf"))
@@ -325,8 +368,8 @@ class HubUpdateTests(unittest.TestCase):
         gc.collect()
         self._tmp.cleanup()
 
-    def ops(self, check=None, app=None, can=""):
-        return updater.UpdateOps(
+    def ops(self, check=None, app=None, can="", blocking=()):
+        return updater.UpdateOps(blocking=lambda folder: list(blocking),
             check=check or (lambda: self.release),
             prepare=lambda release, target, progress=None: self.calls.append(("prepare", target)) or
             updater.Prepared(release, self.base / "x.zip", self.base / "MKGA.new"),
@@ -549,3 +592,27 @@ class HubUpdateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WarnBlockingTests(unittest.TestCase):
+    """Проверка открытых окон модов перед обновлением (без окна хаба)."""
+
+    def call(self, blocking):
+        from mkga.ui.hub import HubWindow
+        fake = types.SimpleNamespace(_update_ops=types.SimpleNamespace(blocking=blocking), root=None)
+        with mock.patch("tkinter.messagebox.showwarning") as warn:
+            result = HubWindow._warn_blocking(fake, Path("MKGA"))
+        return result, warn
+
+    def test_open_mod_windows_stop_the_update_with_a_message(self):
+        result, warn = self.call(lambda folder: [(1, "MKGA.exe"), (2, "MKGA.exe")])
+        self.assertTrue(result)
+        self.assertIn("(2)", warn.call_args[0][1])
+
+    def test_nothing_open_or_a_failing_check_lets_the_update_go(self):
+        self.assertEqual(self.call(lambda folder: [])[0], False)
+        def broken(folder):
+            raise OSError("нет доступа")
+        result, warn = self.call(broken)
+        self.assertFalse(result)
+        warn.assert_not_called()
