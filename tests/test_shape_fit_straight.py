@@ -7,7 +7,6 @@
 
 import json
 import math
-import random
 import sys
 import tempfile
 import unittest
@@ -108,107 +107,12 @@ def make_ctx(tmp: Path):
     return ctx, kompas
 
 
-# --- независимый объём: Монте-Карло по той же геометрии, но без формул модуля -------------------------
-_COS30 = math.cos(math.radians(30.0))
-
-
-def _in_hexagon(x: float, z: float, across_flats: float) -> bool:
-    """Точка внутри шестигранника «под ключ» (вершины на оси X, как у regular_polygon)."""
-    half = across_flats / 2.0
-    return (abs(_COS30 * x + 0.5 * z) <= half and abs(z) <= half and abs(-_COS30 * x + 0.5 * z) <= half)
-
-
-def _inside(shape_id: str, dims, x: float, y: float, z: float) -> bool:
-    if shape_id == "fit_male_straight":
-        t, D, ins, L, th, tl, s, hk = (dims[k] for k in ("t", "D", "ins", "L", "th", "tl", "s", "hk"))
-        top, bottom = L - tl - hk / 2.0, -hk / 2.0 - tl
-        r2, th2, a2 = (D / 2.0) ** 2, (th / 2.0) ** 2, (t / 2.0) ** 2
-        if not bottom <= y <= top:
-            return False
-        if bottom <= y <= -hk / 2.0:
-            inside = x * x + z * z <= th2
-        elif -hk / 2.0 <= y <= hk / 2.0:
-            inside = _in_hexagon(x, z, s)
-        else:
-            inside = x * x + z * z <= r2
-        return inside and not (y >= top - ins and x * x + z * z <= a2)
-
-    if shape_id == "fit_union_straight":
-        t, D, ins, L = (dims[k] for k in ("t", "D", "ins", "L"))
-        t2, ins2 = dims.get("t2", t), dims.get("ins2", ins)
-        if not -L <= y <= 0.0 or x * x + z * z > (D / 2.0) ** 2:
-            return False
-        if y >= -ins and x * x + z * z <= (t / 2.0) ** 2:
-            return False
-        return not (y <= -L + ins2 and x * x + z * z <= (t2 / 2.0) ** 2)
-
-    if shape_id == "fit_bulkhead":
-        t, D, ins, L, T, tl = (dims[k] for k in ("t", "D", "ins", "L", "T", "tl"))
-        e = (L - tl) / 2.0
-        middle_bottom = -e - tl
-        if not -L <= y <= 0.0:
-            return False
-        if -L <= y <= middle_bottom:
-            inside = x * x + z * z <= (D / 2.0) ** 2
-        elif middle_bottom < y <= -e:
-            inside = x * x + z * z <= (T / 2.0) ** 2
-        else:
-            inside = x * x + z * z <= (D / 2.0) ** 2
-        a2 = (t / 2.0) ** 2
-        if inside and y >= -ins and x * x + z * z <= a2:
-            return False
-        return inside and not (y <= -L + ins and x * x + z * z <= a2)
-
-    if shape_id == "fit_y_union":
-        t, D, ins, L, p, h = (dims[k] for k in ("t", "D", "ins", "L", "p", "h"))
-        t2, ins2 = dims.get("t2", t), dims.get("ins2", ins)
-        r2, a2, a22 = (D / 2.0) ** 2, (t / 2.0) ** 2, (t2 / 2.0) ** 2
-        inside = False
-        if -h <= y <= 0.0:
-            inside = ((x - p / 2.0) ** 2 + z * z <= r2) or ((x + p / 2.0) ** 2 + z * z <= r2)
-        elif -L <= y <= -h:
-            inside = x * x + z * z <= r2
-        if not inside:
-            return False
-        if -h <= y <= 0.0 and y >= -ins2:
-            if ((x - p / 2.0) ** 2 + z * z <= a22) or ((x + p / 2.0) ** 2 + z * z <= a22):
-                return False
-        return not (y <= -L + ins and x * x + z * z <= a2)
-
-    raise KeyError(shape_id)
-
-
-def _monte_carlo(shape_id: str, dims, seed: int, n: int = 1_000_000) -> float:
-    """Объём детали случайными точками в габаритном параллелепипеде (независимо от формулы формы)."""
-    if shape_id == "fit_male_straight":
-        s = dims["s"]
-        r_max = max(s / math.sqrt(3.0), dims["D"] / 2.0, dims["th"] / 2.0)
-        x0, x1, z0, z1 = -r_max, r_max, -r_max, r_max
-        y0, y1 = -dims["hk"] / 2.0 - dims["tl"], dims["L"] - dims["tl"] - dims["hk"] / 2.0
-    elif shape_id == "fit_union_straight":
-        r_max = max(dims["D"] / 2.0, dims["t"] / 2.0, dims.get("t2", dims["t"]) / 2.0)
-        x0, x1, z0, z1 = -r_max, r_max, -r_max, r_max
-        y0, y1 = -dims["L"], 0.0
-    elif shape_id == "fit_bulkhead":
-        r_max = max(dims["D"] / 2.0, dims["T"] / 2.0, dims["t"] / 2.0)
-        x0, x1, z0, z1 = -r_max, r_max, -r_max, r_max
-        y0, y1 = -dims["L"], 0.0
-    elif shape_id == "fit_y_union":
-        r_max = max(dims["D"] / 2.0, dims["t"] / 2.0)
-        x0, x1 = -dims["p"] / 2.0 - r_max, dims["p"] / 2.0 + r_max
-        z0, z1 = -r_max, r_max
-        y0, y1 = -dims["L"], 0.0
-    else:
-        raise KeyError(shape_id)
-    rng = random.Random(seed)
-    hits = 0
-    for _ in range(n):
-        x = rng.uniform(x0, x1)
-        y = rng.uniform(y0, y1)
-        z = rng.uniform(z0, z1)
-        if _inside(shape_id, dims, x, y, z):
-            hits += 1
-    return (x1 - x0) * (y1 - y0) * (z1 - z0) * hits / n
+# --- независимый объём: Монте-Карло по записанным операциям построения (tests/csg_eval.py) ---------------
+def _monte_carlo(shape_id: str, dims, seed: int, n: int = 400_000) -> float:
+    """Объём тела, которое форма на самом деле строит (без формул модуля)."""
+    from mkga_components.shapes import SHAPES
+    from tests.csg_eval import record
+    return record(SHAPES[shape_id], dims).volume(n, seed)
 
 
 class FitShapeTests(unittest.TestCase):

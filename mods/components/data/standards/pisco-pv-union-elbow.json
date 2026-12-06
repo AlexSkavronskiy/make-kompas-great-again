@@ -1,0 +1,64 @@
+{
+  "id": "pisco-pv-union-elbow",
+  "category": "pneumatics",
+  "subcategory": "elbow",
+  "number": "PISCO PV",
+  "aliases": [],
+  "kind_name": "Угольник",
+  "full_name": "Фитинг цанговый угловой соединитель",
+  "section": "other",
+  "shape": "fit_elbow_union",
+  "classes": [],
+  "source": "PISCO Standard Series Push In Fittings (Nihon Pisco, distributed by Pneutech), https://cdn.shopify.com/s/files/1/2609/9222/files/Pisco_Standard_Series_Push_In_Fittings.pdf, catalogue p.71, table PV. Parsed from text layer; merged cells completed from the row above.",
+  "verified": false,
+  "variants": {
+    "label": "Цвет",
+    "values": [
+      {
+        "name": "чёрный",
+        "color": "#2B2B2B",
+        "specularity": 0.3,
+        "shininess": 0.4
+      }
+    ]
+  },
+  "notes": "Соответствие букв каталога: t = øD, D = øP, L = E (от оси одного плеча до торца другого; совпадает с H1 Festo QSL), ins = C (глубина вставки трубки). C больше L − t, поэтому форма обрезает гнёзда до min(ins, L − t), чтобы они не встречались (условно). ød, F, T, Orifice и масса не используются. Включены все 6 строк, объединённых ячеек и опущенных строк нет. Упрощения контракта: нажимное кольцо цанги и фаска корпуса строятся по общему правилу от t и D (fittings_contract.md, условно); цвет детали один, чёрный по корпусу (синее нажимное кольцо PISCO отдельным цветом не красится); уплотнения, лепестки цанги, проушины крепления и скругления не строятся.",
+  "sizes": {
+    "4": {
+      "t": 4.0,
+      "D": 10.0,
+      "ins": 14.9,
+      "L": 16.9
+    },
+    "6": {
+      "t": 6.0,
+      "D": 12.5,
+      "ins": 17.0,
+      "L": 20.1
+    },
+    "8": {
+      "t": 8.0,
+      "D": 15.0,
+      "ins": 18.1,
+      "L": 22.4
+    },
+    "10": {
+      "t": 10.0,
+      "D": 17.5,
+      "ins": 20.2,
+      "L": 26.2
+    },
+    "12": {
+      "t": 12.0,
+      "D": 21.0,
+      "ins": 23.4,
+      "L": 29.4
+    },
+    "16": {
+      "t": 16.0,
+      "D": 25.0,
+      "ins": 24.1,
+      "L": 33.1
+    }
+  }
+}
