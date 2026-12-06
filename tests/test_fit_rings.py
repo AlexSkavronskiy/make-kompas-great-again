@@ -55,6 +55,14 @@ def ports(shape_id: str, d: dict) -> list[tuple[tuple[float, float, float], tupl
         return [((-d["p"] / 2, top, 0), (0, 1, 0), t, d["D"]), ((d["p"] / 2, top, 0), (0, 1, 0), t, d["D"])]
     if shape_id == "fit_bulkhead_female":
         return [((0, d["L"] - d["hb"], 0), (0, 1, 0), t, d["T"])]
+    if shape_id == "fit_female_straight":
+        return [((0, d["L"], 0), (0, 1, 0), t, d["D"])]
+    if shape_id == "fit_elbow_female":
+        return [((d["L1"], d["L2"], 0), (1, 0, 0), t, d["D"])]
+    if shape_id == "fit_manifold_union":
+        h, big_l = d["h"], d["L"]
+        return ([((big_l, -h, 0), (1, 0, 0), t, d["D"]), ((-big_l, -h, 0), (-1, 0, 0), t, d["D"])]
+                + [((cx, 0, 0), (0, 1, 0), d["t2"], d["D2"]) for cx in (-d["p"], 0, d["p"])])
     raise KeyError(shape_id)
 
 

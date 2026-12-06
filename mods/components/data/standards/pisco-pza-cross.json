@@ -1,0 +1,46 @@
+{
+  "id": "pisco-pza-cross",
+  "category": "pneumatics",
+  "subcategory": "cross",
+  "number": "PISCO PZA",
+  "aliases": [],
+  "kind_name": "Крестовина",
+  "full_name": "Фитинг цанговый крестовина",
+  "section": "other",
+  "shape": "fit_cross",
+  "classes": [],
+  "source": "PISCO Standard Series Push In Fittings (Nihon Pisco, distributed by Pneutech), https://cdn.shopify.com/s/files/1/2609/9222/files/Pisco_Standard_Series_Push_In_Fittings.pdf, catalogue p.78, table PZA. Parsed from text layer; merged cells completed from the row above.",
+  "verified": false,
+  "variants": {
+    "label": "Цвет",
+    "values": [
+      {
+        "name": "чёрный",
+        "color": "#2B2B2B",
+        "specularity": 0.3,
+        "shininess": 0.4
+      }
+    ]
+  },
+  "notes": "Соответствие букв каталога: t = øD, L = E (от центра до торца каждого гнезда), D = øP, ins = C (глубина вставки трубки). C больше L − t, поэтому форма обрезает гнёзда до min(ins, L − t) (условно). E отличается от Festo QSX (8: 23,2 против 23,5; 10: 27 против 27,5; 12: 30,7 против 31) — так в тексте PISCO. F1, F2, ød, T, Orifice и масса не используются. Метрических PZA4 и PZA6 в каталоге нет. Включены все 3 строки, опущенных нет. Упрощения контракта: нажимное кольцо цанги и фаска корпуса строятся по общему правилу от t и D (fittings_contract.md, условно); цвет детали один, чёрный по корпусу (синее нажимное кольцо PISCO отдельным цветом не красится); уплотнения, лепестки цанги, проушины крепления и скругления не строятся.",
+  "sizes": {
+    "8": {
+      "t": 8.0,
+      "D": 15.0,
+      "ins": 18.2,
+      "L": 23.2
+    },
+    "10": {
+      "t": 10.0,
+      "D": 17.5,
+      "ins": 20.7,
+      "L": 27.0
+    },
+    "12": {
+      "t": 12.0,
+      "D": 21.0,
+      "ins": 23.4,
+      "L": 30.7
+    }
+  }
+}
