@@ -6,8 +6,11 @@
 Страницы (боковая навигация):
   * «Каталог»: моды из реестра на GitHub; установка и обновление одной кнопкой;
   * «Установленные»: то, что стоит на этом компьютере (в т.ч. мод, поставленный из файла);
-  * «История изменений»: каждая запись это одна операция мода над файлами; кнопка «Отменить» возвращает
-    файлы как были (mkga/core/safe_io.py).
+  * «История изменений»: каждая запись это одна операция мода над файлами; справа список файлов записи, кнопка
+    «Отменить» сначала показывает, что вернётся, и только потом возвращает файлы (mkga/core/safe_io.py);
+  * «Журнал»: журнал хаба во весь рост и папка файлов журнала (mkga/hub_log.py).
+
+Установка, обновление и удаление мода сначала показывают план (`installer.plan_*`) и ждут подтверждения.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import threading
 import tkinter as tk
 import urllib.error
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font, messagebox, ttk
 from typing import Callable
 
 from .. import __version__
@@ -27,16 +30,22 @@ from ..bundled import BUNDLED_REPO, BundledMod, bundled_by_id, load_bundled, mer
 from ..core.safe_io import BackupStore
 from ..core.settings import Settings
 from ..core.versions import OK, REFUSE, check_version
+from ..appdata import visible_path
+from ..hub_log import LogFile, default_log_dir
 from ..hub_model import (
-    AVAILABLE, INSTALLED, LOCAL, UPDATE, HistoryRow, ModRow, build_rows, filter_rows, history_rows,
-    missing_requirements,
+    AVAILABLE, INSTALLED, LOCAL, UPDATE, HistoryRow, ModRow, build_rows, check_history_row, filter_rows, fit_middle,
+    history_rows, missing_requirements, plan_text, undo_plan_text,
 )
-from ..installer import InstallError, install_from_registry, install_zip, list_installed, uninstall
+from ..installer import (
+    InstallError, PlannedChange, install_from_registry, install_zip, list_installed, plan_install, plan_install_entry,
+    plan_uninstall, uninstall,
+)
 from ..launcher import start_mod
 from ..manifest import ManifestError
 from ..registry import RegistryEntry, RegistryError, load_registry
 from .. import updater
 from ..runner import ModContext
+from . import mod_icon
 from .base import WindowBase
 from .theme import palette_by_name
 
@@ -45,7 +54,8 @@ THEME_LABEL = {"system": "как в Windows", "light": "светлая", "dark":
 _STATE_PILL = {AVAILABLE: "Card.PillMuted.TLabel", INSTALLED: "Card.PillOk.TLabel",
                UPDATE: "Card.PillAccent.TLabel", LOCAL: "Card.PillMuted.TLabel"}
 _KIND_TEXT = {"app": "приложение с окном", "macro": "макрос (один запуск)", "library": "библиотека для других модов"}
-_PAGES = (("catalog", "Каталог", None), ("installed", "Установленные", None), ("history", "История изменений", "undo"))
+_PAGES = (("catalog", "Каталог", None), ("installed", "Установленные", None), ("history", "История изменений", "undo"),
+          ("log", "Журнал", "view"))
 
 
 def describe_catalog_error(e: BaseException) -> str:
@@ -75,8 +85,12 @@ class HubWindow(WindowBase):
         state: dict | None = None,
         bundled: list[BundledMod] | None = None,
         update_ops: updater.UpdateOps | None = None,
+        log_dir: str | Path | None = None,
     ):
         self.mods_dir = Path(mods_dir)
+        # Журнал хаба в файле (вывод модов и действия хаба); None: только в окне (тесты, снимки окон).
+        self.log_file = LogFile(log_dir) if log_dir is not None else None
+        self._history_checks: dict[str, HistoryRow] = {}   # проверенные записи истории (размеры «после», правки)
         self.registry = registry
         self._update_ops = update_ops          # None: обновления отключены (тесты, снимки)
         self._update_release: updater.Release | None = None
@@ -89,6 +103,7 @@ class HubWindow(WindowBase):
         if bundled is None:
             bundled, self._bundled_problems = load_bundled()
         self._bundled = bundled_by_id(bundled)           # моды из поставки: ставятся без сети
+        self._row_icons: dict[tuple, mod_icon.IconChoice] = {}
         ctx = ModContext(mod_dir=self.mods_dir, data_dir=self.mods_dir.parent / "data" / "hub",
                          backups=store or BackupStore(), mod_id="hub")
         super().__init__(ctx, "MKGA: хаб модов", size=(1240, 740), min_size=(1000, 600),
@@ -110,6 +125,7 @@ class HubWindow(WindowBase):
         self.register("update_found", self._on_update_found)
         self.register("update_prepared", self._on_update_prepared)
         self.register("mod_exit", self._on_mod_exit)
+        self.register("history_checked", self._on_history_checked)
         self._build()
         self.search_var.set(state.get("query", ""))
         self.show_page(self._page)
@@ -128,16 +144,20 @@ class HubWindow(WindowBase):
         content.grid(row=0, column=1, sticky="nsew")
         content.columnconfigure(0, weight=1)
         content.rowconfigure(0, weight=1)
+        self._content = content
         pages = ttk.Frame(content, padding=(0, t.pad, t.pad, 0))
         pages.grid(row=0, column=0, sticky="nsew")
         pages.columnconfigure(0, weight=1)
         pages.rowconfigure(0, weight=1)
+        self._pages = pages
         self._mods_page = self._build_mods_page(pages)
         self._history_page = self._build_history_page(pages)
         for page in (self._mods_page, self._history_page):
             page.grid(row=0, column=0, sticky="nsew")
+        # «Журнал»: вместо страниц только шапка, а карточка журнала ниже растягивается на всю высоту
+        self._log_page = self._build_log_page(content)
 
-        self.build_log_card(content, height=3).grid(row=1, column=0, sticky="ew", padx=(0, t.pad), pady=(t.pad, 0))
+        self.build_log_card(content, height=3).grid(row=1, column=0, sticky="nsew", padx=(0, t.pad), pady=(t.pad, 0))
         self.build_footer(content).grid(row=2, column=0, sticky="ew")
 
     def _build_sidebar(self) -> None:
@@ -203,7 +223,13 @@ class HubWindow(WindowBase):
         list_card.grid(row=1, column=0, sticky="nsew", padx=(0, t.pad))
         list_card.columnconfigure(0, weight=1)
         list_card.rowconfigure(0, weight=1)
-        self.tree = ttk.Treeview(list_card, columns=("name", "version", "state"), show="headings", selectmode="browse")
+        # колонка #0 только под значок мода (T09); у строк нет вложенности, поэтому без места под треугольник
+        ttk.Style(self.root).layout("Mods.Treeview.Item", [("Treeitem.padding", {"sticky": "nswe", "children": [
+            ("Treeitem.image", {"side": "left", "sticky": ""}), ("Treeitem.text", {"sticky": "nswe"})]})])
+        self.tree = ttk.Treeview(list_card, columns=("name", "version", "state"), show="tree headings",
+                                 selectmode="browse", style="Mods.Treeview")
+        self.tree.heading("#0", text="")
+        self.tree.column("#0", width=t.px(32), minwidth=t.px(32), stretch=False, anchor="center")
         for col, title, width, stretch in (("name", "МОД", 200, True), ("version", "ВЕРСИЯ", 110, False),
                                            ("state", "СОСТОЯНИЕ", 160, False)):
             self.tree.heading(col, text=title, anchor="w")
@@ -281,33 +307,40 @@ class HubWindow(WindowBase):
         t = self.theme
         page = ttk.Frame(parent)
         page.columnconfigure(0, weight=1)
+        page.columnconfigure(1, weight=1)          # карточка файлов тоже растёт с окном: пути и размеры длинные
         page.rowconfigure(1, weight=1)
         head = ttk.Frame(page)
-        head.grid(row=0, column=0, sticky="ew", pady=(0, t.pad))
+        head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, t.pad))
         head.columnconfigure(0, weight=1)
         ttk.Label(head, text="История изменений", style="Title.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(head, text="Каждая запись это одна операция мода над вашими файлами. «Отменить» возвращает файлы, "
-                             "как они были до неё.", style="Small.Muted.TLabel").grid(row=1, column=0, sticky="w")
+        ttk.Label(head, text="Каждая запись это одна операция мода над вашими файлами. «Отменить» сначала "
+                             "покажет, что вернётся.", style="Small.Muted.TLabel", wraplength=t.px(780),
+                  justify="left").grid(
+            row=1, column=0, sticky="w")
         card = t.card(page)
-        card.grid(row=1, column=0, sticky="nsew")
+        card.grid(row=1, column=0, sticky="nsew", padx=(0, t.pad))
         card.columnconfigure(0, weight=1)
         card.rowconfigure(0, weight=1)
+        # ширины столбцов как у списка модов (470 px вместе): страница не шире страницы каталога (маленькие экраны)
         self.history_tree = ttk.Treeview(card, columns=("when", "mod", "title", "status", "files"), show="headings",
                                          selectmode="browse")
-        for col, title, width, stretch in (("when", "КОГДА", 150, False), ("mod", "МОД", 140, False),
-                                           ("title", "ОПЕРАЦИЯ", 280, True), ("status", "СОСТОЯНИЕ", 170, False),
-                                           ("files", "ФАЙЛОВ", 80, False)):
+        for col, title, width, stretch in (("when", "КОГДА", 130, False), ("mod", "МОД", 75, True),
+                                           ("title", "ОПЕРАЦИЯ", 110, True), ("status", "СОСТОЯНИЕ", 80, True),
+                                           ("files", "ФАЙЛОВ", 75, False)):
             self.history_tree.heading(col, text=title, anchor="w")
             self.history_tree.column(col, width=t.px(width), stretch=stretch)
         self.history_tree.grid(row=0, column=0, sticky="nsew")
         sb = ttk.Scrollbar(card, orient="vertical", command=self.history_tree.yview)
         sb.grid(row=0, column=1, sticky="ns")
         self.history_tree.configure(yscrollcommand=sb.set)
-        self.history_tree.bind("<<TreeviewSelect>>", lambda _e: self._update_history_buttons())
+        self.history_tree.bind("<<TreeviewSelect>>", lambda _e: self._on_history_select())
         self.history_empty = ttk.Label(card, text="Моды пока ничего не меняли в ваших файлах.", style="Card.Muted.TLabel")
         self.history_empty.grid(row=0, column=0, columnspan=2)
+        details = t.card(page)
+        details.grid(row=1, column=1, sticky="nsew")
+        self._build_history_details(details)
         bar = ttk.Frame(page, padding=(0, t.pad, 0, 0))
-        bar.grid(row=2, column=0, sticky="ew")
+        bar.grid(row=2, column=0, columnspan=2, sticky="ew")
         self.undo_btn = ttk.Button(bar, text=self.label("Отменить выбранное", "undo"), style="Primary.TButton",
                                    command=self._undo_selected)
         self.undo_btn.pack(side="left")
@@ -316,20 +349,147 @@ class HubWindow(WindowBase):
         refresh.pack(side="left", padx=(t.pad_small, 0))
         return page
 
+    def _build_history_details(self, card: ttk.Frame) -> None:
+        """Карточка выбранной записи истории: операция, мод, время и таблица «Файл / Действие / Размер»."""
+        t, p = self.theme, self.theme.palette
+        width = t.px(330)
+        card.columnconfigure(0, weight=1)
+        card.rowconfigure(0, weight=1)
+        self.h_placeholder = ttk.Label(card, text="Выберите запись слева, чтобы увидеть, какие файлы она изменила",
+                                       style="Card.Muted.TLabel", wraplength=width, justify="left")
+        self.h_placeholder.grid(row=0, column=0, sticky="nw")
+        box = ttk.Frame(card, style="CardInner.TFrame", width=width)
+        self.h_box = box
+        box.grid(row=0, column=0, sticky="nsew")
+        box.columnconfigure(0, weight=1)
+        box.rowconfigure(4, weight=1)
+        self.h_title = ttk.Label(box, style="Card.Heading.TLabel", wraplength=width, justify="left")
+        self.h_title.grid(row=0, column=0, sticky="w")
+        self.h_meta = ttk.Label(box, style="Card.Muted.TLabel", wraplength=width, justify="left")
+        self.h_meta.grid(row=1, column=0, sticky="w", pady=(t.pad_small // 2, 0))
+        self.h_state = ttk.Label(box, style="Card.PillMuted.TLabel")
+        self.h_state.grid(row=2, column=0, sticky="w", pady=(t.pad_small, t.pad_small))
+        self.h_warn = ttk.Label(box, style="Card.PillError.TLabel", wraplength=width - t.px(24), justify="left")
+        self.h_warn.grid(row=3, column=0, sticky="ew", pady=(0, t.pad_small))
+        self.h_warn.grid_remove()
+        files = ttk.Frame(box, style="CardInner.TFrame")
+        files.grid(row=4, column=0, sticky="nsew")
+        files.columnconfigure(0, weight=1)
+        files.rowconfigure(0, weight=1)
+        self.h_files = ttk.Treeview(files, columns=("file", "action", "size"), show="headings", selectmode="browse",
+                                    height=5)
+        for col, title, w, stretch in (("file", "ФАЙЛ", 130, True), ("action", "ДЕЙСТВИЕ", 80, False),
+                                       ("size", "РАЗМЕР", 120, False)):
+            self.h_files.heading(col, text=title, anchor="w")
+            self.h_files.column(col, width=t.px(w), stretch=stretch)
+        self.h_files.tag_configure("changed", foreground=p.error)
+        self.h_files.grid(row=0, column=0, sticky="nsew")
+        fsb = ttk.Scrollbar(files, orient="vertical", command=self.h_files.yview)
+        fsb.grid(row=0, column=1, sticky="ns")
+        self.h_files.configure(yscrollcommand=fsb.set)
+        self.h_files.bind("<<TreeviewSelect>>", lambda _e: self._show_history_file())
+        self.h_files.bind("<Configure>", lambda _e: self._fit_history_names(), add="+")
+        self.h_path = ttk.Label(box, style="Card.Small.Muted.TLabel", wraplength=width, justify="left")
+        self.h_path.grid(row=5, column=0, sticky="w", pady=(t.pad_small, 0))
+        self.h_box.grid_remove()
+        self._history_files: tuple = ()
+
+    def _build_log_page(self, parent: tk.Misc) -> ttk.Frame:
+        """Шапка страницы «Журнал»: где лежат файлы журнала и кнопка открыть их папку (журнал сам ниже)."""
+        t = self.theme
+        page = ttk.Frame(parent, padding=(0, t.pad, t.pad, 0))
+        page.columnconfigure(0, weight=1)
+        ttk.Label(page, text="Журнал", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        if self.log_file is not None:
+            where = (f"Действия хаба и вывод запущенных модов. Копия пишется в файлы {visible_path(self.log_file.directory)} "
+                     "(hub-<дата>.log, не больше 5 файлов по 1 МБ, старые удаляются сами).")
+        else:
+            where = "Действия хаба и вывод запущенных модов. Запись журнала в файл в этом окне отключена."
+        self.log_hint = ttk.Label(page, text=where, style="Small.Muted.TLabel", wraplength=t.px(640), justify="left")
+        self.log_hint.grid(row=1, column=0, sticky="w")
+        self.log_dir_btn = ttk.Button(page, text="Открыть папку журналов", style="Ghost.TButton",
+                                      command=self._open_log_dir)
+        self.log_dir_btn.grid(row=0, column=1, rowspan=2, sticky="e")
+        if self.log_file is None:
+            self.log_dir_btn.state(["disabled"])
+        return page
+
     # =========================== страницы и данные ====================================================
     def show_page(self, key: str) -> None:
         self._page = key
         for k, button in self._nav.items():
             button.configure(style="NavActive.TButton" if k == key else "Nav.TButton")
+        self._show_log_page(key == "log")
+        if key == "log":
+            return
         if key == "history":
-            self._history_page.tkraise()
+            self._set_visible_page(self._history_page)
             self.refresh_history()
             return
         self._title.configure(text="Каталог" if key == "catalog" else "Установленные")
         for b in (self._file_btn, self._folder_btn):
             b.grid() if key == "catalog" else b.grid_remove()
-        self._mods_page.tkraise()
+        self._set_visible_page(self._mods_page)
         self.refresh_rows()
+
+    def _set_visible_page(self, page: ttk.Frame) -> None:
+        """Показать одну страницу, другую убрать из раскладки (`grid_remove`), а не просто закрыть сверху.
+
+        Закрытая `tkraise` страница всё равно раскладывается при каждом изменении размера окна: с карточкой файлов
+        истории это заметно удлиняло шаг перерисовки хаба (замер владельца 06.12.2026, 200%: p95 372 мс).
+        """
+        for other in (self._mods_page, self._history_page):
+            if other is page:
+                other.grid()
+            else:
+                other.grid_remove()
+
+    def fit_min_size(self) -> None:
+        """Минимальный размер окна считается по ОБЕИМ страницам (каталог и история), чтобы при переключении окно
+        не оказалось меньше нужного; потом скрытая страница снова убирается из раскладки."""
+        hidden = [p for p in (self._mods_page, self._history_page) if not p.winfo_manager()]
+        for p in hidden:
+            p.grid()
+        try:
+            super().fit_min_size()
+        finally:
+            for p in hidden:
+                p.grid_remove()
+
+    def _show_log_page(self, on: bool) -> None:
+        """Страница «Журнал»: шапка вместо страниц, карточка журнала растягивается на всю высоту."""
+        if on:
+            self._pages.grid_remove()
+            self._log_page.grid(row=0, column=0, sticky="ew")
+            self._content.rowconfigure(0, weight=0)
+            self._content.rowconfigure(1, weight=1)
+            self.log_text.see("end")
+        else:
+            self._log_page.grid_remove()
+            self._pages.grid()
+            self._content.rowconfigure(0, weight=1)
+            self._content.rowconfigure(1, weight=0)
+
+    def log(self, text: str, tag: str = "") -> None:
+        """Строка в журнал окна и (если включено) в файл журнала хаба. Можно вызывать из любого потока."""
+        super().log(text, tag)
+        if self.log_file is not None:
+            self.log_file.write(text)
+
+    def _open_log_dir(self) -> None:
+        if self.log_file is None:
+            return
+        folder = self.log_file.directory
+        try:
+            folder.mkdir(parents=True, exist_ok=True)      # папка журналов самой программы
+        except OSError as e:
+            self.log(f"Папка журналов недоступна: {e}", tag="error")
+            return
+        shown = visible_path(folder)                       # Python из Store: настоящая папка в Packages\...\LocalCache
+        if hasattr(os, "startfile"):
+            os.startfile(shown)  # noqa: S606  (папка журналов самого MKGA)
+        else:
+            self.log(f"Папка журналов: {shown}", tag="muted")
 
     def refresh_rows(self) -> None:
         self.rows = build_rows(merge_entries(self.entries, list(self._bundled.values())), list_installed(self.mods_dir))
@@ -342,7 +502,9 @@ class HubWindow(WindowBase):
         rows = self._visible_rows()
         self.tree.delete(*self.tree.get_children())
         for r in rows:
-            self.tree.insert("", "end", iid=r.id, tags=(r.state,), values=(r.name, stage_label(r.version_text) if r.version_text else "", r.state_label))
+            icon = self.icon_photo(self._row_icon(r), self.theme.px(20))
+            self.tree.insert("", "end", iid=r.id, tags=(r.state,), image=icon or "",
+                             values=(r.name, stage_label(r.version_text) if r.version_text else "", r.state_label))
         if self._selected in {r.id for r in rows}:
             self.tree.selection_set(self._selected)
         else:
@@ -391,7 +553,8 @@ class HubWindow(WindowBase):
         self.d_placeholder.grid_remove()
         self.d_box.grid()
         m = row.manifest
-        self.d_name.configure(text=row.name)
+        icon = self.icon_photo(self._row_icon(row), self.theme.px(40))
+        self.d_name.configure(text=row.name, image=icon or "", compound="left")
         self.d_state.configure(text=row.state_label if row.state != UPDATE
                                else f"Есть обновление: {row.latest_tag}", style=_STATE_PILL[row.state])
         self.d_desc.configure(text=row.description)
@@ -412,6 +575,21 @@ class HubWindow(WindowBase):
             self.install_btn.pack(side="left", before=self.run_btn)
         else:
             self.install_btn.pack_forget()
+
+    def _row_icon(self, row: ModRow) -> mod_icon.IconChoice:
+        """Значок мода в списке и карточке: из папки установленного мода, из архива поставки или цветная метка."""
+        key = (row.id, row.version_text, row.is_installed)
+        choice = self._row_icons.get(key)
+        if choice is None:
+            bundle = self._bundled.get(row.id)
+            if row.is_installed:
+                choice = mod_icon.choose_icon(self.mods_dir / row.id, row.id)
+            elif bundle is not None:
+                choice = mod_icon.choose_from_zip(bundle.path, row.id)
+            else:
+                choice = mod_icon.IconChoice(mod_icon.BADGE, row.id)
+            self._row_icons[key] = choice
+        return choice
 
     @staticmethod
     def _set_enabled(button: ttk.Button, enabled: bool) -> None:
@@ -487,8 +665,25 @@ class HubWindow(WindowBase):
         row = self._current_row()
         if row is None or not row.can_install or self._busy:
             return
-        entry = row.entry
-        self.run_in_background(self._friendly(lambda ctx: self._install_entry(ctx, entry)), "Установка")
+        entry, verb = row.entry, "Обновить" if row.state == UPDATE else "Установить"
+
+        def work(ctx: ModContext) -> None:
+            # план без побочных эффектов, затем вопрос; ничего не скачивается и не пишется до «Да»
+            plan = self._plan_entry(entry)
+            if not self.ask(f"{verb} «{entry.name}» {stage_label(entry.tag)}?\n\n{plan_text(plan)}",
+                            question=f"{verb}?"):
+                ctx.log(f"Установка «{entry.name}» отменена: ничего не изменено.", tag="muted")
+                return
+            self._install_entry(ctx, entry)
+
+        self.run_in_background(self._friendly(work), "Установка")
+
+    def _plan_entry(self, entry: RegistryEntry) -> list[PlannedChange]:
+        """Что будет сделано при установке записи каталога (без побочных эффектов; мод из поставки читается из zip)."""
+        bundle = self._bundled.get(entry.id) if entry.repo == BUNDLED_REPO else None
+        if bundle is not None:
+            return plan_install(bundle.path, self.mods_dir, expected_id=entry.id)
+        return plan_install_entry(entry, self.mods_dir)
 
     def _install_entry(self, ctx: ModContext, entry: RegistryEntry) -> None:
         """Установить или обновить мод из каталога или из поставки (рабочий поток). Данные мода (`data/<id>`) не затрагиваются."""
@@ -518,7 +713,11 @@ class HubWindow(WindowBase):
         if self.ctx.settings.get("mods_update_declined") == signature:
             self.log("Есть новые версии модов (обновить: кнопка «Обновить» в карточке мода):\n" + listing, tag="muted")
             return
-        if not messagebox.askyesno("Обновление модов", f"Есть новые версии установленных модов:\n\n{listing}\n\n"
+        try:   # план: какие папки заменятся (без побочных эффектов, архивы поставки только читаются)
+            plan = plan_text([c for r in due for c in self._plan_entry(r.entry)])
+        except (InstallError, OSError) as e:
+            plan = f"План составить не удалось: {e}"
+        if not messagebox.askyesno("Обновление модов", f"Есть новые версии установленных модов:\n\n{listing}\n\n{plan}\n\n"
                                    "Обновить сейчас? Ваши данные мода (настройки, свои детали, имена) не затрагиваются; "
                                    "закройте окна этих модов.", parent=self.root):
             self.ctx.settings.set("mods_update_declined", signature)
@@ -538,13 +737,14 @@ class HubWindow(WindowBase):
                                           filetypes=[("Архив мода (*.zip)", "*.zip")])
         if not path:
             return
-        if not messagebox.askyesno(
-                "Установка не из каталога",
-                "Мод выполняет код на вашем компьютере, а этот архив не проверялся каталогом.\n"
-                "Устанавливайте только то, чему доверяете.\n\nУстановить?", parent=self.root):
-            return
 
         def work(ctx: ModContext) -> None:
+            # архив сначала только читается (проверки и план), установка лишь после «Да»
+            plan = plan_install(path, self.mods_dir)
+            if not self.ask("Мод выполняет код на вашем компьютере, а этот архив не проверялся каталогом.\n"
+                            f"Устанавливайте только то, чему доверяете.\n\n{plan_text(plan)}", question="Установить?"):
+                ctx.log("Установка из файла отменена: ничего не изменено.", tag="muted")
+                return
             manifest = self._zip_installer(path, self.mods_dir)
             ctx.log(f"Установлено из файла: {manifest.name} {manifest.version}", tag="ok")
 
@@ -554,11 +754,13 @@ class HubWindow(WindowBase):
         row = self._current_row()
         if row is None or not row.is_installed or self._busy:
             return
-        if not messagebox.askyesno("Удаление мода", f"Удалить мод «{row.name}»?\n\nНастройки мода сохранятся, "
-                                   "его можно будет установить снова.", parent=self.root):
-            return
 
         def work(ctx: ModContext) -> None:
+            plan = plan_uninstall(row.id, self.mods_dir)
+            if not self.ask(f"Удалить мод «{row.name}»?\n\n{plan_text(plan)}\n\nНастройки мода сохранятся, "
+                            "его можно будет установить снова.", question="Удалить?"):
+                ctx.log(f"Удаление «{row.name}» отменено: ничего не изменено.", tag="muted")
+                return
             removed = self._remover(row.id, self.mods_dir)
             ctx.log(f"Удалено: {row.name}" if removed else f"Мод {row.name} не найден", tag="ok" if removed else "muted")
 
@@ -590,14 +792,17 @@ class HubWindow(WindowBase):
 
     def _open_mods_dir(self) -> None:
         self.mods_dir.mkdir(parents=True, exist_ok=True)
+        shown = visible_path(self.mods_dir)
         if hasattr(os, "startfile"):
-            os.startfile(self.mods_dir)  # noqa: S606  (папка модов самого MKGA)
+            os.startfile(shown)  # noqa: S606  (папка модов самого MKGA)
         else:
-            self.log(f"Папка модов: {self.mods_dir}", tag="muted")
+            self.log(f"Папка модов: {shown}", tag="muted")
 
     # =========================== история и откат ======================================================
     def refresh_history(self) -> None:
+        selected = self.history_tree.selection()
         self.history = history_rows(self.ctx.backups)
+        self._history_checks.clear()                      # после отката или новой записи проверить заново
         self.history_tree.delete(*self.history_tree.get_children())
         for h in self.history:
             self.history_tree.insert("", "end", iid=h.id, values=(h.when, h.mod_id, h.title, h.status_label, h.files))
@@ -605,7 +810,9 @@ class HubWindow(WindowBase):
             self.history_empty.grid_remove()
         else:
             self.history_empty.grid()
-        self._update_history_buttons()
+        if selected and self.history_tree.exists(selected[0]):
+            self.history_tree.selection_set(selected[0])
+        self._on_history_select()
 
     def _selected_history(self) -> HistoryRow | None:
         sel = self.history_tree.selection()
@@ -615,24 +822,111 @@ class HubWindow(WindowBase):
         row = self._selected_history()
         self._set_enabled(self.undo_btn, bool(row and row.can_undo) and not self._busy)
 
+    def _on_history_select(self) -> None:
+        """Показать файлы выбранной записи; размеры «после» и правки после операции проверяются в фоне."""
+        self._update_history_buttons()
+        row = self._selected_history()
+        self._show_history_details(self._history_checks.get(row.id, row) if row else None)
+        if row is None or not row.can_undo or row.id in self._history_checks:
+            return
+        store = self.ctx.backups
+
+        def work() -> None:      # хеши файлов: не в главном потоке; виджеты не трогаем, только post
+            try:
+                self.post("history_checked", check_history_row(store, row))
+            except Exception as e:  # noqa: BLE001  проверка необязательна, хаб не должен падать
+                self.log(f"Не удалось проверить файлы записи: {type(e).__name__}: {e}", tag="muted")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_history_checked(self, row: HistoryRow) -> None:
+        self._history_checks[row.id] = row
+        current = self._selected_history()
+        if current is not None and current.id == row.id:
+            self._show_history_details(row)
+
+    def _show_history_details(self, row: HistoryRow | None) -> None:
+        if row is None:
+            self.h_box.grid_remove()
+            self.h_placeholder.grid()
+            return
+        self.h_placeholder.grid_remove()
+        self.h_box.grid()
+        self.h_title.configure(text=row.title)
+        self.h_meta.configure(text=f"Мод: {row.mod_id}\nКогда: {row.when}\nФайлов: {row.files}")
+        self.h_state.configure(text=row.status_label, style="Card.PillOk.TLabel" if row.can_undo else "Card.PillMuted.TLabel")
+        conflicts = row.conflicts
+        if conflicts:
+            self.h_warn.configure(text="Изменены после операции: " + ", ".join(c.name for c in conflicts[:5])
+                                  + (f" и ещё {len(conflicts) - 5}" if len(conflicts) > 5 else "")
+                                  + ". Откат спросит отдельно, затирать ли эти правки.")
+            self.h_warn.grid()
+        else:
+            self.h_warn.grid_remove()
+        self.h_files.delete(*self.h_files.get_children())
+        for i, c in enumerate(row.changes):
+            self.h_files.insert("", "end", iid=str(i), values=(c.name, c.action_label, c.size_text),
+                                tags=("changed",) if c.changed_after else ())
+        self._history_files = row.changes
+        self._fit_history_names()
+        self._show_history_file()
+
+    def _fit_history_names(self) -> None:
+        """Имена файлов в столбце «Файл» сокращаются серединой, расширение видно всегда (`fit_middle`).
+
+        Иначе таблица обрезает конец имени, и «Деталь.m3d» не отличить от «Деталь.mkga.json». Полное имя и путь
+        показываются под таблицей при выборе строки.
+        """
+        changes = self._history_files
+        if not changes:
+            return
+        fnt = font.nametofont("TkDefaultFont")
+        pad = self.theme.px(14)
+        # «Размер» по самому длинному тексту («335,2 КБ → 335,2 КБ»), иначе правый край обрезался (06.12.2026)
+        size_w = max([fnt.measure(c.size_text) for c in changes] + [fnt.measure("РАЗМЕР")]) + pad
+        if int(self.h_files.column("size", "width")) != size_w:
+            self.h_files.column("size", width=size_w, minwidth=size_w)
+        tree_w = self.h_files.winfo_width()
+        file_w = (tree_w - size_w - int(self.h_files.column("action", "width")) if tree_w > 1
+                  else int(self.h_files.column("file", "width")))   # столбец «Файл» тянется: ширина ещё не пересчитана
+        room = max(file_w - pad, self.theme.px(110))     # узкое окно (до раскладки, тесты CI): не короче ~12 знаков
+        fits = lambda text: fnt.measure(text) <= room  # noqa: E731
+        for i, c in enumerate(changes):
+            iid = str(i)
+            if self.h_files.exists(iid):
+                self.h_files.set(iid, "file", fit_middle(c.name, fits))
+
+    def _show_history_file(self) -> None:
+        """Под таблицей: полный путь выбранного файла (или подсказка). Содержимое файлов не показывается."""
+        changes = self._history_files
+        sel = self.h_files.selection()
+        if sel and int(sel[0]) < len(changes):
+            c = changes[int(sel[0])]
+            self.h_path.configure(text=f"{c.path}" + ("\nИзменён после операции." if c.changed_after else ""))
+        elif changes:
+            self.h_path.configure(text="Выберите файл, чтобы увидеть полный путь.")
+        else:
+            self.h_path.configure(text="В записи нет файлов.")
+
     def _undo_selected(self) -> None:
         row = self._selected_history()
         if row is None or not row.can_undo or self._busy:
             return
-        if not messagebox.askyesno("Отмена операции", f"Вернуть файлы к состоянию до операции «{row.title}»?",
-                                   parent=self.root):
-            return
 
         def work(ctx: ModContext) -> None:
             store = ctx.backups
-            report = store.undo(row.id)
+            checked = check_history_row(store, row)              # что вернётся и что менялось после операции
+            if not self.ask(undo_plan_text(checked), question="Вернуть файлы?"):
+                ctx.log("Откат отменён: файлы остались как есть.", tag="muted")
+                return
+            report = store.undo(row.id)                          # защита от чужих правок: без force
             if not report.ok:
                 names = ", ".join(Path(p).name for p in report.conflicts)
                 if not self.ask(f"Эти файлы изменены после операции: {names}.\nЕсли откатить, ваши правки "
                                 "в них будут потеряны.", question="Откатить всё равно?"):
                     ctx.log("Откат отменён: файлы остались как есть.", tag="muted")
                     return
-                report = store.undo(row.id, force=True)
+                report = store.undo(row.id, force=True)          # только после явного второго согласия
             ctx.log(f"Откат выполнен, возвращено файлов: {len(report.restored)}", tag="ok")
 
         self.run_in_background(self._friendly(work), "Откат")
@@ -688,8 +982,8 @@ class HubWindow(WindowBase):
         self._upd_skip = ttk.Button(self._upd_row, text="Пропустить", style="Ghost.TButton", command=self._skip_update)
         self._upd_btn.grid(row=0, column=0, sticky="ew", padx=(0, t.px(2)))
         self._upd_skip.grid(row=0, column=1, sticky="ew", padx=(t.px(2), 0))
-        self._upd_label.grid(row=6, column=0, sticky="ew", pady=(t.pad_small, 0))
-        self._upd_row.grid(row=7, column=0, sticky="ew", pady=(t.pad_small, 0))
+        self._upd_label.grid(row=8, column=0, sticky="ew", pady=(t.pad_small, 0))
+        self._upd_row.grid(row=9, column=0, sticky="ew", pady=(t.pad_small, 0))
         for w in (self._upd_label, self._upd_row):
             w.grid_remove()
         self._buttons.append(self._upd_btn)
@@ -868,7 +1162,7 @@ def run_hub(registry: str, mods_dir: str | Path, store: BackupStore | None = Non
     while True:
         theme_name = Settings(settings_path).get("theme", "system")
         win = HubWindow(mods_dir=mods_dir, registry=registry, store=store, theme_name=theme_name, state=state,
-                        update_ops=updater.UpdateOps())
+                        update_ops=updater.UpdateOps(), log_dir=default_log_dir())
         win.mainloop()
         if not win.restart_requested:
             break

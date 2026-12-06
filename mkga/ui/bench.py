@@ -18,6 +18,7 @@ from .theme import screen_size
 ENV_FLAG = "MKGA_BENCH_RESIZE"
 ENV_STEPS = "MKGA_BENCH_STEPS"
 ENV_SHOTS = "MKGA_BENCH_SHOTS"
+ENV_T0 = "MKGA_BENCH_T0"          # time.time() запуска процесса окна (ставит tools/bench_resize.py): время «от запуска»
 
 
 def size_ladder(min_w: int, min_h: int, max_w: int, max_h: int, steps: int) -> list[tuple[int, int]]:
@@ -147,10 +148,38 @@ def find_clipped_widgets(root, *, skip=()) -> list[str]:
     return problems
 
 
+def first_frame(win) -> dict:
+    """Первый кадр окна по частям (T03), мс: тема (`apply_theme`), построение окна (от конца темы до цикла событий,
+    вместе с `fit_min_size`), первый `update()` (показ и отрисовка) и их сумма. Вызывать до первого `update()` окна.
+    Если задан `MKGA_BENCH_T0`, добавляется время от запуска процесса (вместе с запуском Python и импортом)."""
+    t_build_end = time.perf_counter()
+    win.root.update()
+    t_shown = time.perf_counter()
+    timing = getattr(win.theme, "timing", None) or {}
+    res: dict = {}
+    if "start" in timing:
+        res = {"theme_ms": round((timing["end"] - timing["start"]) * 1000, 1),
+               "build_ms": round((t_build_end - timing["end"]) * 1000, 1),
+               "first_update_ms": round((t_shown - t_build_end) * 1000, 1),
+               "first_frame_ms": round((t_shown - timing["start"]) * 1000, 1)}
+    t0 = os.environ.get(ENV_T0)
+    if t0:
+        try:
+            res["since_launch_ms"] = round((time.time() - float(t0)) * 1000, 1)
+        except ValueError:
+            pass
+    return res
+
+
 def measure_window(win, name: str, *, steps: int = 24, shots: Path | None = None) -> dict:
-    """Прогнать лесенку размеров на открытом окне `win` (наследник WindowBase) и вернуть сводку."""
+    """Прогнать лесенку размеров на открытом окне `win` (наследник WindowBase) и вернуть сводку.
+
+    Первым делом замеряется первый кадр (`first_frame`). `steps=0`: только первый кадр, без лесенки."""
     root = win.root
-    root.update()
+    frame = first_frame(win)
+    if steps <= 0:
+        return {"target": name, "screen": "x".join(map(str, screen_size(root))),
+                "dpi_scale": round(win.theme.px(100) / 100, 2), **frame}
     time.sleep(0.3)
     root.update()
     screen_w, screen_h = screen_size(root)
@@ -183,7 +212,7 @@ def measure_window(win, name: str, *, steps: int = 24, shots: Path | None = None
     req_w, req_h = win.page.winfo_reqwidth(), win.page.winfo_reqheight()
     return {"target": name, "screen": f"{screen_w}x{screen_h}", "dpi_scale": round(win.theme.px(100) / 100, 2),
             "min_size": f"{min_w}x{min_h}", "req_size": f"{req_w}x{req_h}",
-            **summarize(times), "shots": shot_paths, "clipped": clipped}
+            **summarize(times), **frame, "shots": shot_paths, "clipped": clipped}
 
 
 def enabled() -> bool:

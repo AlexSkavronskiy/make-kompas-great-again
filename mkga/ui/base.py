@@ -11,45 +11,58 @@ from __future__ import annotations
 
 import os
 import queue
-import tempfile
 import threading
 import tkinter as tk
 import traceback
-from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Callable
 
 from ..core.kompas import KompasError, com_thread
 from ..core.safe_io import SafeIOError
 from ..runner import ModContext
+from . import mod_icon
 from .theme import ICONS, LIGHT, Palette, apply_theme, enable_dpi_awareness, screen_size
 
 _PILL = {"ok": "PillOk.TLabel", "error": "PillError.TLabel", "muted": "PillMuted.TLabel"}
 
 
-def _set_app_user_model_id(app_id: str) -> None:
-    """Отдельный идентификатор приложения: панель задач Windows группирует окна по нему и берёт значок окна,
-    а не значок python.exe (иначе у окон модов, запущенных из Python, значок Python)."""
+def _set_app_user_model_id(app_id: str) -> str:
+    """Отдельный идентификатор приложения (`MKGA.<id мода>`): панель задач Windows группирует окна по нему и берёт
+    значок окна, а не значок python.exe или MKGA.exe; окна разных модов не склеиваются в одну кнопку.
+
+    Вызывать ДО создания первого окна процесса. Возвращает текст ошибки ("" если всё в порядке или не Windows).
+    """
     if os.name != "nt":
-        return
+        return ""
     try:
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
-    except (AttributeError, OSError):
-        pass
+        result = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except (AttributeError, OSError) as e:
+        return f"идентификатор приложения {app_id} не задан: {e}"
+    if result != 0:                                  # HRESULT: 0 это S_OK
+        return f"идентификатор приложения {app_id} не задан: HRESULT {result & 0xFFFFFFFF:#010x}"
+    return ""
+
+
+def app_user_model_id(mod_id: str) -> str:
+    """`MKGA.<id мода>` (для хаба `MKGA.hub`): у каждого мода своя кнопка в панели задач."""
+    return f"MKGA.{mod_id or 'app'}"
 
 
 class WindowBase:
     def __init__(self, ctx: ModContext, title: str, *, size: tuple[int, int], min_size: tuple[int, int],
                  palette: Palette = LIGHT):
         enable_dpi_awareness()
-        _set_app_user_model_id(f"MKGA.{getattr(ctx, 'mod_id', '') or 'app'}")
+        self.app_id = app_user_model_id(getattr(ctx, "mod_id", "") or "")
+        aumid_problem = _set_app_user_model_id(self.app_id)
         self.ctx = ctx
+        self._queue: "queue.Queue[tuple]" = queue.Queue()   # до значка: его ошибки уже идут в журнал окна
         self.root = tk.Tk()
         self.theme = apply_theme(self.root, palette)
         t = self.theme
         self.root.title(title)
-        self._set_window_icon()
+        self._icon_photos: dict[tuple[str, int], tk.PhotoImage] = {}
+        self.window_icon = self._set_window_icon()
         # Размер задаётся «как при 96 DPI», но не больше 90% ширины и 82% высоты экрана: внизу остаётся место
         # под панель задач и рамку окна, иначе нижняя полоса уходит за экран.
         screen_w, screen_h = screen_size(self.root)
@@ -68,7 +81,6 @@ class WindowBase:
         self.page.grid(row=0, column=0, sticky="nsew")
         self._scroll: dict | None = None
 
-        self._queue: "queue.Queue[tuple]" = queue.Queue()
         self._busy = 0
         self._buttons: list[ttk.Button] = []
         self._closing = False
@@ -86,24 +98,31 @@ class WindowBase:
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(40, self._pump)
+        if aumid_problem:
+            self.log(f"Панель задач: {aumid_problem}", tag="muted")
 
-    def _set_window_icon(self) -> None:
-        """Значок окна и панели задач (рисуется растеризатором, без готовых файлов)."""
-        try:
-            from . import icon
-            photo = tk.PhotoImage(master=self.root, data=__import__("base64").b64encode(icon.png_bytes(64)).decode("ascii"))
-            self.root.iconphoto(True, photo)
-            self.theme.images.append(photo)  # без ссылки Tk удалил бы картинку
-        except tk.TclError:  # значок необязателен: нет его, нет и ошибки
-            pass
-        if os.name == "nt":
-            # .ico надёжнее для панели задач Windows: без него у окон, запущенных через python.exe, остаётся значок Python
+    def _set_window_icon(self) -> mod_icon.WindowIcon:
+        """Значок окна, его дочерних окон и кнопки в панели задач: свой у каждого мода (поле `icon` манифеста), без
+        него цветная метка с первой буквой id мода, у хаба значок MKGA. Подробно в mkga/ui/mod_icon.py."""
+        choice = mod_icon.choose_for_context(self.ctx)
+        win_icon = mod_icon.WindowIcon(self.root, choice, log=lambda text: self.log(text, tag="muted"))
+        win_icon.install()
+        self.theme.images.extend(win_icon.photos)  # освобождаются при закрытии окна вместе с остальными картинками
+        return win_icon
+
+    def icon_photo(self, choice: mod_icon.IconChoice, size: int) -> tk.PhotoImage | None:
+        """Картинка значка мода size x size для виджетов (карточки хаба); кэшируется в окне. None, если не вышло."""
+        key = (choice.key, size)
+        photo = self._icon_photos.get(key)
+        if photo is None:
             try:
-                from . import icon
-                path = icon.write_ico(Path(tempfile.gettempdir()) / "mkga" / "mkga.ico")
-                self.root.iconbitmap(default=str(path))
-            except (tk.TclError, OSError):
-                pass
+                photo = tk.PhotoImage(master=self.root, data=mod_icon.base64_png(choice, size))
+            except (tk.TclError, ValueError, OSError) as e:
+                self.log(f"Значок мода {choice.mod_id}: {e}", tag="muted")
+                return None
+            self._icon_photos[key] = photo
+            self.theme.images.append(photo)
+        return photo
 
     # --- строительные блоки интерфейса ---------------------------------------------------------
     def label(self, text: str, icon: str | None = None) -> str:
@@ -415,6 +434,8 @@ class WindowBase:
         """
         t = self.theme
         t.images.clear()
+        self._icon_photos.clear()
+        self.window_icon.photos = []
         t.font_title = t.font_heading = t.font_small = t.font_mono = None  # type: ignore[assignment]
         self._status_var = self._kompas_var = None
         for name, value in list(vars(self).items()):  # переменные Tk, созданные окном и его потомками

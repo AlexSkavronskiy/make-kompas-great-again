@@ -27,6 +27,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,6 +42,7 @@ def _open_target(target: str) -> None:
     if target == "hub":
         from mkga.ui.hub import run_hub
         (tmp / "mods").mkdir()
+        os.environ.setdefault("MKGA_LOG_DIR", str(tmp / "logs"))   # журнал хаба во временную папку, не в настоящую
         run_hub(str(ROOT / "registry" / "registry.json"), tmp / "mods")
     elif target == "demo":
         from mkga.ui.demo import run_demo
@@ -59,7 +61,7 @@ def _open_target(target: str) -> None:
 def _measure(target: str, steps: int, shots: Path | None, exe: Path | None) -> dict:
     """Один замер в отдельном процессе (чистый Tk на каждую цель)."""
     env = dict(os.environ, PYTHONIOENCODING="utf-8", MKGA_BENCH_RESIZE=target, MKGA_BENCH_STEPS=str(steps),
-               MKGA_NO_UPDATE_CHECK="1")
+               MKGA_NO_UPDATE_CHECK="1", MKGA_BENCH_T0=repr(time.time()))
     if shots:
         env["MKGA_BENCH_SHOTS"] = str(shots)
     if exe:
@@ -78,7 +80,7 @@ def _measure(target: str, steps: int, shots: Path | None, exe: Path | None) -> d
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("targets", nargs="*", help="components, hub, demo (по умолчанию все)")
-    ap.add_argument("--steps", type=int, default=24, help="шагов в одну сторону (по умолчанию 24)")
+    ap.add_argument("--steps", type=int, default=24, help="шагов в одну сторону (по умолчанию 24; 0: только первый кадр)")
     ap.add_argument("--limit-ms", type=float, default=DEFAULT_LIMIT_MS, help="порог для p95 шага, мс")
     ap.add_argument("--shots", type=Path, help="папка для снимков окна (Pillow необязателен, без него снимок через GDI)")
     ap.add_argument("--exe", type=Path, help="замерить собранный MKGA.exe вместо исходников")
@@ -106,6 +108,11 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:                       # noqa: BLE001 - сообщаем и выходим с кодом 2
             print(f"{target}: НЕ УДАЛОСЬ ЗАМЕРИТЬ: {exc}")
             return 2
+        if "first_frame_ms" in res:
+            print(f"{target:11s} первый кадр {res['first_frame_ms']} мс: тема {res['theme_ms']}, построение {res['build_ms']}, "
+                  f"первый update {res['first_update_ms']}; от запуска процесса {res.get('since_launch_ms', '?')} мс")
+        if args.steps <= 0:
+            continue
         slow = res["p95_ms"] > args.limit_ms
         failed |= slow or bool(res.get("clipped"))
         print(f"{target:11s} экран {res['screen']} масштаб {res['dpi_scale']}: минимум окна {res.get('min_size', '?')}, "

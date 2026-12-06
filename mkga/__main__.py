@@ -261,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
             return _run_guarded(lambda: run_mod_dir(
                 args.path, connect=_connector(args), confirm=_cli_confirm(args.yes)))
         elif args.cmd == "validate":
-            m = load_manifest(args.path)
+            m = load_manifest(args.path, check_files=True)
             print(f"OK: {m.id} {m.version} ({m.kind})")
         elif args.cmd == "pack":
             return _pack(args)
