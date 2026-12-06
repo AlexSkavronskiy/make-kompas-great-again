@@ -1,8 +1,7 @@
 """Проверка ссылок сборок (A13, `mkga/vcs/refs.py`): синтетические `.a3d` (ZIP с записью `Sources` в UTF-16).
 
-Настоящих `.a3d` v25 в репозитории нет: структура XML внутри `Sources` в тестах придумана (пути в атрибутах и в
-тексте элементов), разбор намеренно берёт любые значения, похожие на путь к `.m3d`/`.a3d`. Проверка на настоящих
-сборках v25 НЕ выполнена. Без git тесты `.gitignore` и окна пропускаются.
+Синтетические `Sources` (пути в атрибутах и в тексте элементов) плюс сырая запись настоящей сборки v25
+(`tests/data/a13/sources.bin`: несколько корневых `<source>`, теги с цифры, не правильный XML). Без git тесты `.gitignore` и окна пропускаются.
 """
 
 from __future__ import annotations
@@ -84,6 +83,31 @@ class ParseTests(unittest.TestCase):
         empty = write_a3d(self.tmp / "Пустая.a3d", [])
         with self.assertRaisesRegex(RefFormatError, "ни одного пути"):
             refs.read_assembly_refs(empty)
+
+    def test_real_v25_layout_is_not_well_formed_xml(self):
+        # Как на живом v25 (06.12.2026): несколько корневых <source>, тег с цифры, путь в <path>, пустой <embPath>
+        text = ('<?xml version="1.0" encoding="UTF-16"?>\r\n'
+                '<source><path>..\\outside\\Покупная.m3d</path><embPath></embPath><3d_geom crc="1"/></source>'
+                '<source><path>Узел 1\\Узел &amp; ось.a3d</path><embPath>C:\\Temp\\копия.m3d</embPath></source>')
+        self.assertEqual(refs.parse_sources(text.encode("utf-16")),
+                         ["..\\outside\\Покупная.m3d", "Узел 1\\Узел & ось.a3d"])
+        path = self.tmp / "Сборка.a3d"
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("Sources", text.encode("utf-16"))
+        self.assertEqual(len(refs.read_assembly_refs(path)), 2)
+
+    def test_real_v25_sources_file(self):
+        # Сырая запись Sources настоящей сборки v25 (tests/data/a13/README.md): proj\\Сборка.a3d
+        raw = (Path(__file__).parent / "data" / "a13" / "sources.bin").read_bytes()
+        self.assertEqual(refs.parse_sources(raw), ["..\\outside\\Покупная.m3d", "Внутри.m3d", "Пропадёт.m3d"])
+        project = self.tmp / "proj"
+        touch(project / "Внутри.m3d")
+        touch(self.tmp / "outside" / "Покупная.m3d")
+        with zipfile.ZipFile(project / "Сборка.a3d", "w") as zf:
+            zf.writestr("Sources", raw)
+        report = refs.check_project(project, use_git=False)
+        kinds = {f.ref: f.kind for f in report.findings}
+        self.assertEqual(kinds, {"..\\outside\\Покупная.m3d": OUTSIDE, "Пропадёт.m3d": MISSING})
 
     def test_doctype_is_refused(self):
         raw = '<!DOCTYPE x [<!ENTITY a "b">]><Sources><S F="&a;.m3d"/></Sources>'.encode("utf-16")

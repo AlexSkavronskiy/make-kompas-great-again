@@ -184,11 +184,58 @@ def _looks_like_component(value: str) -> bool:
     return text.lower().endswith(COMPONENT_SUFFIXES)
 
 
+# Настоящая запись `Sources` v25 (живая проверка 06.12.2026) не является правильным XML: несколько корневых
+# `<source>` подряд, имена тегов с цифры (`<3d_geom>`). Путь компонента лежит в `<path>` относительно сборки,
+# `<embPath>` пустой. Поэтому после строгого разбора есть терпимый: ищем значения атрибутов и тексты элементов
+# лексически, без дерева. `embPath` (путь вложенной копии, смысл не проверен) не берём.
+_SKIP_TAGS = {"embpath"}
+_ELEMENT_TEXT = re.compile(r"<([^\s<>/!?]+)[^<>]*?(?<!/)>([^<>]*)</\1\s*>", re.S)
+_ATTRIBUTE = re.compile(r"""[\s<][^\s=<>"'/]+\s*=\s*(?:"([^"<>]*)"|'([^'<>]*)')""")
+_ENTITIES = {"&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'", "&amp;": "&"}
+_ENTITY = re.compile(r"&(?:lt|gt|quot|apos|amp|#\d+|#x[0-9a-fA-F]+);")
+
+
+def _unescape(value: str) -> str:
+    def one(m: re.Match) -> str:
+        text = m.group(0)
+        if text in _ENTITIES:
+            return _ENTITIES[text]
+        try:
+            code = int(text[3:-1], 16) if text[2] in "xX" else int(text[2:-1])
+            return chr(code)
+        except (ValueError, OverflowError):
+            return text
+    return _ENTITY.sub(one, value)
+
+
+def _tolerant_values(text: str) -> list[str]:
+    """Значения атрибутов и тексты элементов в порядке файла, без построения дерева (XML может быть неправильным)."""
+    found: list[tuple[int, str]] = []
+    for m in _ELEMENT_TEXT.finditer(text):
+        if m.group(1).lower() not in _SKIP_TAGS:
+            found.append((m.start(2), _unescape(m.group(2))))
+    for m in _ATTRIBUTE.finditer(text):
+        value = m.group(1) if m.group(1) is not None else m.group(2)
+        found.append((m.start(), _unescape(value)))
+    return [value for _, value in sorted(found)]
+
+
+def _strict_values(text: str) -> list[str]:
+    root = ET.fromstring(text)
+    values: list[str] = []
+    for node in root.iter():
+        values.extend(node.attrib.values())
+        if node.text and str(node.tag).lower() not in _SKIP_TAGS:
+            values.append(node.text)
+    return values
+
+
 def parse_sources(raw: bytes) -> list[str]:
     """Пути компонентов из записи `Sources` (порядок как в файле, без повторов).
 
-    Берутся значения атрибутов и тексты элементов, похожие на путь к `.m3d`/`.a3d`. Нечитаемый XML это
-    `RefFormatError`."""
+    Берутся значения атрибутов и тексты элементов, похожие на путь к `.m3d`/`.a3d`. Сначала строгий разбор XML,
+    при ошибке терпимый (настоящая запись v25 не является правильным XML). Если и так путей нет, нечитаемый XML
+    это `RefFormatError`."""
     try:
         text = _decode(raw)
     except UnicodeDecodeError as e:
@@ -197,21 +244,19 @@ def parse_sources(raw: bytes) -> list[str]:
     if "<!DOCTYPE" in text or "<!ENTITY" in text:
         raise RefFormatError(f"запись {SOURCES_ENTRY}: неожиданный DOCTYPE, читать не стали")
     try:
-        root = ET.fromstring(text)
+        values = _strict_values(text)
     except ET.ParseError as e:
-        raise RefFormatError(f"запись {SOURCES_ENTRY} не читается как XML ({e})") from None
+        values = _tolerant_values(text)
+        if not any(_looks_like_component(v) for v in values):
+            raise RefFormatError(f"запись {SOURCES_ENTRY} не читается как XML ({e})") from None
     seen: set[str] = set()
     out: list[str] = []
-    for node in root.iter():
-        values = list(node.attrib.values())
-        if node.text:
-            values.append(node.text)
-        for value in values:
-            if _looks_like_component(value):
-                path = value.strip().strip('"')
-                if path not in seen:
-                    seen.add(path)
-                    out.append(path)
+    for value in values:
+        if _looks_like_component(value):
+            path = value.strip().strip('"')
+            if path not in seen:
+                seen.add(path)
+                out.append(path)
     return out
 
 
