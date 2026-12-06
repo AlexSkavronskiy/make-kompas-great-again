@@ -1,8 +1,46 @@
 import struct
 import unittest
 import zlib
+from unittest import mock
 
-from mkga.ui.raster import Image, parse_color
+from mkga.ui import raster
+from mkga.ui.raster import Image, parse_color, stretch_spans
+
+
+def reference_png(img: Image) -> bytes:
+    """Прежний кодировщик PNG (цикл по пикселям, до T03): новый быстрый обязан давать те же байты."""
+    raw = bytearray()
+    for y in range(img.h):
+        raw.append(0)
+        for x in range(img.w):
+            raw += bytes(img.rgba_at(x, y))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        body = tag + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", img.w, img.h, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b"")
+
+
+def theme_like_pictures() -> list[Image]:
+    """Картинки как в теме: непрозрачные с запечёнными углами, рамки, прозрачная середина, кружки, галочка."""
+    out = []
+    for fill, border, bw, under in (("#FFFFFF", "#C5CBD6", 1, "#F3F4F7"), ("#E6EEFF", "#C5CBD6", 1, "#F3F4F7"),
+                                    ("#FFFFFF", "#2563EB", 2, "#FFFFFF"), ("#2563EB", None, 0, "#14161A")):
+        img = Image(18, 18)
+        img.flood(under)
+        img.rrect(0, 0, 18, 18, 8, fill, border, bw)
+        out.append(img)
+    ring = Image(30, 30)
+    ring.rrect(0, 0, 30, 30, radius=6, fill=None, border="#000000", border_w=2)
+    dot = Image(26, 18)
+    dot.circle(9, 9, 9, "#FFFFFF", "#2563EB", 2.0)
+    dot.circle(9, 9, 4, "#2563EB")
+    tick = Image(26, 18)
+    tick.rrect(0, 0, 18, 18, 5, "#2563EB", "#2563EB", 1.5)
+    tick.polyline([(4.5, 9.5), (7.7, 12.7), (13.5, 5.8)], 2.0, "#FFFFFF")
+    return out + [ring, dot, tick]
 
 
 class RasterTests(unittest.TestCase):
@@ -92,6 +130,62 @@ class RasterTests(unittest.TestCase):
         self.assertEqual(struct.unpack(">II", chunks[b"IHDR"][:8]), (5, 3))
         raw = zlib.decompress(chunks[b"IDAT"])
         self.assertEqual(len(raw), 3 * (1 + 5 * 4))
+
+    def test_fast_png_encoder_gives_the_same_bytes_as_before(self):
+        for img in theme_like_pictures():
+            self.assertEqual(img.to_png(), reference_png(img))
+
+    def test_shape_masks_do_not_change_the_picture(self):
+        """Кэш масок фигур (T03) даёт те же байты, что расчёт без кэша, и при первом, и при повторном рисовании."""
+        original = Image.coverage
+        raster.clear_masks()
+        with mock.patch.object(Image, "coverage", lambda self, sdf, key=None: original(self, sdf, None)):
+            uncached = [img.to_png() for img in theme_like_pictures()]
+        self.assertEqual(raster._MASKS, {})                 # без ключа формы кэш не используется
+        cold = [img.to_png() for img in theme_like_pictures()]
+        filled = len(raster._MASKS)
+        warm = [img.to_png() for img in theme_like_pictures()]
+        self.assertEqual(cold, uncached)
+        self.assertEqual(warm, uncached)
+        self.assertGreater(filled, 0)
+        self.assertEqual(len(raster._MASKS), filled)        # повтор берёт маски из кэша, новых не считает
+
+    def test_same_shape_in_another_colour_reuses_the_mask(self):
+        raster.clear_masks()
+        a = Image(18, 18)
+        a.flood("#F3F4F7")
+        a.rrect(0, 0, 18, 18, 8, "#FFFFFF", "#C5CBD6", 1)
+        count = len(raster._MASKS)
+        b = Image(18, 18)
+        b.flood("#14161A")
+        b.rrect(0, 0, 18, 18, 8, "#1D2026", "#434A57", 1)
+        self.assertEqual(len(raster._MASKS), count)
+        self.assertNotEqual(a.to_png(), b.to_png())
+
+    def test_mask_cache_is_bounded(self):
+        raster.clear_masks()
+        with mock.patch.object(raster, "_MASKS_LIMIT", 3):
+            for r in range(1, 8):
+                Image(20, 20).rrect(0, 0, 20, 20, r, "#FFFFFF")
+            self.assertLessEqual(len(raster._MASKS), 3)
+        raster.clear_masks()
+
+    def test_stretch_spans_rebuild_stretched_picture(self):
+        """Части `stretch_spans` (по ним тема растягивает средствами Tk) дают ту же картинку, что `Image.stretched`."""
+        small = Image(26, 26)
+        small.flood("#F3F4F7")
+        small.rrect(0, 0, 26, 26, radius=12, fill="#FFFFFF", border="#FF0000", border_w=2)
+        for border, new_w, new_h in ((12, 140, 90), (12, 26, 70), (12, 70, 26), (12, 26, 26)):
+            with self.subTest(size=(new_w, new_h)):
+                rebuilt = {}
+                for sy0, sy1, dy0, dy1 in stretch_spans(small.h, new_h, border):
+                    for sx0, sx1, dx0, dx1 in stretch_spans(small.w, new_w, border):
+                        for y in range(dy0, dy1):
+                            for x in range(dx0, dx1):
+                                rebuilt[(x, y)] = small.rgba_at(sx0 + (x - dx0) % (sx1 - sx0), sy0 + (y - dy0) % (sy1 - sy0))
+                big = small.stretched(border, new_w, new_h)
+                self.assertEqual(len(rebuilt), new_w * new_h)       # части покрывают всю картинку без пропусков
+                self.assertTrue(all(rebuilt[(x, y)] == big.rgba_at(x, y) for x in range(new_w) for y in range(new_h)))
 
     def test_color_parsing_and_errors(self):
         self.assertEqual(parse_color("#0A0b0C"), (10, 11, 12))
