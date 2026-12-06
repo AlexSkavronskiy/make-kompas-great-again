@@ -285,10 +285,30 @@ def _fail(message: str) -> int:
 
 # --- команды ---------------------------------------------------------------------------------------
 
+def _validate_assembly(path: Path, text: str) -> int:
+    """Рецепт сборки (A16, `type: assembly`): проверка без КОМПАСа."""
+    from .core import assembly
+    try:
+        evaluated = assembly.evaluate(assembly.parse(text))
+    except RecipeError as e:
+        return _fail(str(e))
+    print(f"OK: сборка {evaluated.get('name') or path.stem} ({path})")
+    print(f"  деталей: {len(evaluated['parts'])}, компонентов: {len(evaluated['components'])}, "
+          f"сопряжений: {len(evaluated['mates'])}")
+    return 0
+
+
 def _cmd_validate(args) -> int:
     path = Path(args.file)
     try:
-        parsed = parse(_read_text(path))
+        text = _read_text(path)
+        try:
+            from .core.assembly import is_assembly
+            if is_assembly(json.loads(text)):
+                return _validate_assembly(path, text)
+        except (ValueError, RecursionError):
+            pass                       # не JSON: понятную ошибку даст разбор рецепта детали
+        parsed = parse(text)
         evaluated = evaluate(parsed)
     except (RecipeCliError, RecipeError, OSError, UnicodeError) as e:
         return _fail(str(e))

@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "type": "assembly",
+  "name": "Плита 80x60 с крепежом M6",
+  "params": {"a": 80, "b": 60, "t": 10, "px": 30, "py": 20, "hw": 1.6, "k": 6},
+  "parts": {
+    "plate": {"recipe": {
+      "schema": 1,
+      "name": "Плита 80x60x10",
+      "params": {"a": 80, "b": 60, "t": 10, "px": 30, "py": 20, "d": 6.6},
+      "ops": [
+        {"op": "sketch", "id": "s1", "plane": "XOY", "shapes": [{"rect": {"x": "-a/2", "y": "-b/2", "w": "a", "h": "b"}}]},
+        {"op": "extrude", "sketch": "s1", "depth": "t"},
+        {"op": "sketch", "id": "holes", "plane": "XOY", "shapes": [
+          {"circle": {"x": "-px", "y": "-py", "r": "d/2"}}, {"circle": {"x": "px", "y": "-py", "r": "d/2"}},
+          {"circle": {"x": "px", "y": "py", "r": "d/2"}}, {"circle": {"x": "-px", "y": "py", "r": "d/2"}}]},
+        {"op": "cut_extrude", "sketch": "holes", "direction": "both"}
+      ],
+      "props": {"title": "Плита 80x60x10", "material": {"name": "Сталь 45", "density_g_cm3": 7.85}},
+      "expect": {"volume_mm3": "a*b*t - 4*pi*(d/2)**2*t", "volume_tol": 1e-6,
+                 "bbox_mm": ["-a/2", "-b/2", 0, "a/2", "b/2", "t"], "bbox_tol_mm": 0.001}
+    }},
+    "washer": {"standard": {"id": "din-125-a", "size": "M6"}},
+    "screw": {"standard": {"id": "din-912", "size": "M6", "length": 20}}
+  },
+  "components": [
+    {"id": "plate", "part": "plate", "fixed": true},
+    {"id": "w1", "part": "washer", "position": ["-px", "-py", "t+hw"], "rotate": [{"axis": "OX", "angle": 90}]},
+    {"id": "w2", "part": "washer", "position": ["px", "-py", "t+hw"], "rotate": [{"axis": "OX", "angle": 90}]},
+    {"id": "w3", "part": "washer", "position": ["px", "py", "t+hw"], "rotate": [{"axis": "OX", "angle": 90}]},
+    {"id": "w4", "part": "washer", "position": ["-px", "py", "t+hw"], "rotate": [{"axis": "OX", "angle": 90}]},
+    {"id": "s1", "part": "screw", "position": ["-px", "-py", "t+hw+k"], "rotate": [{"axis": "OX", "angle": 90}]},
+    {"id": "s2", "part": "screw", "position": ["px", "-py", "t+hw+k"], "rotate": [{"axis": "OX", "angle": 90}]},
+    {"id": "s3", "part": "screw", "position": ["px", "py", "t+hw+k"], "rotate": [{"axis": "OX", "angle": 90}]},
+    {"id": "s4", "part": "screw", "position": ["-px", "py", "t+hw+k"], "rotate": [{"axis": "OX", "angle": 90}]}
+  ],
+  "props": {"title": "Плита 80x60 с крепежом M6"},
+  "expect": {"components": 9, "bbox_mm": ["-a/2", "-b/2", "t+hw+k-26", "a/2", "b/2", "t+hw+k"], "bbox_tol_mm": 0.01}
+}
