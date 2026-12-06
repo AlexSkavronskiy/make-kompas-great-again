@@ -2,7 +2,8 @@
 
 Контракт: fittings_contract.md и shape_contract.md. Модель упрощена по габаритам каталога: шестигранник,
 цилиндры корпуса и резьбы, гнёзда под трубку и резьбовые отверстия; резьба только условным изображением.
-Цанга, кольцо, уплотнения, крепёжная гайка и скругления не моделируются. Объём считается точно по построению.
+У каждого гнезда нажимное кольцо цанги (shape_fit_common.py). Уплотнения, крепёжная гайка и скругления не
+моделируются. Объём считается точно по построению.
 
 Ось детали OY, верх в плоскости XOZ (y = 0). Эскизы есть только на плоскостях через начало координат, поэтому
 все выдавливания на XOZ начинаются от y = 0: шестигранник идёт вниз (direction="reverse"), выходы Y-фитинга
@@ -14,6 +15,7 @@ from __future__ import annotations
 import math
 from typing import Mapping
 
+from .shape_fit_common import build_port, cylinder, pair_area, paint, profile_volume, revolve, ring, ring_volume
 from .shapes import Shape, ShapeError, _need, _positive, _revolve_profile, hexagon_area
 
 
@@ -50,31 +52,38 @@ def _y_male_check(dims: Mapping[str, float], length: float | None) -> None:
                          "иначе гнёзда выходов касаются")
     if _y_male_height(dims) <= 0.0:
         raise ShapeError("высота выходов должна быть больше нуля: L - tl > hk")
+    g = ring(dims["D"], dims["t"])
+    if _y_male_height(dims) <= 2.0 * g.hr:
+        raise ShapeError(f"выходы слишком короткие для кольца цанги: L - tl - hk > {2.0 * g.hr:.2f} мм")
 
 
 def _y_male_volume(dims: Mapping[str, float], length: float | None) -> float:
-    r, a, H = dims["D"] / 2.0, dims["t"] / 2.0, _y_male_height(dims)
-    volume = (hexagon_area(dims["s"]) * dims["hk"]
-              + math.pi * (dims["th"] / 2.0) ** 2 * dims["tl"]
-              + 2.0 * math.pi * r * r * H)
-    volume -= _lens_area(r, dims["p"]) * H
-    return volume - 2.0 * math.pi * a * a * H
+    g, H, p = ring(dims["D"], dims["t"]), _y_male_height(dims), dims["p"]
+    return (hexagon_area(dims["s"]) * dims["hk"]
+            + math.pi * (dims["th"] / 2.0) ** 2 * dims["tl"]
+            + pair_area(g.r, p) * (H - g.hr) + pair_area(g.rl, p) * g.hr
+            - 2.0 * math.pi * g.a * g.a * H)
 
 
 def _y_male_build(part, dims: Mapping[str, float], length: float | None) -> None:
     hk, th, tl, s, p = dims["hk"], dims["th"], dims["tl"], dims["s"], dims["p"]
-    r, a, H = dims["D"] / 2.0, dims["t"] / 2.0, _y_male_height(dims)
+    g, H = ring(dims["D"], dims["t"]), _y_male_height(dims)
+    paint(part, "brass")
     with part.sketch("XOZ") as sk:
         sk.regular_polygon(6, across_flats=s)
     part.extrude(sk, hk, direction="reverse")                       # шестигранник y от 0 до -hk
     _revolve_profile(part, [(0.0, -hk), (th / 2.0, -hk), (th / 2.0, -hk - tl), (0.0, -hk - tl)])
-    for cx in (-p / 2.0, p / 2.0):                                  # два выхода y от 0 до H
-        with part.sketch("XOZ") as outlet:
-            outlet.circle(cx, 0.0, r)
-        part.extrude(outlet, H, direction="normal")
+    # Торцы выходов далеко от плоскости эскиза: кольцо ступенькой (корпус r до H - hr, кольцо rl до H).
+    for radius, height, tag in ((g.r, H - g.hr, "body"), (g.rl, H, "ring")):
+        paint(part, tag)
+        for cx in (-p / 2.0, p / 2.0):
+            with part.sketch("XOZ") as outlet:
+                outlet.circle(cx, 0.0, radius)
+            part.extrude(outlet, height, direction="normal")
+    paint(part, "body")
     for cx in (-p / 2.0, p / 2.0):                                  # гнёзда насквозь от плоскости шестигранника
         with part.sketch("XOZ") as socket:
-            socket.circle(cx, 0.0, a)
+            socket.circle(cx, 0.0, g.a)
         part.cut_extrude(socket, H + 1.0, direction="normal")        # за верхний торец, чтобы вырез был чистым
     part.thread(th / 2.0, None, start_near=(th / 2.0, -hk - tl, 0.0))
 
@@ -102,30 +111,40 @@ def _bulkhead_female_check(dims: Mapping[str, float], length: float | None) -> N
         raise ShapeError("гнездо и отверстие не должны встречаться: ins + fl < L")
     if dims["ins"] >= _bulkhead_female_top(dims):
         raise ShapeError("глубина гнезда ins должна быть меньше L - hb: гнездо должно оставаться в резьбовой части")
+    g = ring(dims["T"], dims["t"])
+    if dims["ins"] <= g.hr or _bulkhead_female_top(dims) <= g.hr + g.c:
+        raise ShapeError(f"нет места под кольцо цанги: ins и L - hb должны быть больше {g.hr + g.c:.2f} мм")
+
+
+def _bulkhead_female_body(dims: Mapping[str, float]) -> list:
+    """Резьбовой цилиндр T от шестигранника до кольца цанги (кольцо по правилу от T и t), фаска сверху."""
+    g = ring(dims["T"], dims["t"])
+    return cylinder(0.0, _bulkhead_female_top(dims) - g.hr, g.r, 0.0, g.c)
 
 
 def _bulkhead_female_volume(dims: Mapping[str, float], length: float | None) -> float:
-    rt, a, rh, rc = dims["T"] / 2.0, dims["t"] / 2.0, dims["dh"] / 2.0, dims["c"] / 2.0
-    cylinder = _bulkhead_female_top(dims)
+    g = ring(dims["T"], dims["t"])
+    rh, rc = dims["dh"] / 2.0, dims["c"] / 2.0
     return (hexagon_area(dims["s"]) * dims["hb"]
-            + math.pi * rt * rt * cylinder
-            - math.pi * a * a * dims["ins"]
+            + profile_volume(_bulkhead_female_body(dims)) + ring_volume(g)
+            - math.pi * g.a * g.a * dims["ins"]
             - math.pi * rh * rh * dims["fl"]
             - math.pi * rc * rc * (dims["L"] - dims["ins"] - dims["fl"]))
 
 
 def _bulkhead_female_build(part, dims: Mapping[str, float], length: float | None) -> None:
-    hb, s, T, ins, dh, fl, c = (dims[k] for k in ("hb", "s", "T", "ins", "dh", "fl", "c"))
-    top = _bulkhead_female_top(dims)
-    rt, a, rh, rc = T / 2.0, dims["t"] / 2.0, dh / 2.0, c / 2.0
+    hb, s, ins, dh, fl, c = (dims[k] for k in ("hb", "s", "ins", "dh", "fl", "c"))
+    top, g = _bulkhead_female_top(dims), ring(dims["T"], dims["t"])
+    rh, rc = dh / 2.0, c / 2.0
+    paint(part, "brass")
     with part.sketch("XOZ") as sk:
         sk.regular_polygon(6, across_flats=s)
     part.extrude(sk, hb, direction="reverse")                      # шестигранник y от 0 до -hb
-    _revolve_profile(part, [(0.0, 0.0), (rt, 0.0), (rt, top), (0.0, top)])   # резьбовой цилиндр T
-    _revolve_profile(part, [(0.0, top + 1.0), (a, top + 1.0), (a, top - ins), (0.0, top - ins)], cut=True)
+    revolve(part, _bulkhead_female_body(dims), "OY")              # резьбовой цилиндр T с фаской сверху
+    build_port(part, g, "OY", top, 1.0, ins, "brass")              # кольцо цанги и гнездо сверху
     _revolve_profile(part, [(0.0, -hb - 1.0), (rh, -hb - 1.0), (rh, -hb + fl), (0.0, -hb + fl)], cut=True)
     _revolve_profile(part, [(0.0, top + 1.0), (rc, top + 1.0), (rc, -hb - 1.0), (0.0, -hb - 1.0)], cut=True)
-    part.thread(rt, None, start_near=(rt, top, 0.0))               # наружная резьба на цилиндре T
+    part.thread(g.r, None, start_near=(g.r, top - g.hr - g.c, 0.0))   # наружная резьба на цилиндре T
     part.thread(rh)                                                # внутренняя резьба в отверстии снизу
 
 
@@ -139,8 +158,10 @@ def draw_fit_y_male(dims: Mapping[str, float], length: float | None = None):
     big = max(big_l, D, p, s)
     gap, text = 0.09 * big, 0.018 * big + 0.4
     prims: list = []
-    for cx in (-p / 2.0, p / 2.0):                                   # два выхода
-        prims += _poly([(cx - r, 0.0), (cx + r, 0.0), (cx + r, H), (cx - r, H)])
+    g = ring(D, t)
+    for cx in (-p / 2.0, p / 2.0):                                   # два выхода, кольцо цанги ступенькой
+        prims += _poly([(cx - r, 0.0), (cx + r, 0.0), (cx + r, H - g.hr), (cx - r, H - g.hr)])
+        prims += _poly([(cx - g.rl, H - g.hr), (cx + g.rl, H - g.hr), (cx + g.rl, H), (cx - g.rl, H)])
         prims += [Line(cx - a, 0.0, cx - a, H, HIDDEN), Line(cx + a, 0.0, cx + a, H, HIDDEN)]
         _center_v(prims, cx, -gap * 0.6, H + gap * 0.6)
     prims += _poly([(-s / 2.0, 0.0), (s / 2.0, 0.0), (s / 2.0, -hk), (-s / 2.0, -hk)])   # шестигранник
@@ -170,8 +191,11 @@ def draw_fit_bulkhead_female(dims: Mapping[str, float], length: float | None = N
     gap, text = 0.09 * big, 0.018 * big + 0.4
     prims: list = []
     prims += _poly([(-s / 2.0, bottom), (s / 2.0, bottom), (s / 2.0, 0.0), (-s / 2.0, 0.0)])   # шестигранник
-    prims += _poly([(-rt, 0.0), (rt, 0.0), (rt, top), (-rt, top)])                              # резьба T
-    _thread_pair(prims, T * 0.85, 0.0, top, Line, THIN)
+    from .shape_fit_common import body_outline, draw_ring
+    g = ring(T, t)
+    prims += _poly(body_outline(g, 0.0, top - g.hr, False, True))                             # резьба T
+    draw_ring(prims, g, top, 1.0)                                                             # кольцо цанги
+    _thread_pair(prims, T * 0.85, 0.0, top - g.hr - g.c, Line, THIN)
     prims += [Line(-a, top, -a, top - ins, HIDDEN), Line(a, top, a, top - ins, HIDDEN),
               Line(-a, top - ins, a, top - ins, HIDDEN)]                                        # гнездо сверху
     prims += [Line(-rh, bottom, -rh, bottom + fl, HIDDEN), Line(rh, bottom, rh, bottom + fl, HIDDEN),
