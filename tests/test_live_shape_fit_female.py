@@ -70,8 +70,10 @@ class LiveFitFemaleTests(unittest.TestCase):
             with self.subTest(standard=std_id, size=size):
                 r = self.create(std_id, size)
                 self.assertTrue(r.path.is_file())
-                self.assertEqual(r.path.name, f"{std.names(size).file_stem}.m3d")
-                self.assertEqual(r.title, std.names(size).title)
+                # без выбранного варианта builder берёт первый цвет таблицы, и он входит в имя (как у каталога)
+                names = std.names(size, variant=std.variant_names[0] if std.variants else None)
+                self.assertEqual(r.path.name, f"{names.file_stem}.m3d")
+                self.assertEqual(r.title, names.title)
                 self.assertAlmostEqual(r.volume_mm3, r.expected_mm3, delta=r.expected_mm3 * std.shape_obj.volume_tol)
 
 
