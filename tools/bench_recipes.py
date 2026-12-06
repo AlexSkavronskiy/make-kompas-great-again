@@ -110,11 +110,24 @@ def example_recipe_text(path: Path = EXAMPLE_PATH) -> str:
     return Path(path).read_text(encoding="utf-8").strip()
 
 
-def format_prompt(task: dict, section: str | None = None, example: str | None = None) -> str:
-    """Готовый текст запроса для модели: роль, задание, формат, пример, требование только JSON."""
+GUIDE_HEADING = "## Руководство по моделированию MKGA"
+
+
+def full_guide() -> str:
+    """Полное руководство A18 из пакета (для флага `--guide`)."""
+    from mkga.ai.knowledge import guide_text
+    return guide_text()
+
+
+def format_prompt(task: dict, section: str | None = None, example: str | None = None,
+                  guide: str | None = None) -> str:
+    """Готовый текст запроса для модели: роль, задание, формат, пример, требование только JSON.
+
+    `guide` (флаг `--guide`) добавляется в конец под отдельным заголовком; без него текст не меняется.
+    """
     section = recipe_format_section() if section is None else section
     example = example_recipe_text() if example is None else example
-    return "\n".join([
+    text = "\n".join([
         "Ты инженер-конструктор и помощник, который описывает деталь для КОМПАС-3D "
         "текстовым рецептом MKGA (JSON, schema 1).",
         "",
@@ -132,6 +145,9 @@ def format_prompt(task: dict, section: str | None = None, example: str | None = 
         "",
         "Ответь ТОЛЬКО JSON-объектом рецепта: без пояснений, без markdown и без ```.",
     ])
+    if guide:
+        text += "\n\n" + GUIDE_HEADING + "\n\n" + guide
+    return text
 
 
 # --- разбор ответов -------------------------------------------------------------------------------
@@ -358,9 +374,13 @@ def main(argv: list[str] | None = None) -> int:
         description="Оценка точности ИИ по 10 заданиям на рецепты деталей (A10).")
     commands = parser.add_subparsers(dest="cmd", required=True)
 
-    commands.add_parser("prompts", help="напечатать тексты запросов для всех 10 заданий")
+    prompts = commands.add_parser("prompts", help="напечатать тексты запросов для всех 10 заданий")
+    prompts.add_argument("--guide", action="store_true",
+                         help="добавить в конец полное руководство по моделированию (A18)")
     single = commands.add_parser("prompt", help="напечатать текст запроса одного задания")
     single.add_argument("number", type=int, help="номер задания 1..10")
+    single.add_argument("--guide", action="store_true",
+                        help="добавить в конец полное руководство по моделированию (A18)")
 
     scoring = commands.add_parser("score", help="построить рецепты из папки и сверить с формулами")
     scoring.add_argument("folder", type=Path, help="папка с файлами NN-<модель>.mkga.json")
@@ -374,15 +394,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "prompts":
         tasks = load_tasks()
         section, example = recipe_format_section(), example_recipe_text()
+        guide = full_guide() if args.guide else None
         for task in tasks:
-            print(format_prompt(task, section, example))
+            print(format_prompt(task, section, example, guide))
             print("\n" + "=" * 72 + "\n")
         return 0
     if args.cmd == "prompt":
         tasks = {task["id"]: task for task in load_tasks()}
         if args.number not in tasks:
             raise SystemExit("номер задания должен быть от 1 до 10")
-        print(format_prompt(tasks[args.number]))
+        guide = full_guide() if args.guide else None
+        print(format_prompt(tasks[args.number], guide=guide))
         return 0
     if args.cmd == "score":
         try:

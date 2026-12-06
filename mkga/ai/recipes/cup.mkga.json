@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "name": "Колпачок D40, высота 30, стенка 3, дно 4 (вращение)",
+  "params": {
+    "R": 20,
+    "H": 30,
+    "wall": 3,
+    "bottom": 4
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "profile",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "polyline": {
+            "points": [
+              [0, 0],
+              ["R", 0],
+              ["R", "H"],
+              ["R - wall", "H"],
+              ["R - wall", "bottom"],
+              [0, "bottom"]
+            ],
+            "closed": true
+          }
+        }
+      ]
+    },
+    {
+      "op": "revolve",
+      "sketch": "profile",
+      "axis": "OY"
+    }
+  ],
+  "props": {
+    "title": "Колпачок D40x30, стенка 3, дно 4",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    }
+  },
+  "expect": {
+    "volume_mm3": "pi*R**2*H - pi*(R - wall)**2*(H - bottom)",
+    "volume_tol": 1e-6,
+    "bbox_mm": ["-R", 0, "-R", "R", "H", "R"],
+    "bbox_tol_mm": 0.001
+  }
+}

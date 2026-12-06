@@ -53,6 +53,14 @@ DEFAULT_VOLUME_TOL = 1e-3
 
 PLANES = ("XOY", "XOZ", "YOZ")
 AXES = ("OX", "OY", "OZ")
+
+#: Оси эскиза на плоскостях по умолчанию: замер на КОМПАС v25 (`docs/MODEL3D.md`, раздел
+#: «Оси эскиза на плоскостях по умолчанию»; те же факты в `mkga/ai/chat.py`, `_RULES`).
+PLANE_AXIS_FACTS = {
+    "XOY": "на XOY x эскиза это +X, y это +Y, выдавливание по +Z",
+    "XOZ": "на XOZ x эскиза это +X, y это −Z, выдавливание по +Y",
+    "YOZ": "на YOZ x эскиза это −Z, y это −Y, выдавливание по −X",
+}
 DIRECTIONS = ("normal", "reverse", "both", "middle")
 SHAPES = ("circle", "line", "arc", "polyline", "rect", "polygon")
 SPEC_SECTIONS = (25, 30)  # 25 «Стандартные изделия», 30 «Прочие изделия»
@@ -89,14 +97,101 @@ RESERVED_NAMES = frozenset({
 
 __all__ = [
     "DEFAULT_VOLUME_TOL", "MAX_ABS_VALUE", "MAX_EXPRESSION_LENGTH", "MAX_OPS", "MAX_PARAMS",
-    "MAX_SHAPES", "Recipe", "RecipeError", "SCHEMA_VERSION", "build", "evaluate", "parse",
-    "parse_file", "resolve_params", "to_text", "validate",
+    "MAX_SHAPES", "PLANE_AXIS_FACTS", "Recipe", "RecipeError", "SCHEMA_VERSION", "build",
+    "evaluate", "fix_hint", "parse", "parse_file", "resolve_params", "to_text", "validate",
 ]
 
 _TYPE_NAMES = {
     dict: "объект", list: "список", str: "строка", bool: "логическое значение",
     int: "целое число", float: "число", type(None): "null",
 }
+
+_HINT_MARK = "Как исправить:"
+
+
+def _near(value: float, target: float) -> bool:
+    """Отношение близко к target с допуском ±2 % (как в задаче A18, п. 3)."""
+    return abs(value - target) <= abs(target) * 0.02 + 1e-12
+
+
+def _with_ratio(message: str, actual: float, expected: float) -> str:
+    """Добавить к первому предложению отношение фактического объёма к ожидаемому."""
+    if not message or "отношение" in message or not expected:
+        return message
+    addition = f"отношение фактического к ожидаемому {actual / expected:.4g}"
+    if message.endswith(")"):
+        return f"{message[:-1].rstrip()}; {addition})"
+    return f"{message} ({addition})"
+
+
+def _volume_hint(actual: float, expected: float) -> str:
+    """Подсказка по отношению объёмов (диаметр/радиус, двойная толщина, вырез)."""
+    ratio = actual / expected if expected else float("inf")
+    if _near(ratio, 4.0) or _near(ratio, 0.25):
+        return ("похоже, диаметр вместо радиуса (или радиус вместо диаметра): "
+                "в поле r нужен радиус, для диаметра D это D/2")
+    if _near(ratio, 2.0) or _near(ratio, 0.5):
+        return ("выдавливание в обе стороны или двойная толщина? "
+                "Проверьте direction (normal, both, middle) и глубину")
+    if actual > expected:
+        return ("не вырезано отверстие или паз (проверьте cut_extrude и его направление) "
+                "либо завышен размер профиля")
+    if actual < expected:
+        return "лишний или слишком глубокий вырез либо занижен размер профиля (радиус, длина ступени)"
+    return ""
+
+
+def _bbox_hint(actual: Sequence[float], expected: Sequence[float],
+               planes: Sequence[str], tol: float) -> str:
+    """Подсказка по габариту: ориентация, сдвиг или отличающийся размер."""
+    got, want = [float(v) for v in actual], [float(v) for v in expected]
+    if len(got) != 6 or len(want) != 6:
+        return ""
+    got_dims = [got[3] - got[0], got[4] - got[1], got[5] - got[2]]
+    want_dims = [want[3] - want[0], want[4] - want[1], want[5] - want[2]]
+
+    def close(a: float, b: float) -> bool:
+        return abs(a - b) <= max(float(tol), 1e-9)
+
+    if all(close(a, b) for a, b in zip(sorted(got_dims), sorted(want_dims))):
+        facts = [PLANE_AXIS_FACTS[p] for p in planes if p in PLANE_AXIS_FACTS]
+        facts = "; ".join(facts or [PLANE_AXIS_FACTS[p] for p in PLANES])
+        if all(close(a, b) for a, b in zip(got_dims, want_dims)):
+            return f"сдвиг: размеры совпадают, деталь смещена; проверьте знаки координат эскиза ({facts})"
+        return f"ориентация: размеры габарита совпадают, но оси переставлены; {facts}"
+    differs = [f"{axis}: {g:g} вместо {w:g} мм"
+               for axis, g, w in zip("XYZ", got_dims, want_dims) if not close(g, w)]
+    if not differs:
+        return ""
+    return "размер отличается по осям " + ", ".join(differs)
+
+
+def fix_hint(message: str, kind: str, **facts: Any) -> str:
+    """Дополнить ошибку рецепта вторым предложением «Как исправить: ...», если исправление известно.
+
+    `kind`: `volume` (`actual`, `expected`), `bbox` (`actual`, `expected`, `planes`, `tol`),
+    `shape_fields` (`shape`, `allowed`), `polygon_size`. Уже дополненное сообщение возвращается как есть.
+    """
+    if _HINT_MARK in message:
+        return message
+    if kind == "volume":
+        actual, expected = float(facts["actual"]), float(facts["expected"])
+        message, hint = _with_ratio(message, actual, expected), _volume_hint(actual, expected)
+    elif kind == "bbox":
+        hint = _bbox_hint(facts["actual"], facts["expected"],
+                          facts.get("planes", ()), float(facts.get("tol", 1e-3)))
+    elif kind == "shape_fields":
+        hint = (f"допустимые поля фигуры {facts['shape']}: "
+                f"{', '.join(str(field) for field in facts['allowed'])}")
+    elif kind == "polygon_size":
+        hint = ("для шестигранника «под ключ» используйте across_flats (это размер ключа); "
+                "circumradius — радиус описанной окружности")
+    else:
+        hint = ""
+    if not hint:
+        return message
+    separator = "" if message.endswith((".", "!", "?")) else "."
+    return f"{message}{separator} {_HINT_MARK} {hint}"
 
 
 # --- числовые правила: одно описание на поле, два режима (проверка и вычисление) -------------------
@@ -440,7 +535,9 @@ def _validate_shape(shape: Any, where: str) -> None:
     body = _require_object(body, where)
     unknown = [key for key in body if key not in _SHAPE_ORDER[kind]]
     if unknown:
-        raise RecipeError(f"{where}: неизвестные поля {', '.join(map(str, unknown))}")
+        message = f"{where}: неизвестные поля {', '.join(map(str, unknown))}"
+        raise RecipeError(fix_hint(message, "shape_fields", shape=kind,
+                                   allowed=_SHAPE_ORDER[kind]))
 
     if kind == "polyline":
         closed = body.get("closed", True)
@@ -462,8 +559,9 @@ def _validate_shape(shape: Any, where: str) -> None:
     if kind == "polygon":
         sizes = [key for key in ("circumradius", "across_flats") if key in body]
         if len(sizes) != 1:
-            raise RecipeError(f"{where}: задайте ровно одно из circumradius и across_flats "
-                              f"(сейчас: {', '.join(sizes) or 'ни одного'})")
+            message = (f"{where}: задайте ровно одно из circumradius и across_flats "
+                       f"(сейчас: {', '.join(sizes) or 'ни одного'})")
+            raise RecipeError(fix_hint(message, "polygon_size"))
 
     values = _numbers(body, where, _SHAPE_NUMBER_RULES[kind],
                       required=_SHAPE_REQUIRED_NUMBERS[kind])

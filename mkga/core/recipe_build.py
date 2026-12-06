@@ -37,7 +37,7 @@ from typing import Any, Mapping, Sequence
 from . import inspect3d
 from .expr import RecipeError
 from .model3d import Part
-from .recipe import DEFAULT_VOLUME_TOL, evaluate
+from .recipe import DEFAULT_VOLUME_TOL, evaluate, fix_hint
 
 #: Допуск габарита по умолчанию, мм (допуск объёма берётся из `mkga.core.recipe`).
 DEFAULT_BBOX_TOL_MM = 1e-3
@@ -80,7 +80,8 @@ def build(recipe: dict, kompas) -> BuildResult:
         _execute(part, data)
         volume = _measure_volume(part)
         bbox = _measure_bounds(part)
-        _check_expect(data.get("expect"), volume, bbox)
+        _check_expect(data.get("expect"), volume, bbox,
+                      [op["plane"] for op in data["ops"] if op["op"] == "sketch"])
         tree = _read_tree(part)
     except BaseException:
         _close_quietly(part)       # созданный нами документ не оставляем открытым ни при какой ошибке
@@ -219,8 +220,11 @@ def _read_tree(part: Part) -> list[dict]:
         raise RecipeError(f"не удалось прочитать дерево построения: {_text_of(exc)}") from exc
 
 
-def _check_expect(expect: Any, volume: float, bbox: tuple[float, ...] | None) -> None:
-    """Сверить объём и габарит с полем `expect` рецепта (допуски уже проверены `evaluate`)."""
+def _check_expect(expect: Any, volume: float, bbox: tuple[float, ...] | None, planes: Sequence[str] = ()) -> None:
+    """Сверить объём и габарит с полем `expect` рецепта (допуски уже проверены `evaluate`).
+
+    Ошибка несёт подсказку «Как исправить: ...» (`recipe.fix_hint`): по отношению объёмов и по габариту с учётом
+    плоскостей эскизов `planes`."""
     if expect is None:
         return
     expected_volume = expect.get("volume_mm3")
@@ -228,8 +232,9 @@ def _check_expect(expect: Any, volume: float, bbox: tuple[float, ...] | None) ->
         tol = expect.get("volume_tol", DEFAULT_VOLUME_TOL)
         error = abs(volume - expected_volume) / expected_volume
         if error > tol:
-            raise RecipeError(f"объём {volume:.4f} мм³ отличается от ожидаемого {expected_volume:.4f} мм³ "
-                              f"на {error:.2e} (допуск {tol:.0e})")
+            raise RecipeError(fix_hint(f"объём {volume:.4f} мм³ отличается от ожидаемого {expected_volume:.4f} мм³ "
+                                       f"на {error:.2e} (допуск {tol:.0e})", "volume",
+                                       actual=volume, expected=expected_volume))
     if "bbox_mm" in expect:
         if bbox is None:
             raise RecipeError("expect.bbox_mm задан, но у детали не прочитан габарит")
@@ -237,8 +242,9 @@ def _check_expect(expect: Any, volume: float, bbox: tuple[float, ...] | None) ->
         tol = expect.get("bbox_tol_mm", DEFAULT_BBOX_TOL_MM)
         differences = [abs(got - want) for got, want in zip(bbox, values)]
         if max(differences) > tol:
-            raise RecipeError(f"габарит {_fmt_bounds(bbox)} отличается от ожидаемого {_fmt_bounds(values)} "
-                              f"больше чем на {tol:g} мм (допуск bbox_tol_mm)")
+            raise RecipeError(fix_hint(f"габарит {_fmt_bounds(bbox)} отличается от ожидаемого {_fmt_bounds(values)} "
+                                       f"больше чем на {tol:g} мм (допуск bbox_tol_mm)", "bbox",
+                                       actual=bbox, expected=values, planes=planes, tol=tol))
 
 
 def _fmt_bounds(values: Sequence[float]) -> str:
