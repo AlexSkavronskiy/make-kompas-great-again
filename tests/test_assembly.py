@@ -369,21 +369,24 @@ class ExecutorTests(unittest.TestCase):
         self.assertNotEqual((self.folder / "Сборка.a3d").read_bytes(), b"old")
 
     def test_unverified_operations_are_refused_on_real_kompas(self):
-        data = assembly.evaluate(small_recipe())
-        self.assertIn("insert", assembly.VERIFIED_OPS)
+        mates = [{"type": "coincident", "a": ["p1", "XOY"], "b": ["assembly", "XOY"]}]
+        data = assembly.evaluate(small_recipe(mates=mates))
+        self.assertIn("placement", assembly.VERIFIED_OPS)                       # живой v25, 06.12.2026
+        self.assertNotIn("mate", assembly.VERIFIED_OPS)
         self.assertEqual(assembly.check_allowed(data, self.kompas), [])          # фейк: логика, не КОМПАС
         with mock.patch.object(type(self.kompas.app7), "is_fake", False):
             with mock.patch.dict(os.environ, {assembly.UNVERIFIED_ENV: ""}):
+                self.assertEqual(assembly.check_allowed(assembly.evaluate(small_recipe()), self.kompas), [])
                 with self.assertRaises(AssemblyNotVerified) as ctx:
                     assembly.check_allowed(data, self.kompas)
-                self.assertIn("положение компонента", str(ctx.exception))
+                self.assertIn("сопряжения", str(ctx.exception))
                 with self.assertRaises(AssemblyNotVerified):
-                    self.build(small_recipe())
+                    self.build(small_recipe(mates=mates))
                 self.assertEqual(list(self.folder.iterdir()), [])                 # ни одной детали не построено
                 self.assertEqual(assembly.check_allowed(data, self.kompas, allow_unverified=True),
                                  assembly.unverified_ops(data))
             with mock.patch.dict(os.environ, {assembly.UNVERIFIED_ENV: "1"}):
-                result = self.build(small_recipe())
+                result = self.build(small_recipe(mates=mates))
         self.assertTrue(any("не проверено на живом КОМПАС" in w for w in result.warnings))
 
     def test_required_ops(self):
@@ -532,10 +535,13 @@ class McpAssemblyTests(unittest.TestCase):
         self.assertEqual(self.proposals, [])
 
     def test_real_kompas_is_refused_before_anything(self):
+        with_mates = json.loads(EXAMPLE_TEXT)
+        ids = [c["id"] for c in with_mates["components"]]
+        with_mates["mates"] = [{"type": "coincident", "a": [ids[0], "XOY"], "b": ["assembly", "XOY"]}]
         with mock.patch.object(type(self.kompas.app7), "is_fake", False), \
                 mock.patch.dict(os.environ, {assembly.UNVERIFIED_ENV: ""}):
             for name in ("assembly_preview", "assembly_create"):
-                result = self.call(name, {"recipe": EXAMPLE_TEXT})
+                result = self.call(name, {"recipe": json.dumps(with_mates, ensure_ascii=False)})
                 self.assertTrue(result.is_error, name)
                 self.assertIn("пока выключено", result.text())
         self.assertFalse(self.out.exists())

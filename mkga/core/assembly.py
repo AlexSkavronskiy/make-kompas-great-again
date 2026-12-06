@@ -23,9 +23,10 @@
 **Что проверено на живом КОМПАС, а что нет (правило docs/MODEL3D.md: операция без живого теста в слой не
 попадает).** Проверено: новый документ-сборка (`Documents.Add(ksDocumentAssembly, False)`) и вставка детали из
 файла (`TopPart.Parts.AddFromFile(путь, True, False)`, tests/test_live_components.py, v24 и v25), чтение состава
-открытой сборки (`Parts.Count`, `Parts.Part(i).FileName`, v25). НЕ проверено: положение компонента
-(`Placement` + `SetOrigin`/`SetVector` + `UpdatePlacement`), фиксация (`Fixed`), сопряжения
-(`MateConstraints.Add`), перестроение (`RebuildModel`), свойства и сохранение сборки, масса и габарит сборки.
+открытой сборки (`Parts.Count`, `Parts.Part(i).FileName`, v25); 06.12.2026 на v25 живым тестом
+`tests/test_live_assembly.py` проверены положение (SetVector X и Y, `UpdatePlacement` всегда False), фиксация,
+свойства, перестроение, сохранение, масса; габарит у сборки v25 не читается, считается по компонентам.
+НЕ проверено исполнителем: сопряжения (`MateConstraints.Add`).
 Поэтому на НАСТОЯЩЕМ КОМПАС исполнитель отказывает ДО построения чего-либо, если рецепту нужны
 непроверенные операции (`AssemblyNotVerified`); снять запрет можно только явно: `allow_unverified=True` или
 переменная окружения `MKGA_ASSEMBLY_UNVERIFIED=1` (для живой проверки владельцем: `tools/probe_assembly_api.py`,
@@ -92,7 +93,15 @@ _REF_CODES = {"XOY": C.o3d_planeXOY, "XOZ": C.o3d_planeXOZ, "YOZ": C.o3d_planeYO
 VERIFIED_OPS: dict[str, str] = {
     "new_assembly": "v24, v25: Documents.Add(ksDocumentAssembly, False), tests/test_live_components.py",
     "insert": "v24, v25: TopPart.Parts.AddFromFile(путь, True, False), tests/test_live_components.py",
+    "placement": "v25 06.12.2026: SetOrigin, SetVector X затем Y (Z КОМПАС выводит сам), UpdatePlacement (всегда False), "
+                 "чтение обратно; tools/probe_assembly_api.py placement, tests/test_live_assembly.py",
+    "fix": "v25 06.12.2026: IPart7.Fixed, tests/test_live_assembly.py",
+    "props": "v25 06.12.2026: наименование и обозначение сборки, tests/test_live_assembly.py",
+    "rebuild": "v25 06.12.2026: RebuildModel(True) = True, tests/test_live_assembly.py",
+    "save": "v25 06.12.2026: сохранение .a3d и подсборки, tests/test_live_assembly.py",
 }
+# Сопряжения («mate») по пробе на v25 работают (соосность, расстояние), но исполнителем в живом тесте не проверены и
+# не все типы: остаются за запретом.
 #: Все операции исполнителя и их названия для сообщений.
 OPS = {
     "new_assembly": "новая сборка",
@@ -868,7 +877,9 @@ _AXIS_CODES = (C.o3d_axisOX, C.o3d_axisOY, C.o3d_axisOZ)
 #: Порядки `SetVector` (индексы осей X=0, Y=1, Z=2), которые пробует `_place`. На живом v25 (06.12.2026) после
 #: SetVector X, Y, Z при повороте вокруг OX на 90° ось Z читалась (0, 0, -1) вместо (0, -1, 0), поэтому оси
 #: проверяются чтением обратно (`GetVector`), а при расхождении пробуется следующий порядок.
-PLACEMENT_ORDERS: tuple[tuple[int, ...], ...] = ((0, 1, 2), (0, 1), (0, 2), (2, 0), (1, 2), (2, 1, 0))
+#: Живая проба v25 (06.12.2026): подходят X, Y (ось Z КОМПАС выводит сам) и Z, Y, X; X, Y, Z / X, Z / Z, X / Y, Z дают
+#: неверные оси (последний SetVector перезаписывает Z). Первым идёт проверенный X, Y, остальные запасные.
+PLACEMENT_ORDERS: tuple[tuple[int, ...], ...] = ((0, 1), (2, 1, 0), (0, 1, 2), (0, 2), (2, 0), (1, 2))
 
 
 def _axes(raw) -> tuple[tuple[float, float, float], ...]:
