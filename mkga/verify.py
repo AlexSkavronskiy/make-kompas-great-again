@@ -48,7 +48,7 @@ def verify_archive(archive: str | Path, entry: RegistryEntry) -> Report:
             with zipfile.ZipFile(archive) as zf:
                 _safe_extract(zf, Path(tmp) / "x")
             root = _find_mod_root(Path(tmp) / "x")
-            manifest = load_manifest(root)
+            manifest = load_manifest(root, check_files=True)
         except zipfile.BadZipFile:
             report.problems.append("файл не является zip-архивом")
             return report

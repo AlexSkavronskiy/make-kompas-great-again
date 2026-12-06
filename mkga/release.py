@@ -72,7 +72,7 @@ def build_release(mod_dir: str | Path, out_dir: str | Path = "dist", tag: str | 
     """Собрать релиз мода из папки. Тег по умолчанию `v<версия из манифеста>`."""
     mod_dir, out_dir = Path(mod_dir), Path(out_dir)
     try:
-        manifest = load_manifest(mod_dir)
+        manifest = load_manifest(mod_dir, check_files=True)
     except ManifestError as e:
         raise ReleaseError(f"манифест: {e}") from e
     except FileNotFoundError as e:

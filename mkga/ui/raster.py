@@ -30,6 +30,17 @@ def parse_color(value: str) -> Color:
     return int(v[0:2], 16), int(v[2:4], 16), int(v[4:6], 16)
 
 
+# Маски фигур по ключу формы (Image.coverage): одна форма в теме рисуется многими цветами. Ограничение размера на
+# случай долгоживущего процесса, который рисует много разных форм: при переполнении кэш просто очищается.
+_MASKS: dict[tuple, list[tuple[int, float]]] = {}
+_MASKS_LIMIT = 512
+
+
+def clear_masks() -> None:
+    """Забыть маски фигур (для тестов: сравнить картинку с масками и без них)."""
+    _MASKS.clear()
+
+
 def _clamp(x: float) -> float:
     return 0.0 if x < 0.0 else 1.0 if x > 1.0 else x
 
@@ -53,10 +64,11 @@ class Image:
             px[i], px[i + 1], px[i + 2], px[i + 3] = r, g, b, 1.0
 
     # --- низкий уровень -------------------------------------------------------------------
-    def _over(self, x: int, y: int, color: Color, alpha: float) -> None:
+    def _over(self, pixel: int, color: Color, alpha: float) -> None:
+        """Наложить цвет на пиксель с номером pixel (y * w + x) с непрозрачностью alpha."""
         if alpha <= 0.0:
             return
-        i = (y * self.w + x) * 4
+        i = pixel * 4
         px = self._px
         da = px[i + 3]
         out_a = alpha + da * (1.0 - alpha)
@@ -66,43 +78,77 @@ class Image:
         px[i + 2] = (color[2] * alpha + px[i + 2] * k) / out_a
         px[i + 3] = out_a
 
-    def fill_sdf(self, sdf: Callable[[float, float], float], color: str | Color, alpha: float = 1.0) -> None:
-        """Залить фигуру, заданную расстоянием sdf(x, y) (в пикселях; <0 внутри, >0 снаружи)."""
-        c = parse_color(color) if isinstance(color, str) else color
+    def coverage(self, sdf: Callable[[float, float], float], key: tuple | None = None) -> list[tuple[int, float]]:
+        """Маска фигуры: пары (номер пикселя, покрытие 0..1] для пикселей, которые фигура задевает.
+
+        Маска зависит только от формы и размера картинки, а не от цвета, поэтому с ключом формы `key` она считается
+        один раз и потом берётся из памяти (T03): состояния кнопки (обычная, наведение, нажатая, недоступная) и фоны
+        «окно»/«карточка» отличаются только цветом. Без ключа считается всегда (произвольная функция `sdf`)."""
+        full = None if key is None else (self.w, self.h, *key)
+        if full is not None:
+            hit = _MASKS.get(full)
+            if hit is not None:
+                return hit
+        w = self.w
+        mask = []
         for y in range(self.h):
-            for x in range(self.w):
+            for x in range(w):
                 cov = _clamp(0.5 - sdf(x + 0.5, y + 0.5))
                 if cov > 0.0:
-                    self._over(x, y, c, alpha * cov)
+                    mask.append((y * w + x, cov))
+        if full is not None:
+            if len(_MASKS) >= _MASKS_LIMIT:
+                _MASKS.clear()
+            _MASKS[full] = mask
+        return mask
+
+    def fill_sdf(self, sdf: Callable[[float, float], float], color: str | Color, alpha: float = 1.0,
+                 key: tuple | None = None) -> None:
+        """Залить фигуру, заданную расстоянием sdf(x, y) (в пикселях; <0 внутри, >0 снаружи).
+
+        `key`: неизменный ключ формы (как в `coverage`), чтобы маска считалась один раз на форму."""
+        c = parse_color(color) if isinstance(color, str) else color
+        r, g, b = c[0], c[1], c[2]
+        px = self._px
+        for i, cov in self.coverage(sdf, key):
+            a = alpha * cov
+            if a >= 1.0:            # пиксель закрыт целиком: тот же результат, что у _over, без арифметики
+                j = i * 4
+                px[j], px[j + 1], px[j + 2], px[j + 3] = r, g, b, 1.0
+            else:
+                self._over(i, c, a)
 
     # --- фигуры -----------------------------------------------------------------------------
     def rrect(self, x: float, y: float, w: float, h: float, radius: float, fill: str | None,
               border: str | None = None, border_w: float = 0.0) -> None:
         """Скруглённый прямоугольник с заливкой и рамкой (рамка внутри габарита)."""
         radius = max(0.0, min(radius, w / 2.0, h / 2.0))
+        outer_key = ("rrect", x, y, w, h, radius)
         if border and border_w > 0:
-            self.fill_sdf(_rrect_sdf(x, y, w, h, radius), border)
+            self.fill_sdf(_rrect_sdf(x, y, w, h, radius), border, key=outer_key)
             inner_r = max(0.0, radius - border_w)
-            sdf = _rrect_sdf(x + border_w, y + border_w, w - 2 * border_w, h - 2 * border_w, inner_r)
+            inner = (x + border_w, y + border_w, w - 2 * border_w, h - 2 * border_w, inner_r)
+            sdf = _rrect_sdf(*inner)
             if fill:
-                self.fill_sdf(sdf, fill)
+                self.fill_sdf(sdf, fill, key=("rrect", *inner))
             else:  # прозрачная середина: вычитаем внутреннюю область
-                self._erase_sdf(sdf)
+                self._erase_sdf(sdf, key=("rrect", *inner))
         elif fill:
-            self.fill_sdf(_rrect_sdf(x, y, w, h, radius), fill)
+            self.fill_sdf(_rrect_sdf(x, y, w, h, radius), fill, key=outer_key)
 
     def circle(self, cx: float, cy: float, r: float, fill: str | None, border: str | None = None,
                border_w: float = 0.0) -> None:
         sdf = lambda px, py: math.hypot(px - cx, py - cy) - r  # noqa: E731
+        outer_key, inner_key = ("circle", cx, cy, r), ("circle", cx, cy, r - border_w)
         if border and border_w > 0:
-            self.fill_sdf(sdf, border)
+            self.fill_sdf(sdf, border, key=outer_key)
             inner = lambda px, py: math.hypot(px - cx, py - cy) - (r - border_w)  # noqa: E731
             if fill:
-                self.fill_sdf(inner, fill)
+                self.fill_sdf(inner, fill, key=inner_key)
             else:
-                self._erase_sdf(inner)
+                self._erase_sdf(inner, key=inner_key)
         elif fill:
-            self.fill_sdf(sdf, fill)
+            self.fill_sdf(sdf, fill, key=outer_key)
 
     def polyline(self, points: list[tuple[float, float]], width: float, color: str) -> None:
         """Ломаная с закруглёнными концами (галочка, крестик)."""
@@ -113,36 +159,45 @@ class Image:
                 t = _clamp(((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy or 1.0))
                 best = min(best, math.hypot(px - (ax + t * dx), py - (ay + t * dy)))
             return best - width / 2.0
-        self.fill_sdf(sdf, color)
+        self.fill_sdf(sdf, color, key=("polyline", tuple(map(tuple, points)), width))
 
-    def _erase_sdf(self, sdf: Callable[[float, float], float]) -> None:
-        for y in range(self.h):
-            for x in range(self.w):
-                cov = _clamp(0.5 - sdf(x + 0.5, y + 0.5))
-                if cov > 0.0:
-                    i = (y * self.w + x) * 4 + 3
-                    self._px[i] *= 1.0 - cov
+    def _erase_sdf(self, sdf: Callable[[float, float], float], key: tuple | None = None) -> None:
+        for i, cov in self.coverage(sdf, key):
+            self._px[i * 4 + 3] *= 1.0 - cov
 
     # --- вывод ----------------------------------------------------------------------------------
-    def to_png(self) -> bytes:
-        raw = bytearray()
+    def rgba_bytes(self) -> bytes:
+        """Пиксели как байты RGBA (8 бит на канал, строки сверху вниз): то, что идёт в PNG.
+
+        Округление поканально через `map(round, ...)`: в разы быстрее цикла по пикселям и даёт те же байты."""
         px = self._px
-        for y in range(self.h):
-            raw.append(0)  # фильтр строки: нет
-            base = y * self.w * 4
-            for x in range(self.w):
-                i = base + x * 4
-                raw += bytes((round(px[i]), round(px[i + 1]), round(px[i + 2]), round(px[i + 3] * 255)))
+        out = bytearray(len(px))
+        out[0::4] = bytes(map(round, px[0::4]))
+        out[1::4] = bytes(map(round, px[1::4]))
+        out[2::4] = bytes(map(round, px[2::4]))
+        out[3::4] = bytes([round(a * 255) for a in px[3::4]])
+        return bytes(out)
 
-        def chunk(tag: bytes, data: bytes) -> bytes:
-            body = tag + data
-            return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
-
-        header = struct.pack(">IIBBBBB", self.w, self.h, 8, 6, 0, 0, 0)
-        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b"")
+    def to_png(self) -> bytes:
+        stride = self.w * 4
+        data = self.rgba_bytes()
+        return encode_png(self.w, self.h, [data[y * stride:(y + 1) * stride] for y in range(self.h)])
 
     def to_base64_png(self) -> str:
         return base64.b64encode(self.to_png()).decode("ascii")
+
+    def stretched_check(self, border: int, new_w: int, new_h: int) -> None:
+        """Проверить, что картинку можно растянуть до new_w x new_h с краем border (иначе ValueError)."""
+        b = border
+        if b < 0 or (new_w != self.w and self.w < 2 * b + 1) or (new_h != self.h and self.h < 2 * b + 1):
+            raise ValueError("у картинки нет середины для растягивания")
+        if new_w < self.w or new_h < self.h:
+            raise ValueError("растягивать можно только в большую сторону")
+
+    def _stretch_src_row(self, y: int, border: int, new_h: int) -> int:
+        """Какая строка исходника попадает в строку y растянутой картинки."""
+        b = border
+        return y if (y < b or new_h == self.h) else self.h - (new_h - y) if y >= new_h - b else b
 
     def stretched(self, border: int, new_w: int, new_h: int) -> "Image":
         """Растянуть картинку «девятью частями»: углы шириной border сохраняются, середина размножается.
@@ -150,18 +205,16 @@ class Image:
         Нужно, чтобы у элементов темы была крупная середина: ttk закрашивает середину ПЛИТКАМИ размером
         с исходную, и картинка с серединой в 2 пикселя на большой карточке даёт сотни тысяч отрисовок
         (секунды на кадр или зависание). Середина исходной картинки должна быть однородной.
+        Тема растягивает быстрее, средствами Tk по тем же частям (`stretch_spans`): здесь эталон для тестов.
         """
         b = border
-        if b < 0 or (new_w != self.w and self.w < 2 * b + 1) or (new_h != self.h and self.h < 2 * b + 1):
-            raise ValueError("у картинки нет середины для растягивания")
-        if new_w < self.w or new_h < self.h:
-            raise ValueError("растягивать можно только в большую сторону")
+        self.stretched_check(b, new_w, new_h)
         out = Image(new_w, new_h)
         src, dst = self._px, out._px
         row_len = self.w * 4
         cache: dict[int, list[float]] = {}
         for y in range(new_h):
-            sy = y if (y < b or new_h == self.h) else self.h - (new_h - y) if y >= new_h - b else b
+            sy = self._stretch_src_row(y, b, new_h)
             row = cache.get(sy)
             if row is None:
                 s_row = src[sy * row_len:(sy + 1) * row_len]
@@ -180,6 +233,31 @@ class Image:
         i = (y * self.w + x) * 4
         p = self._px
         return round(p[i]), round(p[i + 1]), round(p[i + 2]), round(p[i + 3] * 255)
+
+
+def stretch_spans(size: int, new_size: int, border: int) -> list[tuple[int, int, int, int]]:
+    """Части растягивания «девятью частями» по одной оси: (откуда от, до, куда от, до), как в `Image.stretched`.
+
+    Края шириной border копируются как есть, середина (полоса в 1 пиксель после края) размножается плиткой. Если размер
+    не меняется, ось копируется целиком. Тема растягивает по этим частям средствами Tk (`photo copy -from -to`,
+    размножение плиткой в C): это быстрее, чем собирать большую картинку в Python и разбирать её PNG."""
+    if new_size == size:
+        return [(0, size, 0, size)]
+    return [(0, border, 0, border), (border, border + 1, border, new_size - border),
+            (size - border, size, new_size - border, new_size)]
+
+
+def _png_chunk(tag: bytes, data: bytes) -> bytes:
+    body = tag + data
+    return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+
+def encode_png(width: int, height: int, rows: list[bytes]) -> bytes:
+    """PNG RGBA 8 бит из готовых строк пикселей (без байта фильтра). Сжатие уровня 6, как было всегда."""
+    raw = b"".join(b"\x00" + row for row in rows)
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", header) + _png_chunk(b"IDAT", zlib.compress(raw, 6))
+            + _png_chunk(b"IEND", b""))
 
 
 def _rrect_sdf(x: float, y: float, w: float, h: float, r: float) -> Callable[[float, float], float]:

@@ -22,8 +22,9 @@ from __future__ import annotations
 import contextlib
 import os
 import sys
+import time
 import tkinter as tk
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from tkinter import font, ttk
 from typing import Callable
 
@@ -130,6 +131,7 @@ class Theme:
     icon_font: str | None             # семейство шрифта значков (Segoe Fluent Icons) или None
     images: list                      # ссылки на PhotoImage (иначе Tk их удалит)
     compact: bool = False             # маленький экран по высоте: отступы и поля ниже, окнам нужно меньше места
+    timing: dict = field(default_factory=dict)   # замер первого кадра (bench.py): начало и конец apply_theme, perf_counter
 
     def card(self, parent: tk.Misc, padding: int | None = None, **kw) -> ttk.Frame:
         """Карточка (скруглённая белая панель). Внутри используйте стили Card.*."""
@@ -148,8 +150,7 @@ ICONS = {
 }
 
 
-def _first_family(root: tk.Misc, candidates: tuple[str, ...]) -> str | None:
-    have = set(font.families(root))
+def _first_family(have: set[str], candidates: tuple[str, ...]) -> str | None:
     return next((f for f in candidates if f in have), None)
 
 
@@ -177,6 +178,26 @@ def style_titlebar(root: tk.Tk, p: Palette) -> None:
         set_attr(34, bgr(p.border))            # DWMWA_BORDER_COLOR
     except Exception:  # noqa: BLE001  косметика не должна ломать запуск
         pass
+
+
+def make_photo(master: tk.Misc, im: raster.Image, stretch: tuple[int, int, int] | None = None) -> tk.PhotoImage:
+    """PhotoImage из картинки растеризатора, при `stretch=(border, new_w, new_h)` растянутой «девятью частями».
+
+    Результат совпадает с `PhotoImage(data=im.stretched(border, new_w, new_h).to_base64_png())` пиксель в пиксель, но
+    растягивает Tk: `copy -from -to` размножает середину плиткой в C, правило `set` копирует и альфа-канал как есть.
+    Только в главном потоке (объект Tk)."""
+    src = tk.PhotoImage(master=master, data=im.to_base64_png())
+    if stretch is None:
+        return src
+    border, new_w, new_h = stretch
+    im.stretched_check(border, new_w, new_h)
+    dst = tk.PhotoImage(master=master, width=new_w, height=new_h)
+    for sy0, sy1, dy0, dy1 in raster.stretch_spans(im.h, new_h, border):
+        for sx0, sx1, dx0, dx1 in raster.stretch_spans(im.w, new_w, border):
+            if sy1 > sy0 and sx1 > sx0 and dy1 > dy0 and dx1 > dx0:
+                dst.tk.call(dst.name, "copy", src.name, "-from", sx0, sy0, sx1, sy1, "-to", dx0, dy0, dx1, dy1,
+                            "-compositingrule", "set")
+    return dst
 
 
 FAKE_SCREEN_ENV = "MKGA_FAKE_SCREEN"
@@ -223,6 +244,7 @@ def geometry_over(owner: tk.Misc, width: int, height: int) -> str:
 
 def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
     """Применить стиль MKGA к окну: тема, шрифты, картинки элементов, именованные стили."""
+    t_start = time.perf_counter()
     fake = fake_screen()
     if fake:   # шрифты Tk задаются в пунктах: подгоняем масштаб Tk под подменённый, иначе px и шрифты разойдутся
         scale = fake[2]
@@ -244,9 +266,10 @@ def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
     images: list = []
 
     # --- шрифты --------------------------------------------------------------------------
-    ui_family = _first_family(root, ("Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", "DejaVu Sans"))
-    mono_family = _first_family(root, ("Cascadia Mono", "Consolas", "DejaVu Sans Mono"))
-    icon_family = _first_family(root, ("Segoe Fluent Icons", "Segoe MDL2 Assets"))
+    have = set(font.families(root))    # один раз: на Windows с сотнями шрифтов перечисление заметно по времени
+    ui_family = _first_family(have, ("Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", "DejaVu Sans"))
+    mono_family = _first_family(have, ("Cascadia Mono", "Consolas", "DejaVu Sans Mono"))
+    icon_family = _first_family(have, ("Segoe Fluent Icons", "Segoe MDL2 Assets"))
     base = 10
     for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkCaptionFont", "TkTooltipFont", "TkHeadingFont"):
         f = font.nametofont(name)
@@ -260,8 +283,13 @@ def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
     small = font.Font(root, family=fam, size=base - 1)
 
     # --- картинки -------------------------------------------------------------------------
-    def photo(im: raster.Image) -> tk.PhotoImage:
-        ph = tk.PhotoImage(master=root, data=im.to_base64_png())
+    def photo(im: raster.Image, stretch: tuple[int, int, int] | None = None) -> tk.PhotoImage:
+        """PhotoImage из картинки; `stretch=(border, new_w, new_h)`: растянуть «девятью частями» (как `Image.stretched`).
+
+        Растягивает сам Tk (`copy -from -to` размножает плиткой в C): в PNG переводится только маленький исходник.
+        Раньше большая картинка собиралась и переводилась в PNG в Python, на экране 200% это было ~90% первого кадра (T03).
+        Пиксели те же байт в байт (тест test_ui: ThemeImageTests)."""
+        ph = make_photo(root, im, stretch)
         images.append(ph)
         return ph
 
@@ -280,7 +308,7 @@ def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
         if under is not None:
             im.flood(under)       # непрозрачная картинка: скруглённые углы сразу «запечены» на фон родителя
         im.rrect(0, 0, s0, s0, r, fill, border, px(bw) if border else 0)
-        return photo(im.stretched(r, 2 * r + tile, 2 * r + tile)), r
+        return photo(im, (r, 2 * r + tile, 2 * r + tile)), r
 
     bw = 1.0
     rad = 8     # радиус скругления кнопок и полей
@@ -418,7 +446,7 @@ def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
             im = raster.Image(s, s)
             im.flood(around)
             im.rrect(0, 0, s, s, h, fill)
-            style.element_create(f"Mkga.{name}.bg{suffix}", "image", photo(im.stretched(h, 2 * h + tile, 2 * h + tile)),
+            style.element_create(f"Mkga.{name}.bg{suffix}", "image", photo(im, (h, 2 * h + tile, 2 * h + tile)),
                                  border=(h, h, h, h), sticky="nswe", width=s, height=s)
         for prefix, around in (("", p.bg), ("Card.", p.surface)):
             style.layout(f"{prefix}{name}.TLabel", [(f"Mkga.{name}.bg{'.c' if prefix else ''}", {"sticky": "nswe", "children": [
@@ -494,9 +522,9 @@ def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
     bar = raster.Image(ps, ps)
     bar.rrect(0, 0, ps, ps, ph, p.accent)
     # Имена элементов обязаны оканчиваться на «.trough» / «.pbar»: по ним виджет находит свои части.
-    style.element_create("Mkga.Horizontal.Progressbar.trough", "image", photo(trough.stretched(ph, ps + tile, ps)),
+    style.element_create("Mkga.Horizontal.Progressbar.trough", "image", photo(trough, (ph, ps + tile, ps)),
                          border=(ph, ph, ph, ph), sticky="nswe", width=ps, height=ps)
-    style.element_create("Mkga.Horizontal.Progressbar.pbar", "image", photo(bar.stretched(ph, ps + tile, ps)),
+    style.element_create("Mkga.Horizontal.Progressbar.pbar", "image", photo(bar, (ph, ps + tile, ps)),
                          border=(ph, ph, ph, ph), sticky="nswe", width=ps, height=ps)
     style.layout("Horizontal.TProgressbar", [("Mkga.Horizontal.Progressbar.trough", {"sticky": "nswe", "children": [
         ("Mkga.Horizontal.Progressbar.pbar", {"sticky": "ns", "side": "left"})]})])
@@ -519,8 +547,7 @@ def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
             else:
                 im.rrect(0, inset, w, t_, t_ / 2.0, col)
             # середина вдоль полосы крупная (иначе Tk выкладывает ползунок сотнями плиток по 2 пикселя)
-            im = im.stretched(cap + inset, w, h + tile) if vertical else im.stretched(cap + inset, w + tile, h)
-            thumbs.append(photo(im))
+            thumbs.append(photo(im, (cap + inset, w, h + tile) if vertical else (cap + inset, w + tile, h)))
         # у картинки есть растягиваемая середина только вдоль полосы
         border = (0, cap + inset, 0, cap + inset) if vertical else (cap + inset, 0, cap + inset, 0)
         # имя элемента оканчивается на «.thumb»: так виджет прокрутки находит ползунок
@@ -558,4 +585,5 @@ def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:
     root._mkga_theme = theme  # type: ignore[attr-defined]  # держим картинки живыми
     style_titlebar(root, p)
     keys.install(root)        # Ctrl+C/V/X/A и Ctrl+BackSpace/Delete работают в любой раскладке
+    theme.timing.update(start=t_start, end=time.perf_counter())
     return theme
