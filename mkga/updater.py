@@ -289,7 +289,16 @@ def running_programs(folder: Path, exclude_pid: int | None = None) -> list[tuple
     needed = wintypes.DWORD()
     if not psapi.EnumProcesses(ctypes.byref(pids), ctypes.sizeof(pids), ctypes.byref(needed)):
         return []
-    prefix = os.path.normcase(str(Path(folder).resolve())).rstrip("\\") + "\\"
+    kernel32.GetLongPathNameW.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+
+    def long_form(path: str) -> str:
+        # Путь exe процесса бывает в короткой форме 8.3 (TEMP на раннере GitHub: RUNNER~1), а resolve() даёт длинную:
+        # без приведения процессы из папки не находились (CI 06.12.2026).
+        out = ctypes.create_unicode_buffer(32768)
+        n = kernel32.GetLongPathNameW(path, out, len(out))
+        return out.value if 0 < n < len(out) else path
+
+    prefix = os.path.normcase(long_form(str(Path(folder).resolve()))).rstrip("\\") + "\\"
     found = []
     for pid in pids[: needed.value // ctypes.sizeof(wintypes.DWORD)]:
         if not pid or pid == exclude_pid:
@@ -301,7 +310,7 @@ def running_programs(folder: Path, exclude_pid: int | None = None) -> list[tuple
             buf = ctypes.create_unicode_buffer(32768)
             size = wintypes.DWORD(len(buf))
             if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
-                path = buf.value
+                path = long_form(buf.value)
                 if os.path.normcase(path).startswith(prefix):
                     found.append((int(pid), os.path.basename(path)))
         finally:
