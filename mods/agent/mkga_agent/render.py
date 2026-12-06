@@ -11,11 +11,14 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import re
 import tkinter as tk
 import tkinter.font as tkfont
+
+from mkga.ai.attachments import describe
 
 __all__ = [
     "TranscriptRenderer",
@@ -259,6 +262,7 @@ class TranscriptRenderer:
         self._gap_tags: set[str] = set()
         self._fonts: list = []
         self._card_labels: list = []      # надписи карточек: перенос по ширине переписки
+        self.attachment_loader = None     # file -> bytes копии вложения (A17); None: только подписи
         self._configure_tags()
         text.bind("<Button-1>", self._on_click, add="+")
         text.bind("<Configure>", self._on_configure, add="+")
@@ -525,8 +529,8 @@ class TranscriptRenderer:
         if ranges:
             self.text.delete(ranges[0], ranges[-1])
 
-    def add_user(self, text: str, images=None) -> None:
-        """Сообщение пользователя: подпись «Вы» и мягкий «пузырь»."""
+    def add_user(self, text: str, images=None, attachments=None) -> None:
+        """Сообщение пользователя: подпись «Вы» и мягкий «пузырь»; вложения строкой «Вложение: …» и картинкой PNG."""
         at = self._at_bottom()
         with _Writable(self.text):
             self._drop_welcome()
@@ -541,6 +545,8 @@ class TranscriptRenderer:
             self._ensure_newline()
             for block in images or []:
                 self._insert_image(block)
+            for block in attachments or []:
+                self._insert_attachment(block)
         self._follow(at)
 
     def add_error(self, text: str, kind: str = "other") -> None:
@@ -685,7 +691,9 @@ class TranscriptRenderer:
             role = message.get("role")
             if role == "user":
                 text, images = message_parts(message)
-                self.add_user(text, images)
+                attachments = [b for b in message.get("content") or []
+                               if isinstance(b, dict) and b.get("type") == "attachment"]
+                self.add_user(text, images, attachments)
             elif role == "assistant":
                 text, _images = message_parts(message)
                 if text.strip():
@@ -822,6 +830,24 @@ class TranscriptRenderer:
             pos = match.end()
         if pos < len(line):
             self.text.insert(self._end(), line[pos:], tags)
+
+    def _insert_attachment(self, block) -> None:
+        """Вложение человека: подпись с видом и размером, у PNG и GIF ещё и картинка из копии в папке диалога."""
+        try:
+            size = int(block.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        label = describe(str(block.get("kind") or ""), str(block.get("mime") or ""), size,
+                         block.get("width"), block.get("height"))
+        self.text.insert(self._end(), f"Вложение: {block.get('name') or 'файл'} ({label})\n", ("user", "hint"))
+        loader = self.attachment_loader
+        if loader is None or block.get("mime") not in ("image/png", "image/gif"):
+            return
+        try:
+            data = loader(str(block.get("file") or ""))
+        except Exception:  # noqa: BLE001 - копию могли удалить: остаётся подпись
+            return
+        self._insert_image({"data": base64.b64encode(data).decode("ascii")})
 
     def _insert_image(self, block) -> None:
         photo = self._photo(block)

@@ -1,6 +1,9 @@
 """Подставной ACP-агент для тестов `mkga/ai/acp.py` (только стандартная библиотека).
 
-    python tests/fake_acp_agent.py [basic|permission|auth|slow|crash|limit|v2]
+    python tests/fake_acp_agent.py [basic|permission|auth|slow|crash|limit|v2|media]
+
+media: как basic, но агент объявляет promptCapabilities (image, embeddedContext) и отвечает списком видов блоков
+задания («блоки: text,image,resource»), чтобы тест видел, как ушли вложения.
 
 Читает по одному JSON-сообщению на строку, отвечает так же. Ничего не скачивает и окон не открывает.
 """
@@ -205,6 +208,9 @@ def handle_prompt(request_id, params: dict) -> None:
     if SCENARIO == "permission":
         _permission_turn(request_id, session_id)
         return
+    if SCENARIO == "media":
+        kinds = [str(b.get("type")) for b in params.get("prompt") or [] if isinstance(b, dict)]
+        text = "блоки: " + ",".join(kinds)
     _basic_turn(request_id, session_id, text)
 
 
@@ -213,7 +219,8 @@ def handle_request(message: dict) -> None:
     method = message.get("method")
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
-        send_result(request_id, {"protocolVersion": PROTOCOL, "agentCapabilities": {},
+        capabilities = {"promptCapabilities": {"image": True, "embeddedContext": True}} if SCENARIO == "media" else {}
+        send_result(request_id, {"protocolVersion": PROTOCOL, "agentCapabilities": capabilities,
                                  "agentInfo": {"name": "fake"}, "authMethods": AUTH_METHODS})
     elif method == "session/new":
         if SCENARIO == "auth" and not STATE["auth"]:

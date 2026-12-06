@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 
 from mkga.ai import acp
+from mkga.ai import attachments as ai_attachments
 from mkga.ai import paths as ai_paths
 
 __all__ = ["AcpBridge", "LABEL_SUFFIX", "label_of", "work_dir"]
@@ -129,8 +130,10 @@ class AcpBridge:
     # ------------------------------------------------------------------ ход (фоновый поток)
 
     def turn(self, spec: acp.AgentSpec, conv_id: str, history: list[dict], text: str,
-             cancel: threading.Event) -> list[dict]:
-        """Один ход разговора. События идут в окно; возвращает добавленные сообщения истории."""
+             cancel: threading.Event, attachments: list[dict] | None = None) -> list[dict]:
+        """Один ход разговора. События идут в окно; возвращает добавленные сообщения истории.
+
+        attachments: блоки-вложения этого сообщения (копии уже в папке диалога, A17)."""
         post = self.window.post
 
         def on_event(event: dict) -> None:
@@ -148,11 +151,15 @@ class AcpBridge:
             on_event({"type": "done"})
             return []
 
+        store = self.window.history
         prompt = text
         if fresh:
-            earlier = acp.history_preamble(history)
+            earlier = acp.history_preamble(ai_attachments.with_attachment_notes(history, store.attachment_path))
             if earlier:
                 prompt = earlier + "\n\n" + text
+        if attachments:
+            prompt = ai_attachments.acp_prompt(prompt, attachments, getattr(session, "prompt_capabilities", None),
+                                               store.attachment_path, store.read_attachment)
 
         def ask(tool: acp.ToolInfo, options: list[dict]) -> str | None:
             return self._ask_permission(tool, options, cancel)

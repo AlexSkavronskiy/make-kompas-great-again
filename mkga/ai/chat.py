@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..mcp.tools import Tool, ToolEnv, ToolInputError, ToolResult, call_tool
+from .attachments import DRAWING_GUIDE
 from .messages import Message, ProviderError, tool_specs
 
 _RULES = (
@@ -44,7 +45,8 @@ def _recipe_format() -> str:
         return "Формат рецепта: docs/AI_AND_VERSIONS.md, раздел 4.1."
 
 
-SYSTEM_PROMPT = _RULES + "\n\n## Формат рецепта\n\n" + _recipe_format()
+SYSTEM_PROMPT = (_RULES + "\n\n## Чертежи и фото во вложениях\n\n" + DRAWING_GUIDE
+                 + "\n\n## Формат рецепта\n\n" + _recipe_format())
 
 
 def _tool_message(call, content: list[dict], is_error: bool) -> Message:

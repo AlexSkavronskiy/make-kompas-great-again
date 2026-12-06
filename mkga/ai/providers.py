@@ -314,6 +314,18 @@ def _anthropic_image(block: dict) -> dict:
     }
 
 
+def _anthropic_document(block: dict) -> dict:
+    """PDF (вложение человека, A17) -> блок document Anthropic."""
+    return {
+        "type": "document",
+        "source": {
+            "type": "base64",
+            "media_type": block.get("mime") or "application/pdf",
+            "data": block.get("data", ""),
+        },
+    }
+
+
 def _anthropic_blocks(message: Message) -> list[dict]:
     blocks: list[dict] = []
     for block in message.get("content") or []:
@@ -324,6 +336,8 @@ def _anthropic_blocks(message: Message) -> list[dict]:
                 blocks.append({"type": "text", "text": text})
         elif kind == "image":
             blocks.append(_anthropic_image(block))
+        elif kind == "document":
+            blocks.append(_anthropic_document(block))
         elif kind == "tool_call":
             arguments = block.get("arguments")
             blocks.append({
@@ -459,6 +473,40 @@ def _openai_image_part(block: dict) -> dict:
     return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{block.get('data', '')}"}}
 
 
+def _openai_file_part(block: dict) -> dict:
+    """PDF (вложение человека, A17) -> часть file (OpenAI Chat Completions, OpenRouter)."""
+    mime = block.get("mime") or "application/pdf"
+    return {"type": "file", "file": {"filename": block.get("name") or "document.pdf",
+                                     "file_data": f"data:{mime};base64,{block.get('data', '')}"}}
+
+
+def _openai_user_content(blocks: list[dict]):
+    """Содержимое сообщения user: строка, если только текст; иначе части по порядку (подпись вложения перед ним)."""
+    if not any(b.get("type") in ("image", "document") for b in blocks):
+        return "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+    content: list[dict] = []
+    texts: list[str] = []
+
+    def flush() -> None:
+        joined = "\n".join(texts).strip()
+        if joined:
+            content.append({"type": "text", "text": joined})
+        texts.clear()
+
+    for block in blocks:
+        kind = block.get("type")
+        if kind == "text":
+            texts.append(block.get("text", ""))
+        elif kind == "image":
+            flush()
+            content.append(_openai_image_part(block))
+        elif kind == "document":
+            flush()
+            content.append(_openai_file_part(block))
+    flush()
+    return content
+
+
 def _openai_messages(messages: list[Message], system: str) -> list[dict]:
     """Внутренние сообщения -> messages OpenAI (system первым, картинки из tool — отдельным user)."""
     out: list[dict] = []
@@ -512,18 +560,7 @@ def _openai_messages(messages: list[Message], system: str) -> list[dict]:
                 out.append(item)
             index += 1
             continue
-        blocks = message.get("content") or []
-        texts = [b.get("text", "") for b in blocks if b.get("type") == "text"]
-        images = [b for b in blocks if b.get("type") == "image"]
-        if images:
-            content: list[dict] = []
-            joined = "\n".join(texts).strip()
-            if joined:
-                content.append({"type": "text", "text": joined})
-            content.extend(_openai_image_part(image) for image in images)
-            out.append({"role": "user", "content": content})
-        else:
-            out.append({"role": "user", "content": "\n".join(texts)})
+        out.append({"role": "user", "content": _openai_user_content(message.get("content") or [])})
         index += 1
     return out
 
