@@ -388,7 +388,7 @@ class HubTests(unittest.TestCase):
             win.bring_to_front(topmost_ms=50)                                       # не хранит -topmost: смотрим вызовы
             win.root.update()
             self.assertEqual(win.root.state(), "normal")
-            self.assertEqual(calls, [("-topmost", True)])
+            self.assertEqual(calls[0], ("-topmost", True))   # снятие через 50 мс могло уже пройти на медленном раннере
             settle(win, lambda: len(calls) == 2)
         self.assertEqual(calls[1], ("-topmost", False))
 
