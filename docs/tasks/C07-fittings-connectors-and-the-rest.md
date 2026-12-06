@@ -5,11 +5,11 @@
 **0.16.0 (06.12.2026), замечание владельца:** фитинги одними цилиндрами слишком упрощены, нужно хотя бы нажимное кольцо.
 Сделано: общее правило кольца цанги и фаски (`shape_fit_common.py`, контракт `fittings_contract.md`) во всех 11 формах,
 скруглённый угол угольников, исправлено гнездо угольника трубка-трубка (было в углу). Проверка без КОМПАС:
-`tests/csg_eval.py`, `tools/csg_preview.py`, `tests/test_fit_rings.py`. **Нужна живая проверка в КОМПАС:**
+`tests/csg_eval.py`, `tools/csg_preview.py`, `tests/test_fit_rings.py`. **Живая проверка в КОМПАС v25 06.12.2026 пройдена:**
 `tests.test_live_shape_fit_straight`, `tests.test_live_shape_fit_branch`, `tests.test_live_shape_fit_extra` (шар в углу и
 вырез верхнего слоя у Y-соединителя в КОМПАС ещё не строились). Там же новые формы `shape_fit_female.py`: PCF, PLF и
 гребёнка PKG, таблицы PISCO (PCF, PLF, PKG, PU/PG, PE/PEG, PY/PW, PX, PV, PZA) и Festo QSF; живой тест
-`tests.test_live_shape_fit_female`. Не найдено текстом: SL, SA, HVFF (дроссели и кран), равнопроходный PK, заглушки
+`tests.test_live_shape_fit_female` (все четыре теста прошли, объёмы совпали с расчётом). Не найдено текстом: SL, SA, HVFF (дроссели и кран), равнопроходный PK, заглушки
 (есть таблицы PISCO PP/PPF и Festo QSC, нужна форма). Сводки поиска: папка проекта `c07-fittings/`.
 
 **0.15.0 (04.12.2026):** Y с резьбой (Festo QSY, `fit_y_male`) и проходной с внутренней резьбой (SMC KQ2E,
