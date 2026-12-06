@@ -9,6 +9,7 @@ import tkinter.font as tkfont
 from tkinter import messagebox, simpledialog, ttk
 
 from mkga.ai import acp
+from mkga.ai import attachments as ai_attachments
 from mkga.ai import chat as chat_mod
 from mkga.ai import config as ai_config
 from mkga.ai import credentials
@@ -19,7 +20,9 @@ from mkga.ui import dock
 from mkga.ui.base import WindowBase
 from mkga.ui.theme import LIGHT, Palette, palette_by_name
 
+from . import account_ui
 from .acp_ui import AcpBridge, label_of
+from .attach_ui import AttachmentStrip
 from .clients_ui import ClientsDialog
 from .connect_ui import ConnectDialog
 from .providers_ui import ProvidersDialog, ask_consent
@@ -28,7 +31,7 @@ from .render import TranscriptRenderer
 __all__ = ["AgentWindow", "run_app"]
 
 PLACEHOLDER = "Опишите задачу: «сделай втулку 20×6×20»"
-HINT = ("Enter: отправить · Shift+Enter: новая строка · "
+HINT = ("Enter: отправить · Shift+Enter: новая строка · Ctrl+V: вставить картинку · "
         "запись файлов только после вашего подтверждения")
 DEFAULT_W = 1100
 DEFAULT_H = 760
@@ -164,6 +167,7 @@ class AgentWindow(WindowBase):
 
         self._build()
         self.render = TranscriptRenderer(self.text, t)
+        self.render.attachment_loader = getattr(self.history, "read_attachment", None)
         self.register("agent", self._on_agent_event)
         self.register("agent_finished", self._on_agent_finished)
         self.register("account", self._on_account)
@@ -178,6 +182,7 @@ class AgentWindow(WindowBase):
         if self._config_error:
             self.render.add_system(f"Настройки провайдеров: {self._config_error}")
         self.root.bind("<Configure>", self._on_root_configure, add="+")
+        self.attachments.enable_drop()          # перетаскивание файлов в окно (Windows)
         self._apply_layout(t.px(DEFAULT_W))
         self.root.after(60, self._show_placeholder)
         if auto_kompas:
@@ -298,16 +303,25 @@ class AgentWindow(WindowBase):
         self.input.bind("<FocusIn>", self._on_input_focus_in, add="+")
         self.input.bind("<FocusOut>", self._on_input_focus_out, add="+")
 
+        # вложения (A17): миниатюры под полем ввода, Ctrl+V с картинкой, перетаскивание
+        self.attachments = AttachmentStrip(self, self.input_card)
+        self.attachments.on_change = self._update_send_state
+        self.attachments.grid(row=1, column=0, sticky="ew", pady=(t.pad_small, 0))
+        self.input.bind("<Control-KeyPress>", self.attachments.on_ctrl_key, add="+")
+
         input_buttons = ttk.Frame(self.input_card, style="CardInner.TFrame")
-        input_buttons.grid(row=1, column=0, sticky="ew", pady=(t.pad_small, 0))
+        input_buttons.grid(row=2, column=0, sticky="ew", pady=(t.pad_small, 0))
         input_buttons.columnconfigure(0, weight=1)
         self.hint = ttk.Label(input_buttons, text=HINT, style="Card.Small.Muted.TLabel",
                               wraplength=t.px(420))
         self.hint.grid(row=0, column=0, sticky="w")
+        self.attach_btn = ttk.Button(input_buttons, text="Прикрепить", style="Card.Ghost.TButton",
+                                     command=self.attachments.choose)
+        self.attach_btn.grid(row=0, column=1, sticky="e", padx=(0, t.px(6)))
         self.send_btn = ttk.Button(input_buttons, text="Отправить",
                                    style="Card.Primary.TButton", command=self._on_send,
                                    state="disabled")
-        self.send_btn.grid(row=0, column=1, sticky="e")
+        self.send_btn.grid(row=0, column=2, sticky="e")
 
         self.usage_row = ttk.Frame(self.center)
         self.usage_row.grid(row=3, column=0, sticky="ew", pady=(t.px(4), 0))
@@ -465,9 +479,11 @@ class AgentWindow(WindowBase):
     def _refresh_models(self) -> None:
         self._model_map = {}
         values: list[str] = []
+        hidden = account_ui.hidden_agents(self.ctx)          # «Убрать из MKGA» (A15)
         for spec in acp.AGENTS:
             # агент в списке, только если он установлен (или уже выбран): неготовое не предлагаем
-            if acp.resolve_command(spec) is None and not (self._acp_spec and self._acp_spec.id == spec.id):
+            selected = bool(self._acp_spec and self._acp_spec.id == spec.id)
+            if (acp.resolve_command(spec) is None or spec.id in hidden) and not selected:
                 continue
             self._model_map[label_of(spec)] = ("acp", spec)
             values.append(label_of(spec))
@@ -557,6 +573,7 @@ class AgentWindow(WindowBase):
 
     def select_acp(self, spec: acp.AgentSpec) -> None:
         """Выбрать агента ACP из окна «По подписке» (тот же путь, что выбор в списке моделей)."""
+        account_ui.set_hidden(self.ctx, spec.id, False)
         self._select_acp(spec)
         self._refresh_models()
         self._model_var.set(label_of(spec))
@@ -567,6 +584,31 @@ class AgentWindow(WindowBase):
             self.ctx.settings.set("acp_agent", agent_id)
         except Exception:  # noqa: BLE001 - настройка не критична
             pass
+
+    def forget_acp(self, spec: acp.AgentSpec) -> None:
+        """«Убрать из MKGA» (A15): агент остаётся установленным и с входом, но пропадает из списка над чатом."""
+        account_ui.set_hidden(self.ctx, spec.id, True)
+        if self._acp_spec is not None and self._acp_spec.id == spec.id:
+            self.acp.close_session_only()
+            self._acp_spec = None
+            self._remember_acp("")
+        self.on_providers_changed()
+
+    def provider_removed(self, name: str) -> None:
+        """Подключение удалено в «Подключить ИИ» (A15): модель пропадает из списка, открытые диалоги остаются."""
+        if self._provider is not None and self._provider.name == name:
+            self._provider = None
+            self._model = ""
+        self.on_providers_changed()
+
+    def reset_agent_permissions(self) -> None:
+        """Меню: «Сбросить разрешения агента» (A14), через сессию отката."""
+        if self._running:
+            self.set_status("Дождитесь ответа агента или нажмите «Стоп»")
+            return
+        text = account_ui.reset_permissions(self)
+        if text:
+            self.set_status(text)
 
     def on_providers_changed(self) -> None:
         self._refresh_models()
@@ -830,7 +872,7 @@ class AgentWindow(WindowBase):
             if self._running:
                 self.send_btn.configure(text="Стоп", state="normal")
             else:
-                has = bool(self._input_text().strip())
+                has = bool(self._input_text().strip()) or bool(self.attachments.items)
                 self.send_btn.configure(text="Отправить",
                                         state="normal" if has else "disabled")
         except tk.TclError:
@@ -852,7 +894,7 @@ class AgentWindow(WindowBase):
             self.set_status("Останавливаю…")
             return
         text = self._input_text().strip()
-        if not text:
+        if not text and not self.attachments.items:
             return
         if self._acp_spec is not None:
             self._send_acp(self._acp_spec, text)
@@ -881,11 +923,20 @@ class AgentWindow(WindowBase):
         except Exception as exc:  # noqa: BLE001 - ошибка клиента показывается в переписке
             self.render.add_error(str(exc), getattr(exc, "kind", "other"))
             return
+        caps = ai_attachments.model_caps(provider, self._model or provider.model)
+        if self.attachments.items:
+            lines = ai_attachments.send_warnings(self.attachments.items, caps, self._model or provider.model)
+            if lines and not self._confirm_attachments(lines):
+                self.set_status("Отправка отменена, вложения остались")
+                return
+        blocks = self._store_attachments()
+        if blocks is None:
+            return
 
         self._clear_input()
-        self.render.add_user(text)
+        self.render.add_user(text, attachments=blocks)
         self.render.scroll_to_end()
-        self.conversation.messages.append(msg_mod.user_text(text))
+        self.conversation.messages.append(ai_attachments.user_message(text, blocks))
         self.conversation.provider = provider.name
         self.conversation.model = self._model or provider.model
         self._steps = 0
@@ -904,8 +955,13 @@ class AgentWindow(WindowBase):
             self._set_running(False)
             return
 
+        read_attachment = getattr(self.history, "read_attachment", None)
+
         def work() -> None:
+            nonlocal messages
             try:
+                if read_attachment is not None:     # копии вложений -> картинки, PDF и текст для модели
+                    messages = ai_attachments.expand_for_model(messages, read_attachment, caps)
                 agent = chat_mod.Agent(client, tools, runner, model=model or None)
                 added = agent.run(messages,
                                   on_event=lambda event: self.post("agent", event),
@@ -920,13 +976,16 @@ class AgentWindow(WindowBase):
 
     def _send_acp(self, spec: acp.AgentSpec, text: str) -> None:
         """Ход Claude Code / Codex по ACP: агент свой у человека, MKGA только показывает переписку."""
+        blocks = self._store_attachments()
+        if blocks is None:
+            return
         self._clear_input()
         if not self.conversation.messages:
             self.render.clear()                  # пустой диалог: убрать приветствие и карточку «Подключить ИИ»
-        self.render.add_user(text)
+        self.render.add_user(text, attachments=blocks)
         self.render.scroll_to_end()
         history = list(self.conversation.messages)
-        self.conversation.messages.append(msg_mod.user_text(text))
+        self.conversation.messages.append(ai_attachments.user_message(text, blocks))
         self.conversation.provider = "acp:" + spec.id
         self.conversation.model = ""
         conv_id = self.conversation.id
@@ -939,7 +998,7 @@ class AgentWindow(WindowBase):
 
         def work() -> None:
             try:
-                added = bridge.turn(spec, conv_id, history, text, cancel)
+                added = bridge.turn(spec, conv_id, history, text, cancel, attachments=blocks)
             except Exception as exc:  # noqa: BLE001 - окно не должно падать из-за агента
                 self.post("agent", {"type": "error", "message": str(exc), "kind": "other"})
                 self.post("agent", {"type": "done"})
@@ -947,6 +1006,31 @@ class AgentWindow(WindowBase):
             self.post("agent_finished", added)
 
         threading.Thread(target=work, daemon=True, name="mkga-acp").start()
+
+    def _store_attachments(self) -> list[dict] | None:
+        """Копии вложений в папку диалога (A17). None: не удалось, вложения остаются в полосе, ничего не отправлено."""
+        items = list(self.attachments.items)
+        if not items:
+            return []
+        blocks: list[dict] = []
+        for item in items:
+            try:
+                file = self.history.add_attachment(self.conversation.id, item.name, item.data)
+            except (ai_history.HistoryError, AttributeError) as exc:
+                self.render.add_error(f"Вложение «{item.name}» не сохранено: {exc}", "other")
+                self.set_status("Вложения не сохранены, сообщение не отправлено")
+                return None
+            blocks.append(item.block(file))
+        self.attachments.take()
+        return blocks
+
+    def _confirm_attachments(self, lines: list[str]) -> bool:
+        """Честное предупреждение до отправки: что модель не примет. True: отправить (без того, что не примет)."""
+        try:
+            return bool(messagebox.askyesno(
+                "ИИ-агент: вложения", "\n\n".join(lines) + "\n\nОтправить сообщение?", parent=self.root))
+        except tk.TclError:
+            return False
 
     def copy_text(self, text: str) -> None:
         try:
@@ -1295,6 +1379,7 @@ class AgentWindow(WindowBase):
         menu.add_cascade(label="История…", menu=history_menu)
         menu.add_separator()
         menu.add_command(label="Подключить ИИ…", command=self.open_connect)
+        menu.add_command(label="Сбросить разрешения агента…", command=self.reset_agent_permissions)
         menu.add_command(label=self._beside_text(), command=self.place_beside)
         menu.add_command(label="Проверить КОМПАС", command=self.check_kompas)
         try:

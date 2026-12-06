@@ -6,6 +6,10 @@ JSON-словарь с полями `Conversation`; сообщения хран�
 
 Большие файлы (> 20 МБ) сохраняются без картинок из самых старых сообщений: вместо блока картинки
 записывается текст «[картинка не сохранена]». В памяти разговора картинки при этом остаются.
+
+Вложения человека (задача A17: чертежи, фото, PDF, текст) копируются в папку диалога `conversations/<id>/`, в
+сообщении хранится только ссылка на копию (`mkga.ai.attachments`). Исходные файлы человека только читаются;
+копии это данные MKGA, папка уходит в корзину вместе с диалогом. Предел копий на диалог: 100 МБ.
 """
 
 from __future__ import annotations
@@ -29,9 +33,11 @@ except ImportError:  # pragma: no cover - запасной путь, если м
 
 
 MAX_FILE_BYTES = 20 * 1024 * 1024     # предел файла разговора; выше — выбрасываем старые картинки
+MAX_ATTACHMENTS_BYTES = 100 * 1024 * 1024   # предел копий вложений одного диалога
 MAX_TITLE_CHARS = 60                  # длина авто-названия
 IMAGE_DROPPED = "[картинка не сохранена]"
 _ID_RE = re.compile(r"^[0-9A-Za-z_-]{1,64}$")
+_FILE_RE = re.compile(r"^[0-9]{2,4}-[^/\\:*?\"<>|]{1,96}$")
 
 
 class HistoryError(RuntimeError):
@@ -216,9 +222,67 @@ class HistoryStore:
 
     def delete(self, conv_id: str) -> None:
         path = self._path(conv_id)
-        if not path.exists():
-            return
-        move_to_recycle_bin(path)
+        files = self.folder / conv_id
+        if path.exists():
+            move_to_recycle_bin(path)
+        if files.is_dir():
+            move_to_recycle_bin(files)
+
+    # --- вложения (A17) --------------------------------------------------------------------------
+
+    def attachment_path(self, file: str) -> Path:
+        """Путь к копии вложения по ссылке `<id разговора>/<имя>` (без выхода из папки истории)."""
+        conv_id, sep, name = str(file or "").partition("/")
+        if not sep or not _FILE_RE.match(name):
+            raise HistoryError(f"Недопустимая ссылка на вложение: {file!r}")
+        self._path(conv_id)                         # проверка идентификатора
+        return self.folder / conv_id / name
+
+    def read_attachment(self, file: str) -> bytes:
+        """Байты копии вложения. HistoryError, если копии нет."""
+        path = self.attachment_path(file)
+        try:
+            return path.read_bytes()
+        except OSError as e:
+            raise HistoryError(f"Вложение не найдено: {path.name}") from e
+
+    def attachments_size(self, conv_id: str) -> int:
+        self._path(conv_id)
+        folder = self.folder / conv_id
+        if not folder.is_dir():
+            return 0
+        return sum(p.stat().st_size for p in folder.iterdir() if p.is_file())
+
+    def add_attachment(self, conv_id: str, name: str, data: bytes) -> str:
+        """Скопировать вложение в папку диалога. Возвращает ссылку `<id>/<NN>-<имя>` для сообщения истории."""
+        from .attachments import safe_name
+
+        self._path(conv_id)                         # проверка идентификатора
+        folder = self.folder / conv_id
+        data = bytes(data)
+        used = self.attachments_size(conv_id)
+        if used + len(data) > MAX_ATTACHMENTS_BYTES:
+            raise HistoryError(
+                f"В диалоге уже {used // (1024 * 1024)} МБ вложений, предел {MAX_ATTACHMENTS_BYTES // (1024 * 1024)} МБ. "
+                "Начните новый диалог.")
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            number = len([p for p in folder.iterdir() if p.is_file()]) + 1
+            base = safe_name(name)
+            while True:
+                target = folder / f"{number:02d}-{base}"
+                if not target.exists():
+                    break
+                number += 1
+            tmp = target.with_name(target.name + ".tmp")
+            with open(tmp, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, target)
+        except OSError as e:
+            raise HistoryError(f"Не удалось сохранить вложение: {e}") from e
+        return f"{conv_id}/{target.name}"
 
     def set_title(self, conv_id: str, title: str) -> None:
         """Новое название диалога (имя файла не меняется)."""

@@ -6,9 +6,9 @@
     ...
     vcs_cli.register(sub)
 
-`register(subparsers)` добавляет команду `vcs` с подкомандами `init`, `status`, `commit`, `log`, `show`,
-`restore`, `diff`, `git-status` и (A11) `remote`, `push`, `pull`, `clone`, `branch`, `login`, `logout`, `accounts`,
-`credential` и ставит каждой `func(args) -> int` (код выхода 0/1); в `main()` достаточно вызвать `args.func(args)`.
+`register(subparsers)` добавляет команду `vcs` с подкомандами `init`, `status`, `check` (A13), `commit`, `log`, `show`,
+`restore`, `diff`, `git-status`, (A11) `remote`, `push`, `pull`, `clone`, `branch`, `login`, `logout`, `accounts`,
+`credential` и (A12) `lock`, `unlock`, `locks` и ставит каждой `func(args) -> int` (код выхода 0/1); в `main()` достаточно вызвать `args.func(args)`.
 
 `vcs credential get` это помощник учётных данных для git (протокол git-credential): git передаёт в stdin
 `protocol=https` и `host=...`, помощник отвечает `username=...` и `password=<токен>` только для хоста, в который
@@ -104,10 +104,28 @@ def _cmd_status(args) -> int:
 
 def _cmd_commit(args) -> int:
     try:
+        if not _locks_allow(args, _repo(args).status().paths, "зафиксировать их"):
+            return 1
         commit_id = _repo(args).commit(args.message)
     except VcsError as e:
         return _fail(str(e))
     print(f"Зафиксировано: {commit_id[:12]} {args.message.strip()}")
+    return 0
+
+
+def _cmd_check(args) -> int:
+    """`vcs check`: ссылки сборок (A13). Код 0: всё в проекте; 3: есть находки (предупреждение); 1: ошибка."""
+    from . import refs
+
+    try:
+        report = refs.check_project(args.folder)
+    except VcsError as e:
+        return _fail(str(e))
+    print(report.text())
+    if report:
+        print("Файлы не изменены. Скопируйте нужные детали в папку проекта и поправьте ссылку в КОМПАС, либо "
+              f"добавьте общую папку в «{refs.ALLOWED_KEY}» в {CONFIG_PATH}.")
+        return 3
     return 0
 
 
@@ -147,6 +165,8 @@ def _cmd_restore(args) -> int:
     store = BackupStore()
     try:
         repo = _repo(args)
+        if not _locks_allow(args, [repo.checked_path(args.path)], "вернуть файл"):
+            return 1
         with store.begin("vcs", f"Вернуть {args.path} из {args.commit}") as session:
             repo.restore(args.path, args.commit, session=session)
             session_id = session.info.id
@@ -272,13 +292,21 @@ def _cmd_fetch(args) -> int:
 
 def _cmd_push(args) -> int:
     try:
+        from .locks import Locks
         sync = _sync(args)
         for warning in sync.push_warnings():
             print(f"Внимание: {warning}", file=sys.stderr)
+        outgoing = Locks(sync).outgoing_paths()
+        if not _locks_allow(args, outgoing, "отправить изменения"):
+            return 1
         branch = sync.push(on_line=_progress)
+        own = Locks(sync).own(outgoing)
     except VcsError as e:
         return _fail(str(e))
     print(f"Отправлено: ветка {branch}")
+    if own:
+        names = " ".join(f'"{lock.path}"' for lock in own)
+        print(f"Эти файлы всё ещё в работе у вас: освободить, если закончили: vcs unlock {names}")
     return 0
 
 
@@ -390,10 +418,80 @@ def _cmd_logout(args) -> int:
     return 0 if targets else 1
 
 
+# --- A12: «Взять в работу» (кто занят каким файлом) ---------------------------------------------------------
+def _locks_allow(args, paths, action: str) -> bool:
+    """Файлы, взятые в работу другими: предупреждение и вопрос; без терминала нужен ключ --ignore-locks."""
+    if getattr(args, "ignore_locks", False) or not paths:
+        return True
+    from .locks import Locks, foreign_text
+    try:
+        sync = _sync(args)
+        busy = Locks(sync).foreign(paths) if sync.remote_url() is not None else []
+    except VcsError:
+        return True                       # занятость не прочитана: она лишь предупреждение
+    if not busy:
+        return True
+    print(foreign_text(busy, action), file=sys.stderr)
+    try:
+        if sys.stdin and sys.stdin.isatty():
+            return input("Всё равно продолжить? [y/N] ").strip().lower() in ("y", "yes", "д", "да")
+    except (EOFError, OSError):
+        return False
+    print("Нет терминала для вопроса: ничего не сделано. Если вы договорились, повторите с ключом --ignore-locks.",
+          file=sys.stderr)
+    return False
+
+
+def _print_lock(lock) -> None:
+    branch = f", ветка {lock.branch}" if lock.branch else ""
+    print(f"  {lock.path}: {lock.text()}{branch}")
+
+
+def _cmd_locks(args) -> int:
+    from .locks import Locks
+    try:
+        locks = Locks(_sync(args))
+        if args.fetch:
+            locks.refresh(on_line=_progress)
+        items = locks.all()
+        checked = locks.checked_text()
+    except VcsError as e:
+        return _fail(str(e))
+    print(f"Занятые файлы ({checked}; обновить: vcs locks --fetch, vcs fetch или vcs pull):")
+    if not items:
+        print("  нет")
+    for lock in items:
+        _print_lock(lock)
+    return 0
+
+
+def _cmd_lock(args) -> int:
+    from .locks import Locks
+    try:
+        taken = Locks(_sync(args)).lock(args.paths, on_line=_progress)
+    except VcsError as e:
+        return _fail(str(e))
+    print("В работе у вас (видно всем после «Проверить сервер»):")
+    for lock in taken:
+        _print_lock(lock)
+    print("Это предупреждение для коллег, а не запрет: файл на диске может изменить любая программа.")
+    return 0
+
+
+def _cmd_unlock(args) -> int:
+    from .locks import Locks
+    try:
+        free = Locks(_sync(args)).unlock(args.paths, others=args.others, on_line=_progress)
+    except VcsError as e:
+        return _fail(str(e))
+    print("Свободны: " + (", ".join(free) if free else "—"))
+    return 0
+
+
 def run(args) -> int:
     """Точка входа для `vcs` без подкоманды: подсказка и код 2."""
-    print("Укажите действие: vcs init | status | commit | log | show | restore | diff | git-status | remote | fetch | "
-          "push | pull | clone | branch | login | accounts | logout | credential", file=sys.stderr)
+    print("Укажите действие: vcs init | status | check | commit | log | show | restore | diff | git-status | remote | fetch | "
+          "push | pull | clone | branch | lock | unlock | locks | login | accounts | logout | credential", file=sys.stderr)
     return 2
 
 
@@ -420,7 +518,13 @@ def register(subparsers) -> argparse.ArgumentParser:
     p = actions.add_parser("commit", help="зафиксировать изменения (сообщение обязательно)")
     p.add_argument("message", help="сообщение фиксации")
     p.add_argument("folder", nargs="?", default=Path("."), type=Path, help="папка проекта (по умолчанию текущая)")
+    p.add_argument("--ignore-locks", action="store_true", help="не спрашивать о файлах, занятых другими")
     p.set_defaults(func=_cmd_commit)
+
+    p = actions.add_parser("check", help="ссылки сборок: детали вне проекта, вне версий и отсутствующие "
+                                         "(только чтение; код 3, если есть находки)")
+    p.add_argument("folder", nargs="?", default=Path("."), type=Path, help="папка проекта (по умолчанию текущая)")
+    p.set_defaults(func=_cmd_check)
 
     p = actions.add_parser("log", help="история фиксаций")
     p.add_argument("folder", nargs="?", default=Path("."), type=Path, help="папка проекта (по умолчанию текущая)")
@@ -437,6 +541,7 @@ def register(subparsers) -> argparse.ArgumentParser:
     p.add_argument("path", help="файл внутри папки проекта")
     p.add_argument("folder", nargs="?", default=Path("."), type=Path, help="папка проекта (по умолчанию текущая)")
     p.add_argument("--commit", default="HEAD", help="версия: id, HEAD, HEAD~1, тег (по умолчанию HEAD)")
+    p.add_argument("--ignore-locks", action="store_true", help="не спрашивать о файлах, занятых другими")
     p.set_defaults(func=_cmd_restore)
 
     p = actions.add_parser("diff", help="какие файлы отличаются между двумя версиями")
@@ -458,6 +563,7 @@ def register(subparsers) -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_fetch)
     p = actions.add_parser("push", help="отправить текущую ветку на сервер (без --force)")
     p.add_argument("folder", **folder)
+    p.add_argument("--ignore-locks", action="store_true", help="не спрашивать о файлах, занятых другими")
     p.set_defaults(func=_cmd_push)
     p = actions.add_parser("pull", help="получить изменения с сервера (через журнал отката)")
     p.add_argument("folder", **folder)
@@ -471,6 +577,21 @@ def register(subparsers) -> argparse.ArgumentParser:
     p.add_argument("name", nargs="?", default="", help="имя ветки")
     p.add_argument("--folder", default=Path("."), type=Path, help="папка проекта (по умолчанию текущая)")
     p.set_defaults(func=_cmd_branch)
+    p = actions.add_parser("lock", help="взять файлы в работу: отметка на сервере видна коллегам (все или ни одного)")
+    p.add_argument("paths", nargs="+", help="файлы внутри папки проекта")
+    p.add_argument("--folder", default=Path("."), type=Path, help="папка проекта (по умолчанию текущая)")
+    p.set_defaults(func=_cmd_lock)
+    p = actions.add_parser("unlock", help="освободить файлы (свои; чужие только с --others)")
+    p.add_argument("paths", nargs="+", help="файлы внутри папки проекта")
+    p.add_argument("--folder", default=Path("."), type=Path, help="папка проекта (по умолчанию текущая)")
+    p.add_argument("--others", action="store_true",
+                   help="снять и чужую занятость (например, человек в отпуске); снимается только та запись, что "
+                        "видна по последней проверке")
+    p.set_defaults(func=_cmd_unlock)
+    p = actions.add_parser("locks", help="кто какой файл взял в работу (по последней проверке сервера)")
+    p.add_argument("folder", **folder)
+    p.add_argument("--fetch", action="store_true", help="сначала спросить сервер (сеть)")
+    p.set_defaults(func=_cmd_locks)
     p = actions.add_parser("login", help="войти токеном (токен читается из stdin, не из аргументов)")
     p.add_argument("service", choices=["github", "gitlab", "gitlab-server"])
     p.add_argument("--url", help="адрес своего GitLab-сервера")

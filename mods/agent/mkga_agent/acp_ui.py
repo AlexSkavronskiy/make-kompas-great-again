@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 
 from mkga.ai import acp
+from mkga.ai import attachments as ai_attachments
 from mkga.ai import paths as ai_paths
 
 __all__ = ["AcpBridge", "LABEL_SUFFIX", "label_of", "work_dir"]
@@ -85,6 +86,7 @@ class AcpBridge:
         self._lock = threading.Lock()
         self._cards: list = []
         self.problem_shown = False      # в этом ходе показана карточка «не установлен» / «нужен вход»
+        self._intro_shown_for = None    # id разговора, где уже есть пояснение о разрешениях (A14)
 
     # ------------------------------------------------------------------ сессия
 
@@ -129,8 +131,10 @@ class AcpBridge:
     # ------------------------------------------------------------------ ход (фоновый поток)
 
     def turn(self, spec: acp.AgentSpec, conv_id: str, history: list[dict], text: str,
-             cancel: threading.Event) -> list[dict]:
-        """Один ход разговора. События идут в окно; возвращает добавленные сообщения истории."""
+             cancel: threading.Event, attachments: list[dict] | None = None) -> list[dict]:
+        """Один ход разговора. События идут в окно; возвращает добавленные сообщения истории.
+
+        attachments: блоки-вложения этого сообщения (копии уже в папке диалога, A17)."""
         post = self.window.post
 
         def on_event(event: dict) -> None:
@@ -148,11 +152,15 @@ class AcpBridge:
             on_event({"type": "done"})
             return []
 
+        store = self.window.history
         prompt = text
         if fresh:
-            earlier = acp.history_preamble(history)
+            earlier = acp.history_preamble(ai_attachments.with_attachment_notes(history, store.attachment_path))
             if earlier:
                 prompt = earlier + "\n\n" + text
+        if attachments:
+            prompt = ai_attachments.acp_prompt(prompt, attachments, getattr(session, "prompt_capabilities", None),
+                                               store.attachment_path, store.read_attachment)
 
         def ask(tool: acp.ToolInfo, options: list[dict]) -> str | None:
             return self._ask_permission(tool, options, cancel)
@@ -187,6 +195,7 @@ class AcpBridge:
         tool: acp.ToolInfo = payload["tool"]
         reply = payload["reply"]
         self.window.render.flush_stream()
+        self._intro_once()
         details = ""
         if tool.arguments:
             details = "; ".join(f"{k}: {_short(v, 160)}" for k, v in list(tool.arguments.items())[:4])
@@ -205,6 +214,21 @@ class AcpBridge:
         self._cards.append(card)
         self.window.render.scroll_to_end()          # агент ждёт решения: карточка всегда на виду
         self.window.set_status("Агент ждёт вашего решения")
+
+    def _intro_once(self) -> None:
+        """Над первой карточкой разрешения в разговоре: почему агент спрашивает и что запоминается (A14)."""
+        conversation = getattr(self.window, "conversation", None)
+        conv_id = getattr(conversation, "id", None) or ""
+        session = self._session
+        if session is None or self._intro_shown_for == conv_id:
+            return
+        self._intro_shown_for = conv_id
+        from .account_ui import permission_intro      # account_ui сам импортирует этот модуль
+
+        try:
+            permission_intro(self.window, session.spec)
+        except Exception:  # noqa: BLE001 - пояснение не должно мешать карточке разрешения
+            pass
 
     def show_problem(self, payload: dict) -> None:
         """Агент не установлен или нужен вход: понятная карточка с кнопками."""

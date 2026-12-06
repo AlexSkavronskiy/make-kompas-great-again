@@ -14,7 +14,7 @@ from tkinter import messagebox, ttk
 
 from mkga.ai import config as ai_config
 from mkga.ai.credentials import KeyStoreError
-from mkga.ui.theme import LIGHT
+from mkga.ui.theme import LIGHT, geometry_over
 from mkga.ui.tooltip import help_icon, link_label
 
 __all__ = ["ProvidersDialog", "ask_consent"]
@@ -207,7 +207,7 @@ class ProvidersDialog(tk.Toplevel):
         self.transient(window.root)
         self.configure(background=t.palette.bg)
         height = min(t.px(760), max(t.px(600), self.winfo_screenheight() - t.px(80)))
-        self.geometry(f"{t.px(900)}x{height}")
+        self.geometry(geometry_over(window.root, t.px(900), height))
         self.minsize(t.px(700), min(height, t.px(600)))
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)

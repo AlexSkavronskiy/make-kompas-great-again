@@ -16,6 +16,8 @@
 нет: если сервер ушёл вперёд, `push` отказывает со словами «сначала получите изменения». Токен git получает от
 помощника `mkga vcs credential get` (`helper_command`): в адрес remote, `.git/config` и аргументы процессов он не
 попадает. Адрес remote это https-адрес без логина и пароля или папка (например, общий сетевой диск).
+
+`fetch` заодно копирует записи «Взять в работу» (A12, `mkga/vcs/locks.py`): кто какой файл занял.
 """
 
 from __future__ import annotations
@@ -264,9 +266,10 @@ class Sync:
         out: dict[str, str] = {}
         text = self._try("remote", "-v") or ""
         for line in text.splitlines():
-            parts = line.split()
-            if len(parts) >= 2 and parts[0] not in out:
-                out[parts[0]] = parts[1]
+            name, _sep, rest = line.partition("\t")          # «имя<TAB>адрес (fetch)»: в адресе-папке бывают пробелы
+            url = rest.rsplit(" (", 1)[0] if rest.endswith(")") else rest
+            if name and url and name not in out:
+                out[name] = url
         return out
 
     def remote_url(self) -> str | None:
@@ -316,12 +319,17 @@ class Sync:
         return url
 
     def fetch(self, on_line=None, cancel=None) -> None:
-        """Узнать, что нового на сервере (файлы проекта не меняются)."""
+        """Узнать, что нового на сервере (файлы проекта не меняются) и кто какой файл занял (A12, `locks.py`)."""
+        from . import locks
         self.repo._require_repo()
         self._require_remote()
-        result = self._net("fetch", "--progress", "--prune", REMOTE, on_line=on_line, cancel=cancel)
+        specs = (self._try("config", "--get-all", f"remote.{REMOTE}.fetch") or "").split()
+        specs = specs or [f"+refs/heads/*:refs/remotes/{REMOTE}/*"]
+        result = self._net("fetch", "--progress", "--prune", REMOTE, *specs, locks.fetch_refspec(), on_line=on_line,
+                           cancel=cancel)
         if result.returncode != 0:
             raise _friendly(result, "Проверка сервера")
+        locks.Locks(self).mark_checked()
 
     def push_warnings(self) -> list[str]:
         """Предупреждения перед отправкой: файлы больше 100 МБ (лимит GitHub) и большой размер репозитория."""

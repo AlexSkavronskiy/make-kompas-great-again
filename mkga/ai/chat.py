@@ -32,6 +32,8 @@ _RULES = (
     "новой просьбы.\n"
     "Стандартные изделия (винты, гайки, шайбы и т.п.) бери из каталога: catalog_search, catalog_describe, "
     "part_create_from_standard. Не выдумывай размеры стандартов.\n"
+    "Сборку (свои детали и изделия каталога) описывай рецептом сборки (раздел 4.4): recipe_validate, "
+    "assembly_preview, затем assembly_create; файлы сборки и деталей лежат в одной папке проекта.\n"
     "Сам не пиши файлы в обход инструментов."
 )
 
@@ -45,6 +47,7 @@ def _recipe_format() -> str:
 
 
 SYSTEM_PROMPT = _RULES + "\n\n## Формат рецепта\n\n" + _recipe_format()
+# Как читать чертёж (`attachments.DRAWING_GUIDE`) добавляется к сообщению с вложениями, а не сюда.
 
 
 def _tool_message(call, content: list[dict], is_error: bool) -> Message:

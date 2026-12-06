@@ -9,6 +9,9 @@
 учётные записи). Страница «Запросы на слияние»: список, создать, открыть в браузере, слить. Окна мастера, конфликтов и
 входа в `remote_ui.py`.
 
+Ссылки сборок (A13, `mkga/vcs/refs.py`): кнопка «Проверить ссылки» и предупреждение перед «Зафиксировать» и «Отправить»
+со списком «сборка → файл → где лежит» (предупреждение, а не запрет; файлы не меняются).
+
 Правила (`docs/AI_AND_VERSIONS.md`, п. 5; `docs/PRINCIPLES.md`):
 
 - окно не меняет файлы без явного нажатия («Зафиксировать», «Вернуть этот файл», «Создать репозиторий», «Получить»,
@@ -22,6 +25,9 @@
 
 Логика без интерфейса в ядре: `mkga/vcs/view.py`, `mkga/vcs/sync.py`, `mkga/vcs/remote.py`. Здесь только окно.
 Проект выбирается в меню «Проект ▾» (недавние, открыть папку, получить с сайта, закрыть) и запоминается в настройках мода.
+
+Занятость (A12): страница «Занятость» (`locks_ui.py`), пометки «занят: …» у файлов, вопросы перед фиксацией, возвратом и
+отправкой чужих занятых файлов, после отправки предложение освободить свои.
 """
 
 from __future__ import annotations
@@ -37,17 +43,18 @@ from mkga.core.kompas import KompasError
 from mkga.runner import ModContext
 from mkga.ui.base import WindowBase
 from mkga.ui.theme import LIGHT, Palette
-from mkga.vcs import view
+from mkga.vcs import refs, view
 from mkga.vcs.credentials import CredentialError, default_store
 from mkga.vcs.git import Cancelled, VcsError, ensure_git, find_git
+from mkga.vcs.locks import Locks, foreign_text, lock_key
 from mkga.vcs.remote import CHECK_WORDS, RemoteError, make_provider, parse_remote_url
 from mkga.vcs.repo import Repo
 from mkga.vcs.sync import CONFLICTS, KOMPAS_SUFFIXES, NO_REMOTE_BRANCH, DirtyError, Sync, SyncState
 
-from . import remote_ui
+from . import locks_ui, remote_ui
 
 TABS = (("summary", "Сводка"), ("recipe", "Рецепт"), ("images", "Картинки"))
-PAGES = (("changes", "Изменения"), ("requests", "Запросы на слияние"))
+PAGES = (("changes", "Изменения"), ("requests", "Запросы на слияние"), ("locks", "Занятость"))
 IMAGE_BOX = 300          # картинка версии вписывается в квадрат этого размера (логические px)
 HISTORY_LIMIT = 100
 RECENT_LIMIT = 8         # сколько недавних проектов помнит меню «Проект»
@@ -71,7 +78,9 @@ class VersionsWindow(WindowBase):
         self.sync_state: SyncState | None = None
         self.branch_list: list = []
         self.requests: list = []
+        self.lock_list: list = []                    # A12: занятые файлы по последней проверке сервера
         self.page_name = "changes"
+        self.last_refs = None                        # итог последней «Проверить ссылки» (A13)
         super().__init__(ctx, self._title_text(), size=(1180, 720), min_size=(940, 560), palette=palette)
         self.state = "loading"                       # loading | nofolder | nogit | norepo | ready | error
         self.items: dict[str, view.FileItem] = {}    # iid дерева -> файл
@@ -90,7 +99,9 @@ class VersionsWindow(WindowBase):
                               ("diff", self._on_diff), ("committed", self._on_committed),
                               ("reload", self.refresh), ("sync", self._on_sync), ("reload_sync", self._reload_sync),
                               ("conflicts", self.open_conflicts), ("conflict_items", self._on_conflict_items),
-                              ("requests", self._on_requests), ("requests_reload", self.load_requests)):
+                              ("requests", self._on_requests), ("requests_reload", self.load_requests),
+                              ("locks", self._on_locks),
+                              ("refs", self._on_refs)):
             self.register(kind, handler)
         self._build()
         if self.folder is not None and not folder_label:
@@ -133,6 +144,8 @@ class VersionsWindow(WindowBase):
         self._build_left(body).grid(row=0, column=0, sticky="nsew", padx=(0, t.pad))
         self._build_right(body).grid(row=0, column=1, sticky="nsew")
         self.requests_page = self._build_requests(root)
+        self.locks_view = locks_ui.LocksPage(self, root)
+        self.locks_page = self.locks_view.frame
 
         self.build_log_card(root, height=3).grid(row=3, column=0, sticky="ew", padx=t.pad, pady=(t.pad, 0))
         self.build_footer(root).grid(row=4, column=0, sticky="ew")
@@ -140,7 +153,10 @@ class VersionsWindow(WindowBase):
         self._update_buttons()
 
     def _build_toolbar(self, parent: tk.Misc) -> ttk.Frame:
-        """Ветка, состояние сервера, страницы, «Получить», «Отправить», «Сервер…»."""
+        """Ветка, состояние сервера, страницы, «Получить», «Отправить», «Сервер…».
+
+        Кнопки страниц и сервера шириной по тексту (`width=0`): иначе три страницы (с «Занятостью», A12) и кнопки
+        сервера не умещаются в окно на экране 1366x768."""
         t = self.theme
         bar = ttk.Frame(parent)
         bar.columnconfigure(4, weight=1)
@@ -151,14 +167,15 @@ class VersionsWindow(WindowBase):
         self.server_pill.grid(row=0, column=1, padx=(t.pad_small, t.pad))
         self._page_btns: dict[str, ttk.Button] = {}
         for i, (key, text) in enumerate(PAGES):
-            b = ttk.Button(bar, text=text, style="Nav.TButton", command=lambda k=key: self.show_page(k))
+            b = ttk.Button(bar, text=text, style="Nav.TButton", width=0, command=lambda k=key: self.show_page(k))
             b.grid(row=0, column=2 + i, padx=(0, t.pad_small))
             self._page_btns[key] = b
-        self.pull_btn = ttk.Button(bar, text="Получить", style="TButton", command=self.pull)
+        self.pull_btn = ttk.Button(bar, text="Получить", style="TButton", width=0, command=self.pull)
         self.pull_btn.grid(row=0, column=5, padx=(t.pad_small, 0))
-        self.push_btn = ttk.Button(bar, text="Отправить", style="TButton", command=self.push)
+        self.push_btn = ttk.Button(bar, text="Отправить", style="TButton", width=0, command=self.push)
         self.push_btn.grid(row=0, column=6, padx=(t.pad_small, 0))
-        self.server_btn = ttk.Button(bar, text="Сервер…", style="Ghost.TButton", command=self.show_server_menu)
+        self.server_btn = ttk.Button(bar, text="Сервер…", style="Ghost.TButton", width=0,
+                                     command=self.show_server_menu)
         self.server_btn.grid(row=0, column=7, padx=(t.pad_small, 0))
         self._buttons += [self.branch_btn, self.pull_btn, self.push_btn, self.server_btn]
         self._highlight_page()
@@ -182,6 +199,8 @@ class VersionsWindow(WindowBase):
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.tag_configure("group", font=t.font_heading)
         self.tree.tag_configure("muted", foreground=t.palette.muted)
+        self.tree.tag_configure("locked", foreground=t.palette.error)      # A12: файл в работе у другого
+        self.tree.tag_configure("mine", foreground=t.palette.ok)           # A12: файл в работе у вас
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._on_select())
         self.tree.bind("<<TreeviewOpen>>", lambda _e: self._on_open())
 
@@ -201,6 +220,8 @@ class VersionsWindow(WindowBase):
         bar.grid(row=1, column=0, sticky="ew")
         bar.columnconfigure(0, weight=1)
         ttk.Label(bar, text="Сообщение фиксации", style="Small.Muted.TLabel").grid(row=0, column=0, sticky="w")
+        self.refs_btn = ttk.Button(bar, text="Проверить ссылки", style="Ghost.TButton", command=self.check_refs)
+        self.refs_btn.grid(row=0, column=1, sticky="e", pady=(0, t.pad_small))
         self.message_var = tk.StringVar()
         self.message_entry = ttk.Entry(bar, textvariable=self.message_var)
         self.message_entry.grid(row=1, column=0, sticky="ew")
@@ -208,7 +229,7 @@ class VersionsWindow(WindowBase):
         self.commit_btn = ttk.Button(bar, text=self.label("Зафиксировать", "check"), style="Primary.TButton",
                                      command=self.commit)
         self.commit_btn.grid(row=1, column=1, padx=(t.pad_small, 0))
-        self._buttons.append(self.commit_btn)
+        self._buttons += [self.commit_btn, self.refs_btn]
         return left
 
     def _build_right(self, parent: tk.Misc) -> ttk.Frame:
@@ -582,6 +603,7 @@ class VersionsWindow(WindowBase):
             self.post("loaded", "ready", repo.status(), repo.log(limit=HISTORY_LIMIT))
             sync = Sync(repo)
             self.post("sync", sync.state(), sync.branches())
+            self.post("locks", *locks_ui.load(sync))
 
         self._run(self._guard(load), "Чтение версий")
 
@@ -683,9 +705,17 @@ class VersionsWindow(WindowBase):
         self._seq += 1
         return f"n{self._seq}"
 
+    def _file_text(self, item: view.FileItem) -> str:
+        mark = self.lock_suffix(item.path) if item.commit is None else ""
+        return f"{view.MARKS.get(item.kind, '?')}  {item.path}{mark}"
+
+    def _file_tags(self, item: view.FileItem) -> tuple:
+        lock = self._lock_of(item.path) if item.commit is None else None
+        return () if lock is None else ("mine",) if lock.mine else ("locked",)
+
     def _insert_file(self, parent: str, item: view.FileItem) -> str:
         iid = self._new_iid()
-        self.tree.insert(parent, "end", iid=iid, text=f"{view.MARKS.get(item.kind, '?')}  {item.path}")
+        self.tree.insert(parent, "end", iid=iid, text=self._file_text(item), tags=self._file_tags(item))
         self.items[iid] = item
         return iid
 
@@ -726,7 +756,9 @@ class VersionsWindow(WindowBase):
             self.file_var.set("Выберите файл слева")
             self._show_payload(None)
             return
-        self.file_var.set(f"{item.path}:  {view.side_label(item.before)}  →  {view.side_label(item.after)}")
+        lock = self._lock_of(item.path) if item.commit is None else None
+        self.file_var.set(f"{item.path}:  {view.side_label(item.before)}  →  {view.side_label(item.after)}"
+                          + (f"   ·   {lock.text()}" if lock is not None else ""))
         self._request_diff()
 
     def show_tab(self, key: str) -> None:
@@ -841,6 +873,7 @@ class VersionsWindow(WindowBase):
         ready = self.state == "ready"
         has_changes = bool(self.status) if ready else False
         self._enable(self.commit_btn, ready and has_changes and not busy)
+        self._enable(self.refs_btn, self.folder is not None and self.state in ("ready", "norepo") and not busy)
         self.message_entry.state(["!disabled"] if ready else ["disabled"])
         ref = view.restore_ref(self.selected) if self.selected else None
         self._enable(self.restore_btn, ready and ref is not None and not busy)
@@ -858,6 +891,8 @@ class VersionsWindow(WindowBase):
             self._enable(b, connected and not busy)
         for b in (self.req_open_btn, self.req_merge_btn):
             self._enable(b, connected and bool(sel) and not busy)
+        if hasattr(self, "locks_view"):
+            self.locks_view.update()
 
     @staticmethod
     def _enable(button: ttk.Button, on: bool) -> None:
@@ -874,8 +909,17 @@ class VersionsWindow(WindowBase):
         if not self.status:
             self.log("Нечего фиксировать: изменений нет.", tag="muted")
             return
+        busy_files = self.foreign_locks(self.status.paths)
+        if busy_files and not messagebox.askyesno(
+                "Файлы в работе у других", foreign_text(busy_files, "зафиксировать их") + "\n\nЗафиксировать всё "
+                "равно?", parent=self.root):
+            self.log("Фиксация отменена: файлы в работе у других людей.", tag="muted")
+            return
 
         def work(ctx: ModContext) -> None:
+            if not self.refs_ok(ctx, "Всё равно зафиксировать?"):
+                ctx.log("Фиксация отменена: сначала разберитесь со ссылками сборок.", tag="muted")
+                return
             kompas = self._kompas_or_none(ctx)
             skipped: list[str] = []
             parts = [p for p in self.status.new + self.status.modified if p.lower().endswith(".m3d")]
@@ -903,6 +947,54 @@ class VersionsWindow(WindowBase):
 
         self._run(self._guard(work), "Фиксация")
 
+    # --- ссылки сборок (A13) ---------------------------------------------------------------------------
+    def refs_report(self, ctx: ModContext) -> "refs.RefReport | None":
+        """Рабочий поток: проверка ссылок сборок проекта (только чтение). Ошибка проверки не мешает действию."""
+        if self.folder is None:
+            return None
+        try:
+            return refs.check_project(self.folder, self._git)
+        except (VcsError, OSError) as e:
+            ctx.log(f"Ссылки сборок не проверены: {e}", tag="muted")
+            return None
+
+    def refs_ok(self, ctx: ModContext, question: str) -> bool:
+        """Предупреждение (не запрет) перед действием: находки показываются, человек решает."""
+        report = self.refs_report(ctx)
+        if not report:
+            return True
+        for line in report.lines():
+            ctx.log(line, tag="muted")
+        return self.ask(report.warning(), question)
+
+    def check_refs(self) -> None:
+        """«Проверить ссылки»: детали сборок вне проекта, вне версий и отсутствующие. Файлы не меняются."""
+        if self.folder is None or self._busy:
+            return
+
+        def work(ctx: ModContext) -> None:
+            report = refs.check_project(self.folder, self._git)
+            for line in report.lines():
+                ctx.log(line, tag="error" if report and line.startswith("  ") else "muted")
+            if not report:
+                ctx.log("Ссылки сборок в порядке.", tag="ok")
+            self.post("refs", report)
+
+        self._run(self._guard_refs(work), "Проверка ссылок сборок")
+
+    def _guard_refs(self, fn):
+        def run(ctx: ModContext) -> None:
+            try:
+                fn(ctx)
+            except VcsError as e:
+                self.log(f"Ссылки не проверены: {e}", tag="error")
+        return run
+
+    def _on_refs(self, report) -> None:
+        self.last_refs = report
+        if report:
+            messagebox.showwarning("Ссылки сборок", report.warning(limit=20), parent=self.root)
+
     def _on_committed(self) -> None:
         self.message_var.set("")
         self.refresh()
@@ -913,10 +1005,12 @@ class VersionsWindow(WindowBase):
         if item is None or ref is None or self._busy:
             return
         label = view.side_label(ref)
+        busy_files = self.foreign_locks([item.path])
+        warning = ("\n\n" + foreign_text(busy_files, "вернуть файл")) if busy_files else ""
         if not messagebox.askyesno(
                 "Вернуть файл",
                 f"Вернуть «{item.path}» к версии «{label}»?\n\nТекущий файл не удаляется: он сохраняется в журнале "
-                "отката, и возврат можно отменить в хабе (страница «История изменений»).", parent=self.root):
+                f"отката, и возврат можно отменить в хабе (страница «История изменений»).{warning}", parent=self.root):
             return
 
         def work(ctx: ModContext) -> None:
@@ -968,6 +1062,28 @@ class VersionsWindow(WindowBase):
             self.post("reload")
 
         self._run(self._guard(work), "Создание репозитория")
+
+    # =========================== занятость файлов (A12) ==================================================
+    def _on_locks(self, locks: list, checked: str) -> None:
+        self.lock_list = list(locks)
+        self.locks_view.fill(self.lock_list, checked)
+        for iid, item in self.items.items():
+            if self.tree.exists(iid):
+                self.tree.item(iid, text=self._file_text(item), tags=self._file_tags(item))
+
+    def _lock_of(self, path: str):
+        key = lock_key(path)
+        return next((lock for lock in self.lock_list if lock.key == key), None)
+
+    def lock_suffix(self, path: str) -> str:
+        """Пометка «занят: …» у файла в списках окна (и в окне конфликтов)."""
+        lock = self._lock_of(path)
+        return f"   · {lock.mark()}" if lock is not None else ""
+
+    def foreign_locks(self, paths) -> list:
+        """Какие из файлов взяли в работу другие люди (по последней проверке сервера)."""
+        keys = {lock_key(p) for p in paths}
+        return [lock for lock in self.lock_list if not lock.mine and lock.key in keys]
 
     # =========================== сервер: шапка =========================================================
     def _on_sync(self, state: SyncState, branches: list) -> None:
@@ -1029,19 +1145,19 @@ class VersionsWindow(WindowBase):
             if repo.is_repo():
                 sync = Sync(repo)
                 self.post("sync", sync.state(), sync.branches())
+                self.post("locks", *locks_ui.load(sync))
 
         self._run(self._guard(work), "Состояние сервера")
 
     def show_page(self, key: str) -> None:
-        """«Изменения» или «Запросы на слияние» (список загружается по кнопке «Обновить список»)."""
+        """«Изменения», «Запросы на слияние» (список по кнопке «Обновить список») или «Занятость»."""
         self.page_name = key
         self._highlight_page()
-        if key == "changes":
-            self.requests_page.grid_remove()
-            self.changes_page.grid(row=2, column=0, sticky="nsew")
-        else:
-            self.changes_page.grid_remove()
-            self.requests_page.grid(row=2, column=0, sticky="nsew")
+        pages = {"changes": self.changes_page, "requests": self.requests_page, "locks": self.locks_page}
+        for name, frame in pages.items():
+            if name != key:
+                frame.grid_remove()
+        pages[key].grid(row=2, column=0, sticky="nsew")
         self._update_buttons()
 
     def _highlight_page(self) -> None:
@@ -1229,11 +1345,21 @@ class VersionsWindow(WindowBase):
     def push_work(self, ctx: ModContext, sync: Sync) -> bool:
         """Рабочий поток: предупреждения о размере (вопрос), затем отправка. False: человек отказался."""
         warnings = sync.push_warnings()
-        if warnings and not self.ask("\n".join(warnings), "Всё равно отправить?"):
+        report = self.refs_report(ctx)
+        if report:
+            warnings.append(report.warning())
+        if warnings and not self.ask("\n\n".join(warnings), "Всё равно отправить?"):
             ctx.log("Отправка отменена.", tag="muted")
+            return False
+        locks = Locks(sync)
+        outgoing = locks.outgoing_paths()
+        busy_files = locks.foreign(outgoing)
+        if busy_files and not self.ask(foreign_text(busy_files, "отправить изменения"), "Всё равно отправить?"):
+            ctx.log("Отправка отменена: файлы в работе у других людей.", tag="muted")
             return False
         branch = sync.push(on_line=self.progress_line, cancel=self.cancelled)
         ctx.log(f"Отправлено на сервер: ветка {branch}.", tag="ok")
+        locks_ui.release_after_push(self, ctx, sync, locks.own(outgoing))
         return True
 
     def push(self) -> None:

@@ -465,6 +465,217 @@ class AgentWindowTests(unittest.TestCase):
             dialog.close()
             window.root.update()
 
+    # ------------------------------------------------------------------ A14: разрешения агента
+
+    def _card_texts(self, window) -> list[str]:
+        """Тексты всех карточек в переписке (подписи внутри встроенных окон)."""
+        texts = []
+
+        def walk(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, tk.Label):
+                    texts.append(str(child.cget("text")))
+                walk(child)
+
+        walk(window.text)
+        return texts
+
+    def _buttons(self, window, caption: str) -> list:
+        from tkinter import ttk
+
+        found = []
+
+        def walk(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, ttk.Button) and str(child.cget("text")) == caption:
+                    found.append(child)
+                walk(child)
+
+        walk(window.text)
+        return found
+
+    def test_permission_intro_once_and_read_only_preset(self) -> None:
+        import json
+
+        from mkga.ai import accounts
+        from mkga_agent import account_ui
+
+        window = self._acp_window("permission")
+        self._send("запиши файл")
+        self.assertTrue(self._pump(10, lambda: window.acp._cards), "нет карточки разрешения")
+        intro = [t for t in self._card_texts(window) if t.startswith("Агент спрашивает перед каждым")]
+        self.assertEqual(len(intro), 1, "нет пояснения над первой карточкой")
+        self.assertIn("Запись файлов MKGA всё равно подтверждает", intro[0])
+        # набор «чтение КОМПАС всегда»: правила в .claude/settings.local.json рабочей папки, через сессию
+        preset = self._buttons(window, account_ui.READ_ONLY_LABEL)
+        self.assertEqual(len(preset), 1)
+        preset[0].invoke()
+        path = account_ui.permissions_file(window._acp_spec)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(data["permissions"]["allow"], accounts.read_only_rules())
+        self.assertTrue(any("Разрешить ИИ-агенту чтение" in info.title for info in window.ctx.store().sessions()))
+        window.acp._cards[0].buttons[0].invoke()
+        self.assertTrue(self._pump(10, lambda: not window._running), "ход агента не завершился")
+        # второй вопрос в том же разговоре: пояснения второй раз нет
+        self._send("ещё запиши")
+        self.assertTrue(self._pump(10, lambda: len(window.acp._cards) >= 1 and not window.acp._cards[-1].done),
+                        "нет второй карточки")
+        intro = [t for t in self._card_texts(window) if t.startswith("Агент спрашивает перед каждым")]
+        self.assertEqual(len(intro), 1)
+        window.acp._cards[-1].buttons[-1].invoke()
+        self.assertTrue(self._pump(10, lambda: not window._running))
+
+    def test_reset_permissions_and_undo(self) -> None:
+        import json
+
+        from mkga_agent import account_ui
+
+        window = self._acp_window("basic")
+        path = account_ui.permissions_file(window._acp_spec)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        original = json.dumps({"permissions": {"allow": ["mcp__mkga__kompas_status", "Bash(dir)"]}, "model": "x"})
+        path.write_text(original, encoding="utf-8")
+        asked = []
+        result = account_ui.reset_permissions(window, confirm=lambda text: asked.append(text) or True)
+        self.assertEqual(result, "Разрешения агента сброшены")
+        self.assertIn("Claude Code: 2", asked[0])
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"model": "x"})
+        self.assertIsNone(window.acp._session)                 # агент перечитает правила при следующем сообщении
+        undo = self._buttons(window, "Вернуть как было")
+        self.assertEqual(len(undo), 1)
+        undo[0].invoke()
+        self.assertEqual(path.read_text(encoding="utf-8"), original)
+        # отказ человека: ничего не меняется
+        self.assertEqual(account_ui.reset_permissions(window, confirm=lambda text: False), "")
+        self.assertEqual(path.read_text(encoding="utf-8"), original)
+        # нечего сбрасывать
+        path.unlink()
+        self.assertIn("нет", account_ui.reset_permissions(window, confirm=lambda text: True))
+
+    def test_connect_subscription_page_explains_permissions(self) -> None:
+        from unittest import mock
+
+        from mkga_agent import account_ui
+        from mkga_agent.connect_ui import ConnectDialog
+
+        patcher = mock.patch.dict("os.environ", {"MKGA_HOME": str(self.base / "home")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        window = self._make([Reply(text="x")])
+        dialog = ConnectDialog(window, "claude-code", which=lambda name: None)
+        try:
+            window.root.update()
+            self.assertEqual(str(dialog.permission_note.cget("text")), account_ui.PERMISSION_NOTE)
+            self.assertIsNotNone(dialog.read_only_btn)
+            dialog.allow_read_only(confirm=lambda text: "Создание и запись" in text)
+            self.assertIn("разрешено всегда", str(dialog.message.cget("text")))
+            path = account_ui.permissions_file(dialog.spec)
+            self.assertTrue(path.is_file())
+            dialog.show_subscription("codex")                    # у Codex файла правил MKGA не знает: кнопки нет
+            window.root.update()
+            self.assertIsNone(dialog.read_only_btn)
+        finally:
+            dialog.close()
+            window.root.update()
+
+    # ------------------------------------------------------------------ A15: отключить, удалить ключ, выйти
+
+    def test_disconnect_provider_removes_key_and_model(self) -> None:
+        import json
+        from unittest import mock
+
+        from mkga_agent.connect_ui import ConnectDialog
+
+        patcher = mock.patch.dict("os.environ", {"MKGA_HOME": str(self.base / "home")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        window = self._make([Reply(text="ответ")])
+        self._send("привет")
+        self.assertTrue(self._pump(6, lambda: not window._running))
+        conversations = len(self.history.list())
+        self.assertIn("Тест · m1", window.model_box.cget("values"))
+        dialog = ConnectDialog(window, which=lambda name: None)
+        try:
+            window.root.update()
+            self.assertIn(("provider", "Тест"), dialog.disconnect_btns)
+            dialog.disconnect_btns[("provider", "Тест")].invoke()
+            window.root.update()
+            self.assertEqual(str(dialog.action_btns["remove"].cget("text")), "Удалить ключ")
+            dialog.action_btns["remove"].invoke()
+            window.root.update()
+            self.assertIsNone(self.keys.get("Тест"))
+            self.assertIsNone(window.config.get("Тест"))
+            saved = json.loads((self.base / "providers.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["providers"], [])
+            self.assertNotIn("Тест · m1", window.model_box.cget("values"))
+            self.assertEqual(len(self.history.list()), conversations)          # диалоги остались
+            self.assertIn("ключ удалён", str(dialog.message.cget("text")))
+            self.assertTrue(any("Удалить подключение ИИ" in info.title for info in window.ctx.store().sessions()))
+        finally:
+            dialog.close()
+            window.root.update()
+
+    def test_disconnect_subscription_logout_closes_conversation(self) -> None:
+        import functools
+
+        from mkga.ai import acp
+        from mkga_agent.connect_ui import ConnectDialog
+
+        window = self._acp_window("basic")
+        self._send("Как дела")
+        self.assertTrue(self._pump(10, lambda: not window._running))
+        first = window.acp._session
+        self.assertTrue(first is not None and first.alive)
+        npm = self._npm_layout()
+        tools = {"node": sys.executable, "claude-agent-acp": str(npm / "claude-agent-acp.cmd")}
+        fake = Path(__file__).resolve().parent / "fake_acp_agent.py"
+        dialog = ConnectDialog(window, which=tools.get,
+                               session_factory=functools.partial(acp.AcpSession,
+                                                                 command=[sys.executable, str(fake), "logout"]))
+        try:
+            window.root.update()
+            self.assertIn(("acp", "claude-code"), dialog.disconnect_btns)
+            dialog.show_disconnect("acp", "claude-code")
+            window.root.update()
+            self.assertEqual(set(dialog.action_btns), {"logout", "forget", "copy"})
+            dialog.action_btns["copy"].invoke()
+            self.assertEqual(window.root.clipboard_get(), "npm uninstall -g @agentclientprotocol/claude-agent-acp")
+            dialog.logout()
+            self.assertTrue(self._pump(10, lambda: getattr(dialog, "logout_result", None) is not None))
+            self.assertEqual(dialog.logout_result.status, "done", dialog.logout_result.text)
+            self.assertIsNone(window.acp._session)              # разговор с агентом закрыт
+            self.assertFalse(first.alive)
+            self.assertTrue(self._buttons(window, "Подключить ИИ"), "окно не предлагает «Подключить ИИ»")
+        finally:
+            dialog.close()
+            window.root.update()
+
+    def test_forget_agent_hides_it_until_connected_again(self) -> None:
+        from unittest import mock
+
+        from mkga.ai import acp
+        from mkga_agent.connect_ui import ConnectDialog, connected_items
+
+        window = self._acp_window("basic")
+        spec = acp.agent_spec("claude-code")
+        with mock.patch.object(acp, "resolve_command", lambda s, **kw: ["agent"]):
+            dialog = ConnectDialog(window, which=lambda name: None)
+            try:
+                window.root.update()
+                dialog.show_disconnect("acp", "claude-code")
+                dialog.action_btns["forget"].invoke()
+                window.root.update()
+                self.assertIsNone(window._acp_spec)
+                self.assertNotIn("Claude Code · подписка", window.model_box.cget("values"))
+                self.assertIn("Codex · подписка", window.model_box.cget("values"))
+                self.assertNotIn("claude-code", [i for _k, i, _l in connected_items(window, lambda n: None)])
+            finally:
+                dialog.close()
+                window.root.update()
+            window.select_acp(spec)                               # снова через «Подключить ИИ»
+            window._refresh_models()
+            self.assertIn("Claude Code · подписка", window.model_box.cget("values"))
+
     @staticmethod
     def config_get(window, name):
         return window.config.get(name)
@@ -477,6 +688,94 @@ class AgentWindowTests(unittest.TestCase):
         self.assertNotIn(KEY, (self.base / "providers.json").read_text(encoding="utf-8"))
         for path in (self.base / "conversations").glob("*.json"):
             self.assertNotIn(KEY, path.read_text(encoding="utf-8"))
+
+    # ------------------------------------------------------------------ вложения (A17)
+
+    def _png_file(self, name: str = "чертёж.png") -> Path:
+        from mkga.ai.attachments import encode_png
+
+        path = self.base / name
+        path.write_bytes(encode_png(4, 3, (b"\x00" + b"\x10\x20\x30" * 4) * 3))
+        return path
+
+    def test_attach_and_send_image_to_model(self) -> None:
+        window = self._make([Reply(text="Вижу чертёж")])
+        asked = []
+        window._confirm_attachments = lambda lines: asked.append(lines) or True
+        path = self._png_file()
+        original = path.read_bytes()
+        self.assertEqual(window.attachments.add_paths([path]), 1)
+        window.root.update()
+        self.assertEqual(len(window.attachments.tiles), 1)
+        self.assertTrue(window.attachments.frame.winfo_ismapped())
+        self.assertEqual(str(window.send_btn.cget("state")), "normal")       # можно отправить без текста
+        self._send("построй по чертежу")
+        self.assertTrue(self._pump(6, lambda: not window._running), "агент не завершился")
+        self.assertEqual(len(asked), 1)                     # модель m1 неизвестна: человек предупреждён
+        self.assertIn("Неизвестно", asked[0][0])
+        client = window.client_factory("Тест", None)
+        sent = client.calls[0][-1]["content"]
+        self.assertIn("image", [b["type"] for b in sent])
+        self.assertEqual(window.attachments.items, [])
+        self.assertFalse(window.attachments.frame.winfo_ismapped())
+        transcript = window.text.get("1.0", "end")
+        self.assertIn("Вложение: чертёж.png", transcript)
+        saved = self.history.load(self.history.list()[0].id)
+        block = [b for b in saved.messages[0]["content"] if b.get("type") == "attachment"][0]
+        copy = self.history.attachment_path(block["file"])
+        self.assertTrue(copy.is_file())
+        self.assertEqual(copy.parent.parent, self.base / "conversations")
+        self.assertEqual(path.read_bytes(), original)       # файл человека только прочитан
+        window.new_conversation()
+        window.open_conversation(saved.id)
+        self.assertIn("Вложение: чертёж.png", window.text.get("1.0", "end"))
+
+    def test_attach_cross_removes_and_bad_file_explained(self) -> None:
+        window = self._make([Reply(text="x")])
+        window.attachments.add_paths([self._png_file("a.png"), self._png_file("b.png")])
+        window.root.update()
+        window.attachments.tiles[0].close_button.invoke()
+        window.root.update()
+        self.assertEqual([a.name for a in window.attachments.items], ["b.png"])
+        kompas = self.base / "деталь.m3d"
+        kompas.write_bytes(b"\x00\x01kompas")
+        self.assertEqual(window.attachments.add_paths([kompas]), 0)
+        self.assertIn("файл КОМПАС", window.text.get("1.0", "end"))
+
+    def test_text_only_model_warns_before_sending(self) -> None:
+        self.config.providers[0].model = "deepseek-chat"
+        self.config.providers[0].models = ["deepseek-chat"]
+        window = self._make([Reply(text="x")])
+        asked = []
+        window._confirm_attachments = lambda lines: asked.append(lines) or False
+        window.attachments.add_paths([self._png_file()])
+        self._send("смотри")
+        window.root.update()
+        self.assertEqual(len(asked), 1)
+        self.assertIn("не принимает картинки", asked[0][0])
+        self.assertFalse(window._running)
+        self.assertEqual(window.client_factory("Тест", None).calls, [])
+        self.assertEqual(len(window.attachments.items), 1)          # отмена: вложения остались
+        self.assertEqual(self.history.list(), [])
+
+    def test_ctrl_v_without_windows_pastes_text(self) -> None:
+        from types import SimpleNamespace
+
+        window = self._make([Reply(text="x")])
+        event = SimpleNamespace(keysym="v", keycode=55)
+        if sys.platform != "win32":
+            self.assertIsNone(window.attachments.on_ctrl_key(event))
+            self.assertFalse(window.attachments.paste())
+            self.assertFalse(window.attachments.enable_drop())
+
+    def test_acp_agent_gets_image_block(self) -> None:
+        window = self._acp_window("media")
+        window.attachments.add_paths([self._png_file()])
+        self._send("построй")
+        self.assertTrue(self._pump(10, lambda: not window._running), "ход не завершился")
+        transcript = window.text.get("1.0", "end")
+        self.assertIn("блоки: text,image", transcript)
+        self.assertIn("Вложение: чертёж.png", transcript)
 
 
 if __name__ == "__main__":  # pragma: no cover
