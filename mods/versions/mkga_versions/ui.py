@@ -9,6 +9,9 @@
 учётные записи). Страница «Запросы на слияние»: список, создать, открыть в браузере, слить. Окна мастера, конфликтов и
 входа в `remote_ui.py`.
 
+Ссылки сборок (A13, `mkga/vcs/refs.py`): кнопка «Проверить ссылки» и предупреждение перед «Зафиксировать» и «Отправить»
+со списком «сборка → файл → где лежит» (предупреждение, а не запрет; файлы не меняются).
+
 Правила (`docs/AI_AND_VERSIONS.md`, п. 5; `docs/PRINCIPLES.md`):
 
 - окно не меняет файлы без явного нажатия («Зафиксировать», «Вернуть этот файл», «Создать репозиторий», «Получить»,
@@ -40,7 +43,7 @@ from mkga.core.kompas import KompasError
 from mkga.runner import ModContext
 from mkga.ui.base import WindowBase
 from mkga.ui.theme import LIGHT, Palette
-from mkga.vcs import view
+from mkga.vcs import refs, view
 from mkga.vcs.credentials import CredentialError, default_store
 from mkga.vcs.git import Cancelled, VcsError, ensure_git, find_git
 from mkga.vcs.locks import Locks, foreign_text, lock_key
@@ -77,6 +80,7 @@ class VersionsWindow(WindowBase):
         self.requests: list = []
         self.lock_list: list = []                    # A12: занятые файлы по последней проверке сервера
         self.page_name = "changes"
+        self.last_refs = None                        # итог последней «Проверить ссылки» (A13)
         super().__init__(ctx, self._title_text(), size=(1180, 720), min_size=(940, 560), palette=palette)
         self.state = "loading"                       # loading | nofolder | nogit | norepo | ready | error
         self.items: dict[str, view.FileItem] = {}    # iid дерева -> файл
@@ -96,7 +100,8 @@ class VersionsWindow(WindowBase):
                               ("reload", self.refresh), ("sync", self._on_sync), ("reload_sync", self._reload_sync),
                               ("conflicts", self.open_conflicts), ("conflict_items", self._on_conflict_items),
                               ("requests", self._on_requests), ("requests_reload", self.load_requests),
-                              ("locks", self._on_locks)):
+                              ("locks", self._on_locks),
+                              ("refs", self._on_refs)):
             self.register(kind, handler)
         self._build()
         if self.folder is not None and not folder_label:
@@ -215,6 +220,8 @@ class VersionsWindow(WindowBase):
         bar.grid(row=1, column=0, sticky="ew")
         bar.columnconfigure(0, weight=1)
         ttk.Label(bar, text="Сообщение фиксации", style="Small.Muted.TLabel").grid(row=0, column=0, sticky="w")
+        self.refs_btn = ttk.Button(bar, text="Проверить ссылки", style="Ghost.TButton", command=self.check_refs)
+        self.refs_btn.grid(row=0, column=1, sticky="e", pady=(0, t.pad_small))
         self.message_var = tk.StringVar()
         self.message_entry = ttk.Entry(bar, textvariable=self.message_var)
         self.message_entry.grid(row=1, column=0, sticky="ew")
@@ -222,7 +229,7 @@ class VersionsWindow(WindowBase):
         self.commit_btn = ttk.Button(bar, text=self.label("Зафиксировать", "check"), style="Primary.TButton",
                                      command=self.commit)
         self.commit_btn.grid(row=1, column=1, padx=(t.pad_small, 0))
-        self._buttons.append(self.commit_btn)
+        self._buttons += [self.commit_btn, self.refs_btn]
         return left
 
     def _build_right(self, parent: tk.Misc) -> ttk.Frame:
@@ -866,6 +873,7 @@ class VersionsWindow(WindowBase):
         ready = self.state == "ready"
         has_changes = bool(self.status) if ready else False
         self._enable(self.commit_btn, ready and has_changes and not busy)
+        self._enable(self.refs_btn, self.folder is not None and self.state in ("ready", "norepo") and not busy)
         self.message_entry.state(["!disabled"] if ready else ["disabled"])
         ref = view.restore_ref(self.selected) if self.selected else None
         self._enable(self.restore_btn, ready and ref is not None and not busy)
@@ -909,6 +917,9 @@ class VersionsWindow(WindowBase):
             return
 
         def work(ctx: ModContext) -> None:
+            if not self.refs_ok(ctx, "Всё равно зафиксировать?"):
+                ctx.log("Фиксация отменена: сначала разберитесь со ссылками сборок.", tag="muted")
+                return
             kompas = self._kompas_or_none(ctx)
             skipped: list[str] = []
             parts = [p for p in self.status.new + self.status.modified if p.lower().endswith(".m3d")]
@@ -935,6 +946,54 @@ class VersionsWindow(WindowBase):
             self.post("committed")
 
         self._run(self._guard(work), "Фиксация")
+
+    # --- ссылки сборок (A13) ---------------------------------------------------------------------------
+    def refs_report(self, ctx: ModContext) -> "refs.RefReport | None":
+        """Рабочий поток: проверка ссылок сборок проекта (только чтение). Ошибка проверки не мешает действию."""
+        if self.folder is None:
+            return None
+        try:
+            return refs.check_project(self.folder, self._git)
+        except (VcsError, OSError) as e:
+            ctx.log(f"Ссылки сборок не проверены: {e}", tag="muted")
+            return None
+
+    def refs_ok(self, ctx: ModContext, question: str) -> bool:
+        """Предупреждение (не запрет) перед действием: находки показываются, человек решает."""
+        report = self.refs_report(ctx)
+        if not report:
+            return True
+        for line in report.lines():
+            ctx.log(line, tag="muted")
+        return self.ask(report.warning(), question)
+
+    def check_refs(self) -> None:
+        """«Проверить ссылки»: детали сборок вне проекта, вне версий и отсутствующие. Файлы не меняются."""
+        if self.folder is None or self._busy:
+            return
+
+        def work(ctx: ModContext) -> None:
+            report = refs.check_project(self.folder, self._git)
+            for line in report.lines():
+                ctx.log(line, tag="error" if report and line.startswith("  ") else "muted")
+            if not report:
+                ctx.log("Ссылки сборок в порядке.", tag="ok")
+            self.post("refs", report)
+
+        self._run(self._guard_refs(work), "Проверка ссылок сборок")
+
+    def _guard_refs(self, fn):
+        def run(ctx: ModContext) -> None:
+            try:
+                fn(ctx)
+            except VcsError as e:
+                self.log(f"Ссылки не проверены: {e}", tag="error")
+        return run
+
+    def _on_refs(self, report) -> None:
+        self.last_refs = report
+        if report:
+            messagebox.showwarning("Ссылки сборок", report.warning(limit=20), parent=self.root)
 
     def _on_committed(self) -> None:
         self.message_var.set("")
@@ -1286,7 +1345,10 @@ class VersionsWindow(WindowBase):
     def push_work(self, ctx: ModContext, sync: Sync) -> bool:
         """Рабочий поток: предупреждения о размере (вопрос), затем отправка. False: человек отказался."""
         warnings = sync.push_warnings()
-        if warnings and not self.ask("\n".join(warnings), "Всё равно отправить?"):
+        report = self.refs_report(ctx)
+        if report:
+            warnings.append(report.warning())
+        if warnings and not self.ask("\n\n".join(warnings), "Всё равно отправить?"):
             ctx.log("Отправка отменена.", tag="muted")
             return False
         locks = Locks(sync)
