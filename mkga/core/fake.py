@@ -870,6 +870,9 @@ class FakePlacement3D:
     """IPlacement3D: начало и оси локальной системы координат компонента (копия; применяет UpdatePlacement)."""
 
     _AXIS_INDEX = {C.o3d_axisOX: 0, C.o3d_axisOY: 1, C.o3d_axisOZ: 2}
+    #: Для тестов: "z_as_y" изображает то, что видели на живом v25 (06.12.2026) после SetVector X, Y, Z при
+    #: повороте вокруг OX: ось Z читалась (0, 0, -1). Модель: SetVector(OZ) пишет в Y, Z = X × Y.
+    quirk: str | None = None
 
     def __init__(self, origin=(0.0, 0.0, 0.0), axes=((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))):
         self.origin = [float(v) for v in origin]
@@ -883,7 +886,13 @@ class FakePlacement3D:
         return True
 
     def SetVector(self, axis: int, x: float, y: float, z: float) -> bool:
-        self.axes[self._AXIS_INDEX[axis]] = [float(x), float(y), float(z)]
+        index = self._AXIS_INDEX[axis]
+        if self.quirk == "z_as_y" and index == 2:
+            index = 1
+        self.axes[index] = [float(x), float(y), float(z)]
+        if self.quirk == "z_as_y":
+            (a1, a2, a3), (b1, b2, b3) = self.axes[0], self.axes[1]
+            self.axes[2] = [a2 * b3 - a3 * b2, a3 * b1 - a1 * b3, a1 * b2 - a2 * b1]
         return True
 
     def _call_with_outs_(self, name: str, *args):
@@ -921,7 +930,7 @@ class FakeComponent7:
         if self._pending is not None:
             self.placement = self._pending.copy()
         self.placement_updates += 1
-        return True
+        return False          # как живой v25 (06.12.2026): всегда False, хотя положение применяется
 
     def DefaultObject(self, object_type: int):
         return ("component-object", self.Name, int(object_type))
@@ -929,6 +938,23 @@ class FakeComponent7:
     @property
     def Mass(self) -> float:
         return float(self.source.Mass) if self.source is not None else 0.0
+
+    @property
+    def Parts(self):
+        """У вставленной подсборки: её компоненты (как IPart7 подсборки)."""
+        parts = getattr(self.source, "Parts", None)
+        if parts is None:
+            raise AttributeError("Parts")
+        return parts
+
+    def _iface_(self, iface: str, kind: str, member: str, args: tuple):
+        # Тела вставки в её собственной системе координат (на живом КОМПАС НЕ проверено); у подсборки тел нет.
+        if (iface, member) == ("IFeature7", "ResultBodies"):
+            if self.source is None or isinstance(self.source, FakeAssembly7):
+                raise NotImplementedError("фейк: у вставки подсборки нет ResultBodies")
+            box = self.source.bbox_mm
+            return None if box is None else FakeBody(box)
+        raise NotImplementedError(f"фейк: {iface}.{member}")
 
     def bbox(self) -> tuple[float, ...] | None:
         box = self.source.bbox_mm if self.source is not None else None
@@ -995,7 +1021,7 @@ class FakeAssembly7:
     """IPart7 верхнего уровня сборки: компоненты, сопряжения, масса (сумма) и габарит (объединение компонентов)."""
 
     fake_bbox_mm: tuple[float, ...] | None = None   # задать габарит сборки вручную
-    bounds_supported = True       # False: ResultBodies у сборки не читается (как может оказаться на КОМПАС)
+    bounds_supported = False      # как живой v25 (06.12.2026): у сборки нет ResultBodies («у детали нет тел»)
 
     def __init__(self, doc: "FakeDocument | None" = None):
         self.doc = doc

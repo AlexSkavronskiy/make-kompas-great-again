@@ -863,16 +863,56 @@ def _insert_components(top, data: dict, parts: Mapping[str, PartInfo]) -> list[_
     return inserted
 
 
-def _place(raw, position: Sequence[float], matrix: Matrix, where: str) -> None:
-    """Положение компонента: начало и оси локальной системы координат, затем UpdatePlacement (НЕ проверено)."""
-    with com_errors(f"{where}: положение"):
-        placement = raw.Placement
-        ok = placement.SetOrigin(*(float(v) for v in position))
-        for axis_code, index in ((C.o3d_axisOX, 0), (C.o3d_axisOY, 1), (C.o3d_axisOZ, 2)):
-            ok = placement.SetVector(axis_code, *_column(matrix, index)) and ok
-        applied = raw.UpdatePlacement(True)
-    if ok is False or applied is False:
-        raise AssemblyError(f"{where}: КОМПАС не принял положение")
+AXIS_TOL = 1e-6
+_AXIS_CODES = (C.o3d_axisOX, C.o3d_axisOY, C.o3d_axisOZ)
+#: Порядки `SetVector` (индексы осей X=0, Y=1, Z=2), которые пробует `_place`. На живом v25 (06.12.2026) после
+#: SetVector X, Y, Z при повороте вокруг OX на 90° ось Z читалась (0, 0, -1) вместо (0, -1, 0), поэтому оси
+#: проверяются чтением обратно (`GetVector`), а при расхождении пробуется следующий порядок.
+PLACEMENT_ORDERS: tuple[tuple[int, ...], ...] = ((0, 1, 2), (0, 1), (0, 2), (2, 0), (1, 2), (2, 1, 0))
+
+
+def _axes(raw) -> tuple[tuple[float, float, float], ...]:
+    """Оси X, Y, Z локальной системы компонента, прочитанные из КОМПАС (`IPlacement3D.GetVector`)."""
+    placement = raw.Placement
+    out = []
+    for code in _AXIS_CODES:
+        outs = com_iface.out_doubles(3)
+        with com_errors("чтение осей компонента"):
+            if not com_iface.invoke_with_outs(placement, "GetVector", code, *outs):
+                raise KompasError("КОМПАС не вернул ось системы координат компонента")
+        out.append(tuple(round(float(o.value), 9) for o in outs))
+    return tuple(out)  # type: ignore[return-value]
+
+
+def _axes_match(got, matrix: Matrix) -> bool:
+    return all(abs(got[i][r] - matrix[r][i]) <= AXIS_TOL for i in range(3) for r in range(3))
+
+
+def _place(raw, position: Sequence[float], matrix: Matrix, where: str) -> str:
+    """Положение компонента: начало и оси, затем UpdatePlacement; результат проверяется чтением обратно.
+
+    Живой v25 (06.12.2026): SetOrigin и SetVector возвращают True, UpdatePlacement(True) всегда False, хотя
+    положение применяется; поэтому результат UpdatePlacement не признак ошибки, а начало и оси читаются обратно.
+    Возвращает порядок осей, который подошёл (для журнала)."""
+    last = None
+    for order in (PLACEMENT_ORDERS if matrix != IDENTITY else ((),)):
+        with com_errors(f"{where}: положение"):
+            placement = raw.Placement
+            placement.SetOrigin(*(float(v) for v in position))
+            for index in order:
+                placement.SetVector(_AXIS_CODES[index], *_column(matrix, index))
+            raw.UpdatePlacement(True)
+        origin = _origin(raw)
+        if max(abs(a - b) for a, b in zip(origin, position)) > PLACEMENT_TOL_MM:
+            raise AssemblyError(f"{where}: КОМПАС не принял положение: начало {origin} вместо {tuple(position)}")
+        if not order:
+            return "начало"
+        last = _axes(raw)
+        if _axes_match(last, matrix):
+            return "оси " + "".join("XYZ"[i] for i in order)
+    want = tuple(_column(matrix, i) for i in range(3))
+    raise AssemblyError(f"{where}: КОМПАС не принял поворот: оси {last} вместо {want} "
+                        "(ни один порядок SetVector не подошёл; запустите tools/probe_assembly_api.py placement)")
 
 
 def _mate_constant(kompas, name: str) -> int:
@@ -972,9 +1012,8 @@ def _verify(top, data: dict, parts: Mapping[str, PartInfo], inserted: list[_Inse
     bbox: tuple | None
     try:
         bbox = tuple(inspect3d.read_bounds(top))
-    except Exception as e:     # noqa: BLE001 - габарит сборки на КОМПАС не проверен: без него сверяем остальное
-        bbox = None
-        warnings.append(f"габарит сборки не прочитан ({e}): сверены состав, положения и масса")
+    except Exception:     # noqa: BLE001 - у сборки v25 нет ResultBodies («у детали нет тел»), живьём 06.12.2026
+        bbox = _placed_bounds(inserted, parts, warnings)
     if bbox is not None and expected_bbox is not None:
         if _all_right(data):
             diff = max(abs(a - b) for a, b in zip(bbox, expected_bbox))
@@ -1004,6 +1043,52 @@ def _verify(top, data: dict, parts: Mapping[str, PartInfo], inserted: list[_Inse
                                     f"на {diff:.4g} мм (допуск {expect['bbox_tol_mm']:g})")
         checks.append("ожидание рецепта (expect)")
     return mass, expected_mass, bbox, expected_bbox
+
+
+def _placed_bounds(inserted: list[_Inserted], parts: Mapping[str, PartInfo], warnings: list[str]):
+    """Габарит сборки по габаритам деталей (прочитаны КОМПАС из файлов деталей) и положениям компонентов,
+    прочитанным обратно из КОМПАС (начало и оси). У сборки v25 `ResultBodies` нет, поэтому так."""
+    boxes = []
+    try:
+        for item in inserted:
+            box = parts[item.part].bbox_mm
+            if not box:
+                raise KompasError(f"у детали {item.part} габарит не прочитан")
+            boxes.append(transform_bbox(box, _origin(item.raw), _component_matrix(item.raw)))
+    except Exception as e:     # noqa: BLE001 - без габарита сверяем остальное
+        warnings.append(f"габарит сборки не прочитан ({e}): сверены состав, положения и масса")
+        return None
+    return _union(boxes)
+
+
+def _component_matrix(raw) -> Matrix:
+    axes = _axes(raw)
+    return tuple(tuple(axes[c][r] for c in range(3)) for r in range(3))  # type: ignore[return-value]
+
+
+def assembly_bounds(top, depth: int = 0) -> tuple[float, ...]:
+    """Габарит сборки (x1, y1, z1, x2, y2, z2) в мм.
+
+    Сначала `ResultBodies` самой сборки (на v25 у сборки тел нет: «у детали нет тел», 06.12.2026), иначе
+    объединение габаритов компонентов: тела компонента (`IFeature7.ResultBodies` вставки, в его системе координат)
+    или, у подсборки, её компоненты рекурсивно; затем перенос по началу и осям компонента, прочитанным из КОМПАС.
+    Чтение тел вставки и система координат их габарита на живом КОМПАС НЕ проверены."""
+    try:
+        return tuple(inspect3d.read_bounds(top))
+    except Exception:     # noqa: BLE001 - у сборки нет своих тел: собираем по компонентам
+        if depth > 8:
+            raise
+    boxes = []
+    with com_errors("чтение состава сборки"):
+        parts = top.Parts
+        items = [parts.Part(i) for i in range(int(parts.Count))]
+    for raw in items:
+        local = assembly_bounds(raw, depth + 1)
+        boxes.append(transform_bbox(local, _origin(raw), _component_matrix(raw)))
+    box = _union(boxes)
+    if box is None:
+        raise KompasError("в сборке нет компонентов с телами: габарит не прочитать")
+    return box
 
 
 def _all_right(data: dict) -> bool:
@@ -1073,7 +1158,7 @@ def _read_assembly(kompas, src: Path, doc) -> dict:
         mass = float(top.Mass)
     bbox = None
     with contextlib.suppress(Exception):
-        bbox = list(inspect3d.read_bounds(top))
+        bbox = list(assembly_bounds(top))
     mates = None
     with contextlib.suppress(Exception):
         mates = int(top.MateConstraints.Count)

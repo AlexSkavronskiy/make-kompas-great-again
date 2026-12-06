@@ -168,10 +168,22 @@ def probe_placement(kompas, folder: Path):
         for axis, index in ((C.o3d_axisOX, 0), (C.o3d_axisOY, 1), (C.o3d_axisOZ, 2)):
             print("SetVector", axis, ":", placement.SetVector(axis, *(matrix[r][index] for r in range(3))))
         print("начало ДО UpdatePlacement (новый объект Placement):", origin_of(comp))
-        print("UpdatePlacement:", comp.UpdatePlacement(True))
+        print("UpdatePlacement:", comp.UpdatePlacement(True), "(на v25 06.12.2026 всегда False)")
         got = origin_of(comp)
         print("начало после:", got, "ожидается (10, 20, 30)")
-        print("ось X:", vector_of(comp, C.o3d_axisOX), "ось Z:", vector_of(comp, C.o3d_axisOZ), "ожидается Z (0, -1, 0)")
+        want = [tuple(matrix[r][i] for r in range(3)) for i in range(3)]
+        print("оси X, Y, Z:", [vector_of(comp, a) for a in (C.o3d_axisOX, C.o3d_axisOY, C.o3d_axisOZ)],
+              "ожидается", want)
+        # Какой порядок SetVector даёт нужные оси (исполнитель пробует их так же: assembly.PLACEMENT_ORDERS)
+        for order in assembly.PLACEMENT_ORDERS:
+            p = comp.Placement
+            p.SetOrigin(10.0, 20.0, 30.0)
+            for index in order:
+                p.SetVector((C.o3d_axisOX, C.o3d_axisOY, C.o3d_axisOZ)[index], *(matrix[r][index] for r in range(3)))
+            comp.UpdatePlacement(True)
+            axes = [vector_of(comp, a) for a in (C.o3d_axisOX, C.o3d_axisOY, C.o3d_axisOZ)]
+            ok = all(abs(axes[i][r] - want[i][r]) < 1e-6 for i in range(3) for r in range(3))
+            print("  порядок", "".join("XYZ"[i] for i in order), "->", axes, "ОК" if ok else "не то")
         with contextlib.suppress(Exception):
             print("RebuildModel:", top.RebuildModel(True))
         top.Update()
@@ -182,6 +194,15 @@ def probe_placement(kompas, folder: Path):
             print("Габарит сборки read_bounds:", read_bounds(top), "расчёт:", expected)
         except Exception as e:     # noqa: BLE001
             print("Габарит сборки через ResultBodies НЕ читается:", e, "расчёт:", expected)
+        for i in range(int(top.Parts.Count)):
+            try:
+                print(f"  тела вставки {i} (ResultBodies, своя система?):", read_bounds(top.Parts.Part(i)))
+            except Exception as e:     # noqa: BLE001
+                print(f"  тела вставки {i} НЕ читаются:", e)
+        try:
+            print("Габарит по компонентам (assembly_bounds):", assembly.assembly_bounds(top), "расчёт:", expected)
+        except Exception as e:     # noqa: BLE001
+            print("Габарит по компонентам НЕ получен:", e)
         print("Fixed = True:")
         comp.Fixed = True
         print("  Fixed теперь:", comp.Fixed)
@@ -287,7 +308,8 @@ def main(argv: list[str]) -> int:
             kompas = connect()
             print("КОМПАС", ".".join(map(str, kompas.version)))
             before = kompas.app7.Documents.Count
-            with tempfile.TemporaryDirectory(prefix="mkga-probe-asm-") as tmp:
+            # ignore_cleanup_errors: КОМПАС может ещё держать файлы сборки (на v25 PermissionError при выходе)
+            with tempfile.TemporaryDirectory(prefix="mkga-probe-asm-", ignore_cleanup_errors=True) as tmp:
                 folder = Path(tmp)
                 for name, func in (("insert", probe_insert), ("placement", probe_placement), ("mates", probe_mates),
                                    ("subassembly", probe_subassembly), ("save", probe_save),

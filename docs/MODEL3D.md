@@ -147,12 +147,12 @@ with Part.new(kompas) as part:                      # новый скрытый 
 | Новая сборка | `Documents.Add(ksDocumentAssembly, False)` | да, v24 и v25 (`tests/test_live_components.py`) |
 | Вставка компонента | `TopPart.Parts.AddFromFile(путь, True, False)` | да, v24 и v25 (там же) |
 | Состав открытой сборки | `Parts.Count`, `Parts.Part(i).FileName` | да, v25 (`mkga/core/api5.py`) |
-| Положение | `IPart7.Placement` → `IPlacement3D.SetOrigin(x, y, z)`, `SetVector(o3d_axisOX/OY/OZ, x, y, z)`, затем `IPart7.UpdatePlacement(True)`; чтение `GetOrigin`, `GetVector` | **нет** |
+| Положение | `IPart7.Placement` → `IPlacement3D.SetOrigin(x, y, z)`, `SetVector(o3d_axisOX/OY/OZ, x, y, z)`, затем `IPart7.UpdatePlacement(True)`; чтение `GetOrigin`, `GetVector` | частично, v25 06.12.2026: `SetOrigin`/`SetVector` дают True, `UpdatePlacement` **всегда False**, хотя положение применяется (начало читается верно). Поворот вокруг OX на 90° после SetVector X, Y, Z дал ось Z (0, 0, -1) вместо (0, -1, 0): исполнитель теперь читает оси обратно и пробует другие порядки `SetVector` (`PLACEMENT_ORDERS`), какой подходит, печатает проба `placement` |
 | Фиксация | `IPart7.Fixed` | **нет** |
-| Сопряжения | `IPart7.MateConstraints.Add(MateConstraintType)`, `BaseObject1`, `BaseObject2`, `ParamValue`, `Update()`; объекты: `DefaultObject` компонента или сборки | **нет**, значения `MateConstraintType` тоже |
-| Перестроение | `IPart7.RebuildModel(True)` | **нет** |
-| Масса и габарит сборки | `TopPart.Mass`; `IFeature7.ResultBodies` + `GetGabarit` | **нет** (если габарит не читается, сверяются состав, положения и масса, в результате предупреждение) |
-| Наименование, сохранение `.a3d`, картинка | как у детали (`IPropertyKeeper`, `SaveAs`, API5 растр) | **нет** для сборки |
+| Сопряжения | `IPart7.MateConstraints.Add(MateConstraintType)`, `BaseObject1`, `BaseObject2`, `ParamValue`, `Update()`; объекты: `DefaultObject` компонента или сборки | по пробе на v25 (06.12.2026) работают; в `VERIFIED_OPS` не внесены, пока не прошёл весь живой тест |
+| Перестроение | `IPart7.RebuildModel(True)` | по пробе на v25 возвращает True (06.12.2026) |
+| Масса и габарит сборки | `TopPart.Mass`; габарит: `IFeature7.ResultBodies` + `GetGabarit` | масса работает (v25, 06.12.2026). У сборки v25 `ResultBodies` **нет** («у детали нет тел»), поэтому габарит считается по компонентам: в исполнителе по габаритам деталей (прочитаны из их файлов) и положению каждого компонента, прочитанному обратно (`GetOrigin`, `GetVector`); в сводке сохранённой сборки (`assembly_bounds`) по телам вставок, у подсборки рекурсивно. Тела вставки и их система координат **не проверены** |
+| Наименование, сохранение `.a3d`, картинка | как у детали (`IPropertyKeeper`, `SaveAs`, API5 растр) | сохранение `.a3d` и подсборка по пробе работают (v25, 06.12.2026); наименование и картинка не проверены |
 
 **Правило безопасности.** Пока операция не проверена живьём, на настоящем КОМПАС исполнитель отказывает ДО
 построения чего-либо (`AssemblyNotVerified`, инструменты `assembly_*` отвечают «пока выключено»). Снять запрет можно
@@ -160,7 +160,8 @@ with Part.new(kompas) as part:                      # новый скрытый 
 На фейковом КОМПАС запрета нет: там проверяется логика (фейк не решает сопряжения и считает массу и габарит
 упрощённо). После живой проверки операция вносится в `assembly.VERIFIED_OPS` с версией и датой.
 
-**Живая проверка (не выполнена):** `python tools/probe_assembly_api.py all` (печатает значения `MateConstraintType`,
+**Живая проверка (06.12.2026, v25, первый прогон):** тест упал на «КОМПАС не принял положение» (из-за False от
+`UpdatePlacement`) и на габарите; оба исправлены, повторный прогон нужен. Команды: `python tools/probe_assembly_api.py all` (печатает значения `MateConstraintType`,
 описание интерфейсов, проверяет вставку, положение, фиксацию, сопряжения, подсборку, сохранение и исполнитель на
 образце) и `MKGA_LIVE_KOMPAS=1 python -m unittest tests.test_live_assembly -v` (сборка «плита + 4 винта DIN 912 +
 4 шайбы DIN 125 A» из [образца](recipes/assemblies/plate-screws.mkga.json), масса и габарит сверяются с расчётом).

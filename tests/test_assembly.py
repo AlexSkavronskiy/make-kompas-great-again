@@ -19,6 +19,7 @@ from unittest import mock
 
 from mkga.core import assembly
 from mkga.core.assembly import AssemblyError, AssemblyNotVerified, RecipeError
+from mkga.core.kompas import KompasError
 from mkga.core.fake import FakeAssembly7, make_fake_kompas
 from mkga.core.model3d import Part
 from mkga.core.safe_io import BackupStore
@@ -210,7 +211,7 @@ class ExecutorTests(unittest.TestCase):
         with mock.patch.object(fake.FakeComponent7, "UpdatePlacement", lambda self, redraw=True: True):
             with self.assertRaises(AssemblyError) as ctx:
                 self.build(small_recipe())
-        self.assertIn("не применил положение", str(ctx.exception))
+        self.assertIn("не принял положение", str(ctx.exception))
         self.assertEqual(list(self.folder.iterdir()), [])      # сессия откатилась, детали тоже убраны
         self.assertEqual(self.store.sessions()[0].status, "rolled_back")
 
@@ -222,9 +223,35 @@ class ExecutorTests(unittest.TestCase):
         self.assertIn("суммы масс", str(ctx.exception))
         self.assertEqual(list(self.folder.iterdir()), [])
 
+    def test_update_placement_false_is_not_an_error(self):
+        # Живой v25: UpdatePlacement всегда False, положение при этом применяется (06.12.2026)
+        result = self.build(small_recipe())
+        self.assertEqual(result.components, 3)
+
+    def test_rotation_is_checked_and_another_setvector_order_is_tried(self):
+        from mkga.core import fake
+        data = small_recipe()
+        data["components"][2]["rotate"] = [{"axis": "OX", "angle": 90}]
+        with mock.patch.object(fake.FakePlacement3D, "quirk", "z_as_y"):
+            result = self.build(data)
+        top = self.kompas.app7.saved[next(k for k in self.kompas.app7.saved if k.endswith(".a3d"))]
+        axes = top.Parts.items[2].placement.axes
+        self.assertEqual([[round(v, 9) + 0.0 for v in a] for a in axes], [[1, 0, 0], [0, 0, 1], [0, -1, 0]])
+        self.assertIsNotNone(result.bbox_mm)
+
+    def test_rotation_never_accepted_is_an_error(self):
+        from mkga.core import fake
+        data = small_recipe()
+        data["components"][2]["rotate"] = [{"axis": "OX", "angle": 90}]
+        with mock.patch.object(fake.FakePlacement3D, "SetVector", lambda self, axis, x, y, z: True):
+            with self.assertRaises(AssemblyError) as ctx:
+                self.build(data)
+        self.assertIn("не принял поворот", str(ctx.exception))
+
     def test_bbox_mismatch_and_expect(self):
         from mkga.core import fake
-        with mock.patch.object(fake.FakeAssembly7, "fake_bbox_mm", (0, 0, 0, 1, 1, 1)):
+        with mock.patch.object(fake.FakeAssembly7, "bounds_supported", True), \
+                mock.patch.object(fake.FakeAssembly7, "fake_bbox_mm", (0, 0, 0, 1, 1, 1)):
             with self.assertRaises(AssemblyError) as ctx:
                 self.build(small_recipe())
         self.assertIn("габарит сборки", str(ctx.exception))
@@ -239,7 +266,7 @@ class ExecutorTests(unittest.TestCase):
 
     def test_bbox_unreadable_is_a_warning(self):
         from mkga.core import fake
-        with mock.patch.object(fake.FakeAssembly7, "bounds_supported", False):
+        with mock.patch.object(assembly, "_component_matrix", side_effect=KompasError("нет GetVector")):
             result = self.build(small_recipe())
         self.assertIsNone(result.bbox_mm)
         self.assertTrue(any("габарит сборки не прочитан" in w for w in result.warnings))
