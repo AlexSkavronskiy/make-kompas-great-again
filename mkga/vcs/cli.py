@@ -6,7 +6,7 @@
     ...
     vcs_cli.register(sub)
 
-`register(subparsers)` добавляет команду `vcs` с подкомандами `init`, `status`, `commit`, `log`, `show`,
+`register(subparsers)` добавляет команду `vcs` с подкомандами `init`, `status`, `check` (A13), `commit`, `log`, `show`,
 `restore`, `diff`, `git-status` и (A11) `remote`, `push`, `pull`, `clone`, `branch`, `login`, `logout`, `accounts`,
 `credential` и ставит каждой `func(args) -> int` (код выхода 0/1); в `main()` достаточно вызвать `args.func(args)`.
 
@@ -108,6 +108,22 @@ def _cmd_commit(args) -> int:
     except VcsError as e:
         return _fail(str(e))
     print(f"Зафиксировано: {commit_id[:12]} {args.message.strip()}")
+    return 0
+
+
+def _cmd_check(args) -> int:
+    """`vcs check`: ссылки сборок (A13). Код 0: всё в проекте; 3: есть находки (предупреждение); 1: ошибка."""
+    from . import refs
+
+    try:
+        report = refs.check_project(args.folder)
+    except VcsError as e:
+        return _fail(str(e))
+    print(report.text())
+    if report:
+        print("Файлы не изменены. Скопируйте нужные детали в папку проекта и поправьте ссылку в КОМПАС, либо "
+              f"добавьте общую папку в «{refs.ALLOWED_KEY}» в {CONFIG_PATH}.")
+        return 3
     return 0
 
 
@@ -392,7 +408,7 @@ def _cmd_logout(args) -> int:
 
 def run(args) -> int:
     """Точка входа для `vcs` без подкоманды: подсказка и код 2."""
-    print("Укажите действие: vcs init | status | commit | log | show | restore | diff | git-status | remote | fetch | "
+    print("Укажите действие: vcs init | status | check | commit | log | show | restore | diff | git-status | remote | fetch | "
           "push | pull | clone | branch | login | accounts | logout | credential", file=sys.stderr)
     return 2
 
@@ -421,6 +437,11 @@ def register(subparsers) -> argparse.ArgumentParser:
     p.add_argument("message", help="сообщение фиксации")
     p.add_argument("folder", nargs="?", default=Path("."), type=Path, help="папка проекта (по умолчанию текущая)")
     p.set_defaults(func=_cmd_commit)
+
+    p = actions.add_parser("check", help="ссылки сборок: детали вне проекта, вне версий и отсутствующие "
+                                         "(только чтение; код 3, если есть находки)")
+    p.add_argument("folder", nargs="?", default=Path("."), type=Path, help="папка проекта (по умолчанию текущая)")
+    p.set_defaults(func=_cmd_check)
 
     p = actions.add_parser("log", help="история фиксаций")
     p.add_argument("folder", nargs="?", default=Path("."), type=Path, help="папка проекта (по умолчанию текущая)")

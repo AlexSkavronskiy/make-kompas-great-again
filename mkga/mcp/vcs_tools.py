@@ -7,6 +7,8 @@ docs/tasks/A07-versions-window-and-diff.md, шаги 3-4. Контракт ре�
 изменённых деталей `.m3d` статус сравнивает сохранённую в HEAD сводку (`.mkga/summaries/<путь>.json`)
 с текущей (`mkga.core.inspect3d.summarize`), если КОМПАС доступен; без КОМПАСа просто перечисляет
 файлы. Открытая пользователем деталь читается по сохранённой копии (`read_tools._readable`).
+`vcs_status` также показывает ссылки сборок (A13, `mkga.vcs.refs`): детали вне проекта, вне версий и
+отсутствующие; сборки читаются как ZIP без КОМПАСа, ничего не меняется.
 
 `vcs_commit` и `vcs_restore` пишут только после окна подтверждения человека (`env.confirm`, п. 6.3).
 Фиксация идёт `Repo.commit` (явные пути, сводки в тот же коммит), возврат файла только через сессию
@@ -25,6 +27,7 @@ from ..core import api5, inspect3d
 from ..core.kompas import KompasError
 from ..core.safe_io import SafeIOError
 from ..vcs.diff import diff_summaries, format_changes, render_versions
+from ..vcs import refs as vcs_refs
 from ..vcs.view import stored_summary
 from ..vcs.git import VcsError, find_git
 from ..vcs.repo import CONFIG_PATH, Repo
@@ -175,6 +178,7 @@ def vcs_status(env: ToolEnv, arguments: dict) -> ToolResult:
 
     lines = [f"Папка проекта: {repo.folder}",
              *_status_lines(status, summaries, skipped, kompas is not None)]
+    references = _references(repo, lines)
     return text_result("\n".join(lines), {
         "folder": str(repo.folder),
         "new": list(status.new),
@@ -183,7 +187,21 @@ def vcs_status(env: ToolEnv, arguments: dict) -> ToolResult:
         "kompas": kompas is not None,
         "summaries": summaries,
         "summaries_skipped": skipped,
+        "references": references,
     })
+
+
+def _references(repo: Repo, lines: list[str]) -> dict | None:
+    """Ссылки сборок (A13, только чтение): находки дописываются в текст; None, если проверка не удалась."""
+    try:
+        report = vcs_refs.check_project(repo.folder)
+    except (VcsError, OSError) as e:
+        lines.append(f"Ссылки сборок не проверены: {e}")
+        return None
+    if report.assemblies:
+        lines.append("Ссылки сборок (детали вне проекта, вне версий, отсутствующие):")
+        lines.extend(f"  {line}" for line in report.lines(limit=50))
+    return report.as_dict()
 
 
 def vcs_log(env: ToolEnv, arguments: dict) -> ToolResult:
@@ -397,8 +415,9 @@ TOOLS: list[Tool] = [
         description="Что изменилось в папке проекта: новые, изменённые и удалённые файлы (.m3d, .mkga.json "
                     "и другие по настройкам проекта), а для изменённых деталей .m3d — различия сводки с "
                     "зафиксированной версией (масса в г, объём в мм³, габарит в мм, свойства, переменные, "
-                    "дерево построения), если КОМПАС запущен. Ничего не пишет и не создаёт репозиторий: если "
-                    "папка не проект, вернёт команду `mkga vcs init`.",
+                    "дерево построения), если КОМПАС запущен. Также проверяет ссылки сборок .a3d без КОМПАСа: "
+                    "детали вне папки проекта, не попадающие в версии и отсутствующие (references). Ничего не "
+                    "пишет и не создаёт репозиторий: если папка не проект, вернёт команду `mkga vcs init`.",
         input_schema={"type": "object", "properties": {"folder": _FOLDER},
                       "required": ["folder"], "additionalProperties": False},
         handler=vcs_status,
