@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "name": "Пластина 50x20x4 с прямоугольным сквозным пазом 30x6",
+  "params": {
+    "L": 50,
+    "W": 20,
+    "T": 4,
+    "slot_l": 30,
+    "slot_w": 6
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "plate",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "rect": {
+            "x": "-L/2",
+            "y": "-W/2",
+            "w": "L",
+            "h": "W"
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "plate",
+      "depth": "T"
+    },
+    {
+      "op": "sketch",
+      "id": "slot",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "rect": {
+            "x": "-slot_l/2",
+            "y": "-slot_w/2",
+            "w": "slot_l",
+            "h": "slot_w"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "slot",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Пластина 50x20x4 с пазом 30x6"
+  },
+  "expect": {
+    "volume_mm3": "L*W*T - slot_l*slot_w*T",
+    "volume_tol": 1e-6,
+    "bbox_mm": ["-L/2", "-W/2", 0, "L/2", "W/2", "T"],
+    "bbox_tol_mm": 0.001
+  }
+}

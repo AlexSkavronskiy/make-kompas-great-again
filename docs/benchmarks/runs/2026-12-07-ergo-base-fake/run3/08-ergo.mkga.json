@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "name": "Колпачок 30x20",
+  "params": {
+    "D": 30,
+    "H": 20,
+    "s": 2,
+    "b": 3
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "profile",
+      "plane": "XOZ",
+      "shapes": [
+        {
+          "polyline": {
+            "points": [
+              [0, 0],
+              ["D/2", 0],
+              ["D/2", "H"],
+              ["D/2-s", "H"],
+              ["D/2-s", "b"],
+              [0, "b"]
+            ],
+            "closed": true
+          }
+        }
+      ]
+    },
+    {
+      "op": "revolve",
+      "sketch": "profile",
+      "axis": "OZ",
+      "angle": 360
+    }
+  ],
+  "props": {
+    "title": "Колпачок 30x20",
+    "marking": "",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    },
+    "spec_section": 30,
+    "color": [180, 180, 190]
+  },
+  "expect": {
+    "volume_mm3": "pi*(D/2)**2*b + pi*((D/2)**2-(D/2-s)**2)*(H-b)",
+    "volume_tol": 1e-6,
+    "bbox_mm": ["-D/2", "-D/2", 0, "D/2", "D/2", "H"],
+    "bbox_tol_mm": 0.001
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "name": "Ступенчатый вал 20x30, 14x20, 10x15",
+  "params": {
+    "D1": 20,
+    "D2": 14,
+    "D3": 10,
+    "L1": 30,
+    "L2": 20,
+    "L3": 15
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "profile",
+      "plane": "XOZ",
+      "shapes": [
+        {
+          "polyline": {
+            "points": [
+              [0, 0],
+              ["D1/2", 0],
+              ["D1/2", "L1"],
+              ["D2/2", "L1"],
+              ["D2/2", "L1+L2"],
+              ["D3/2", "L1+L2"],
+              ["D3/2", "L1+L2+L3"],
+              [0, "L1+L2+L3"]
+            ],
+            "closed": true
+          }
+        }
+      ]
+    },
+    {
+      "op": "revolve",
+      "sketch": "profile",
+      "axis": "OZ",
+      "angle": 360
+    }
+  ],
+  "props": {
+    "title": "Ступенчатый вал 20x30, 14x20, 10x15",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    },
+    "spec_section": 30,
+    "color": [180, 180, 190]
+  },
+  "expect": {
+    "volume_mm3": "pi*(D1**2*L1 + D2**2*L2 + D3**2*L3)/4",
+    "volume_tol": 1e-6,
+    "bbox_mm": ["-D1/2", "-D1/2", 0, "D1/2", "D1/2", "L1+L2+L3"],
+    "bbox_tol_mm": 0.001
+  }
+}
