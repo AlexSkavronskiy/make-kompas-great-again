@@ -775,14 +775,16 @@ class HubWindow(WindowBase):
         if problem:
             messagebox.showwarning("Обновление", problem, parent=self.root)
             return
+        if self._warn_blocking(target):
+            return
         size = f"{release.zip_size / 1048576:.0f} МБ" if release.zip_size else "около 20 МБ"
         notes = updater.short_notes(release.notes)
         text = (f"Установить MKGA {stage_label(release.version)} (сейчас {stage_label(__version__)})?\n\n"
                 + (f"{notes}\n\n" if notes else "")
                 + f"Будет скачано {size} с GitHub, проверена контрольная сумма, затем хаб закроется и откроется уже в новой "
                   "версии. Ваши моды, настройки и свои детали не затрагиваются (они лежат в %APPDATA%\\MKGA). Прежняя версия "
-                  f"останется в папке «{target.name}.old».\n\nЗакройте окна модов перед тем, как согласиться: иначе обновление "
-                  "дождётся их закрытия.")
+                  f"останется в папке «{target.name}.old».\n\nЕсли к КОМПАС подключён ИИ-агент (Claude, Codex и др.), его связь "
+                  "с MKGA перезапустится: клиент подключится к новой версии сам или после своего перезапуска.")
         if not messagebox.askyesno("Обновление MKGA", text, parent=self.root):
             return
         self._set_busy(True)
@@ -813,6 +815,11 @@ class HubWindow(WindowBase):
             self.log("Установленная версия не изменена.", tag="muted")
             self.set_status("Обновление не удалось")
             return
+        target = self._update_ops.app_dir()
+        if target is not None and self._warn_blocking(target):      # окно мода могли открыть, пока шло скачивание
+            self.log("Обновление скачано, но не установлено: закройте окна модов и нажмите «Обновить» снова.", tag="muted")
+            self.set_status("Обновление ждёт закрытия окон модов")
+            return
         try:
             log_path = self._update_ops.apply(prepared)
         except updater.UpdateError as e:
@@ -823,6 +830,20 @@ class HubWindow(WindowBase):
         self.log(f"Обновление скачано и проверено. Хаб закрывается и откроется заново (журнал замены: {log_path}).", tag="ok")
         self.update_started = True
         self.close()
+
+    def _warn_blocking(self, target) -> bool:
+        """Открыты окна модов из папки программы: сказать об этом сейчас, пока хаб виден. Иначе хаб закрылся бы, а замена
+        ждала бы эти окна минутами, и человек не понимал бы, почему программа не открывается (06.12.2026)."""
+        blocking = getattr(self._update_ops, "blocking", None)
+        try:
+            found = blocking(target) if blocking else []
+        except Exception:  # noqa: BLE001 (проверка вспомогательная: при сбое замена сама дождётся окон)
+            found = []
+        if not found:
+            return False
+        messagebox.showwarning("Обновление", f"Открыты окна модов MKGA ({len(found)}). Закройте их и нажмите «Обновить» "
+                               "снова: пока они открыты, программу нельзя заменить.", parent=self.root)
+        return True
 
     # =========================== тема =================================================================
     def _cycle_theme(self) -> None:

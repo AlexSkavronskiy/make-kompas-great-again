@@ -7,7 +7,8 @@
      архив распаковывается в соседнюю папку `MKGA.new` (с защитой от zip-slip и zip-бомб). До этого момента с установленной
      версией ничего не происходит.
   3. Запущенный `MKGA.exe` не может заменить сам себя, поэтому хаб пишет маленький скрипт PowerShell и закрывается. Скрипт ждёт,
-     пока закроются все программы из папки MKGA (хаб и окна модов), переименовывает `MKGA` в `MKGA.old`, а `MKGA.new` в `MKGA`
+     пока закроются все программы из папки MKGA (хаб и окна модов; MCP-серверы ИИ-клиентов останавливает сам, их держит
+     клиент сколько угодно долго), переименовывает `MKGA` в `MKGA.old`, а `MKGA.new` в `MKGA`
      и запускает хаб заново. При любой ошибке прежняя папка возвращается на место.
   4. Данные пользователя (моды, настройки, свои детали, история отката) лежат в `%APPDATA%\\MKGA` и `%LOCALAPPDATA%\\MKGA` и
      обновлением не затрагиваются. Предыдущая версия остаётся в `MKGA.old` (один шаг отката руками, при следующем обновлении
@@ -154,6 +155,7 @@ class UpdateOps:
     apply: Callable[[Prepared], Path] = lambda prepared: apply(prepared)
     app_dir: Callable[[], Path | None] = lambda: app_dir()
     can_replace: Callable[[Path], str] = lambda folder: can_replace(folder)
+    blocking: Callable[[Path], list] = lambda folder: blocking_programs(folder, os.getpid())
 
 
 def due(last_check: float | None, now: float | None = None, every: float = CHECK_EVERY_SECONDS) -> bool:
@@ -266,6 +268,53 @@ def prepare(release: Release, target: Path, *, progress: Callable[[int, int], No
         raise
 
 
+# --- кто ещё запущен из папки программы -------------------------------------------------------------------------
+def running_programs(folder: Path, exclude_pid: int | None = None) -> list[tuple[int, str]]:
+    """Процессы, запущенные из папки `folder` (pid, имя exe), кроме `exclude_pid`. Не Windows: пустой список.
+
+    Нужно хабу до закрытия: окна модов (`MKGA.exe`) держат папку, и замена ждала бы их, пока хаб уже закрыт и человек не
+    видит, почему программа не открывается. MCP-серверы (`mkga-cli.exe mcp`) скрипт замены останавливает сам.
+    """
+    if os.name != "nt":
+        return []
+    import ctypes
+    from ctypes import wintypes
+    psapi, kernel32 = ctypes.WinDLL("psapi"), ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                    ctypes.POINTER(wintypes.DWORD))
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    pids = (wintypes.DWORD * 4096)()
+    needed = wintypes.DWORD()
+    if not psapi.EnumProcesses(ctypes.byref(pids), ctypes.sizeof(pids), ctypes.byref(needed)):
+        return []
+    prefix = os.path.normcase(str(Path(folder).resolve())).rstrip("\\") + "\\"
+    found = []
+    for pid in pids[: needed.value // ctypes.sizeof(wintypes.DWORD)]:
+        if not pid or pid == exclude_pid:
+            continue
+        handle = kernel32.OpenProcess(0x1000, False, pid)            # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            continue
+        try:
+            buf = ctypes.create_unicode_buffer(32768)
+            size = wintypes.DWORD(len(buf))
+            if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                path = buf.value
+                if os.path.normcase(path).startswith(prefix):
+                    found.append((int(pid), os.path.basename(path)))
+        finally:
+            kernel32.CloseHandle(handle)
+    return found
+
+
+def blocking_programs(folder: Path, exclude_pid: int | None = None) -> list[tuple[int, str]]:
+    """То, что помешает замене и что закрыть может только человек: всё, кроме `mkga-cli.exe` (MCP-серверы и короткие
+    команды; серверы скрипт останавливает сам)."""
+    return [(pid, name) for pid, name in running_programs(folder, exclude_pid) if name.lower() != "mkga-cli.exe"]
+
+
 # --- замена программы ---------------------------------------------------------------------------------------------
 APPLY_SCRIPT = r"""# Замена папки MKGA на новую версию (пишется хабом при обновлении, см. mkga/updater.py)
 param(
@@ -276,15 +325,27 @@ $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $env:TEMP
 function Log([string]$m) { Add-Content -LiteralPath $Log -Value ("{0} {1}" -f (Get-Date -Format s), $m) -Encoding UTF8 }
 $ok = $false
+# Второй запуск замены (повторное нажатие «Обновить») не должен драться с первым за папки.
+$mutex = New-Object System.Threading.Mutex($false, 'Local\MKGA-apply-update')
+if (-not $mutex.WaitOne(0)) { Log "замена уже идёт в другом процессе: этот запуск ничего не делает"; exit 1 }
 try {
     Log "обновление: ждём закрытия программ из $AppDir"
     $prefix = $AppDir.TrimEnd('\') + '\'
     $deadline = (Get-Date).AddSeconds($WaitSeconds)
     $busy = @()
     do {
-        $busy = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
-        if ($busy.Count -eq 0) { break }
-        Start-Sleep -Milliseconds 500
+        $busy = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+        # MCP-серверы (mkga-cli.exe mcp) держит открытыми ИИ-клиент (Claude, Codex, VS Code) сколько угодно долго: без
+        # этого замена ждала до конца срока и сдавалась (06.12.2026). Сервер ничего не хранит, клиент запустит его снова.
+        $mcp = @($busy | Where-Object { $_.Name -ieq 'mkga-cli.exe' -and $_.CommandLine -match '(?i)\s"?mcp"?(\s|$)' })
+        foreach ($p in $mcp) {
+            Log "останавливаю MCP-сервер MKGA (процесс $($p.ProcessId)): ИИ-клиент подключится к новой версии заново"
+            Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        $busy = @($busy | Where-Object { $mcp -notcontains $_ })
+        if ($busy.Count -eq 0 -and $mcp.Count -eq 0) { break }
+        Start-Sleep -Milliseconds 300
     } while ((Get-Date) -lt $deadline)
     if ($busy.Count -gt 0) { throw "программы MKGA ещё запущены ($($busy[0].Name)): закройте их и повторите обновление" }
     if (Test-Path -LiteralPath $Old) { Remove-Item -LiteralPath $Old -Recurse -Force }
