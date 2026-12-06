@@ -128,6 +128,27 @@ class BasicTurnTests(AcpTestBase):
         self.assertEqual("".join(e["delta"] for e in events if e["type"] == "text"), "При")
 
 
+class AttachmentPromptTests(AcpTestBase):
+    """A17: агент объявляет promptCapabilities, задание уходит блоками (картинка, ресурс)."""
+
+    def test_prompt_capabilities_and_blocks(self):
+        session = self.make_session("media")
+        session.start()
+        self.assertEqual(session.prompt_capabilities, {"image": True, "embeddedContext": True})
+        blocks = [{"type": "text", "text": "построй"},
+                  {"type": "image", "mimeType": "image/png", "data": "AAAA"},
+                  {"type": "resource", "resource": {"uri": "file:///tmp/a.txt", "mimeType": "text/plain",
+                                                    "text": "Ø20"}}]
+        events, _messages = self.run_prompt(session, blocks)
+        text = "".join(e.get("delta", "") for e in events if e.get("type") == "text")
+        self.assertIn("блоки: text,image,resource", text)
+
+    def test_no_capabilities_by_default(self):
+        session = self.make_session()
+        session.start()
+        self.assertEqual(session.prompt_capabilities, {})
+
+
 class PermissionTests(AcpTestBase):
     def _ask(self, answer):
         calls = []
@@ -401,6 +422,217 @@ class LiveFindingsTests(unittest.TestCase):
         other.modes["availableModes"] = [{"id": "read-only"}]   # у агента нет такого режима: не трогаем
         prefer_manual(other)
         self.assertEqual(other.calls, [])
+
+
+class LogoutTests(AcpTestBase):
+    """A15: выход из подписки делает сам агент (метод ACP `logout` или команда `/logout`)."""
+
+    def logout(self, scenario: str, agent: str = "claude-code"):
+        import functools
+
+        from mkga.ai import accounts
+
+        factory = functools.partial(AcpSession, command=[sys.executable, str(FAKE), scenario])
+        return accounts.logout(agent_spec(agent), cwd=self.cwd, session_factory=factory, timeout=10.0)
+
+    def test_capability_and_logout_method(self):
+        session = self.make_session("logout")
+        session.start(open_session=False)
+        self.assertIsNone(session.session_id)               # без session/new
+        self.assertTrue(session.can_logout)
+        session.logout()
+        with self.assertRaises(AcpError) as caught:
+            session.new_session()
+        self.assertEqual(caught.exception.kind, "auth")     # после выхода агент просит вход
+
+    def test_no_capability_refuses(self):
+        session = self.make_session("basic")
+        session.start()
+        self.assertFalse(session.can_logout)
+        with self.assertRaises(AcpError):
+            session.logout()
+
+    def test_logout_by_acp_method_then_agent_asks_login(self):
+        result = self.logout("logout")
+        self.assertEqual((result.status, result.method), ("done", "acp"), result.text)
+        self.assertIn("войти заново", result.text)
+
+    def test_logout_by_slash_command_for_codex(self):
+        result = self.logout("slash_logout", "codex")
+        self.assertEqual((result.status, result.method), ("done", "prompt"), result.text)
+
+    def test_logout_unsupported_gives_manual_hint(self):
+        result = self.logout("no_logout", "claude-code")
+        self.assertEqual(result.status, "manual")
+        self.assertIn("claude auth logout", result.text)
+
+    def test_already_logged_out(self):
+        result = self.logout("auth", "codex")
+        self.assertEqual(result.status, "already")
+        self.assertTrue(result.ok)
+
+    def test_missing_adapter(self):
+        from mkga.ai import accounts
+
+        with mock.patch("mkga.ai.acp.resolve_command", lambda spec, **kw: None):
+            result = accounts.logout(agent_spec("codex"), cwd=self.cwd)
+        self.assertEqual(result.status, "missing")
+        self.assertIn("npm install", result.text)
+
+
+class PermissionsFileTests(unittest.TestCase):
+    """A14: сохранённые правила Claude Code в `.claude/settings.local.json` рабочей папки, только через сессию."""
+
+    def setUp(self):
+        from mkga.core.safe_io import BackupStore
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        base = Path(self._tmp.name)
+        self.cwd = base / "acp" / "claude-code"
+        self.store = BackupStore(base / "backups", trash=lambda p: p.unlink())
+        self.begin = lambda title: self.store.begin("agent", title)
+
+    def path(self):
+        from mkga.ai import accounts
+
+        return accounts.permissions_path("claude-code", self.cwd)
+
+    def test_paths_per_agent(self):
+        from mkga.ai import accounts
+
+        self.assertEqual(self.path(), self.cwd / ".claude" / "settings.local.json")
+        self.assertIsNone(accounts.permissions_path("codex", self.cwd))      # у Codex файла правил MKGA не знает
+        self.assertEqual(accounts.saved_rules(None), {})
+
+    def test_read_only_preset_has_only_reading_tools(self):
+        from mkga.ai import accounts
+        from mkga.mcp.tools import all_tools
+
+        writes = {tool.name for tool in all_tools() if tool.writes}
+        names = {tool.name for tool in all_tools()}
+        for tool in accounts.READ_ONLY_TOOLS:
+            self.assertIn(tool, names)
+            self.assertNotIn(tool, writes)
+        self.assertNotIn("recipe_preview", accounts.READ_ONLY_TOOLS)     # строит деталь в КОМПАС
+        self.assertTrue(all(rule.startswith("mcp__mkga__") for rule in accounts.read_only_rules()))
+        self.assertEqual(mkga_mcp_server()["name"], accounts.MCP_SERVER)
+
+    def test_allow_read_only_then_reset_and_undo(self):
+        from mkga.ai import accounts
+
+        path = self.path()
+        path.parent.mkdir(parents=True)
+        original = {"permissions": {"allow": ["mcp__mkga__kompas_status", "Bash(ls:*)"], "deny": ["WebFetch"]},
+                    "enabledMcpjsonServers": ["x"]}
+        path.write_text(json.dumps(original), encoding="utf-8")
+        self.assertFalse(accounts.has_read_only_preset(path))
+
+        session = accounts.allow_read_only(path, self.begin)
+        self.assertIsNotNone(session)
+        self.assertTrue(accounts.has_read_only_preset(path))
+        rules = accounts.saved_rules(path)
+        self.assertEqual(rules["allow"].count("mcp__mkga__kompas_status"), 1)      # без повторов
+        self.assertIn("Bash(ls:*)", rules["allow"])
+        self.assertNotIn("mcp__mkga__recipe_create", rules["allow"])
+        self.assertIsNone(accounts.allow_read_only(path, self.begin))            # уже всё разрешено
+
+        before_reset = path.read_text(encoding="utf-8")
+        reset = accounts.reset_permissions(path, self.begin)
+        self.assertIsNotNone(reset)
+        self.assertEqual(accounts.saved_rules(path), {})
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(data, {"enabledMcpjsonServers": ["x"]})                # остальное не тронуто
+        self.assertIsNone(accounts.reset_permissions(path, self.begin))          # нечего сбрасывать
+
+        report = self.store.undo(reset.info.id)                                  # передумали: откат
+        self.assertTrue(report.ok, report)
+        self.assertEqual(path.read_text(encoding="utf-8"), before_reset)
+
+    def test_preset_creates_file(self):
+        from mkga.ai import accounts
+
+        path = self.path()
+        self.assertFalse(path.exists())
+        accounts.allow_read_only(path, self.begin)
+        self.assertEqual(accounts.saved_rules(path)["allow"], accounts.read_only_rules())
+        self.assertTrue(self.store.sessions())                                   # запись есть в журнале отката
+
+    def test_broken_file_is_not_touched(self):
+        from mkga.ai import accounts
+
+        path = self.path()
+        path.parent.mkdir(parents=True)
+        path.write_text("{не json", encoding="utf-8")
+        with self.assertRaises(accounts.PermissionsError):
+            accounts.reset_permissions(path, self.begin)
+        with self.assertRaises(accounts.PermissionsError):
+            accounts.allow_read_only(path, self.begin)
+        self.assertEqual(path.read_text(encoding="utf-8"), "{не json")
+        self.assertEqual(accounts.saved_rules(path), {})
+
+
+class RemoveProviderTests(unittest.TestCase):
+    """A15: «Удалить ключ» убирает подключение из providers.json через сессию и ключ из хранилища."""
+
+    def setUp(self):
+        from mkga.ai.config import Config, Provider
+        from mkga.ai.credentials import MemoryKeyStore
+        from mkga.core.safe_io import BackupStore
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        base = Path(self._tmp.name)
+        self.config = Config(providers=[
+            Provider(name="DeepSeek", kind="openai_compatible", base_url="https://api.deepseek.com", model="m"),
+            Provider(name="Ollama", kind="openai_compatible", base_url="http://127.0.0.1:11434/v1", model="q"),
+        ], active="DeepSeek")
+        self.config.path = base / "chat" / "providers.json"
+        self.config.save()
+        self.keys = MemoryKeyStore()
+        self.keys.set("DeepSeek", "sk-СЕКРЕТ")
+        self.store = BackupStore(base / "backups", trash=lambda p: p.unlink())
+        self.begin = lambda title: self.store.begin("agent", title)
+
+    def test_remove_with_key(self):
+        from mkga.ai import accounts
+        from mkga.ai.config import Config
+
+        before = self.config.path.read_text(encoding="utf-8")
+        session = accounts.remove_provider(self.config, "DeepSeek", self.keys, self.begin)
+        self.assertIsNone(self.keys.get("DeepSeek"))
+        self.assertIsNone(self.config.get("DeepSeek"))
+        self.assertEqual(self.config.active, "Ollama")
+        saved = Config().load(self.config.path)
+        self.assertEqual([p.name for p in saved.providers], ["Ollama"])
+        self.assertEqual(saved.active, "Ollama")
+        self.assertNotIn("СЕКРЕТ", self.config.path.read_text(encoding="utf-8"))
+        self.assertTrue(self.store.undo(session.info.id).ok)                   # файл возвращается из журнала
+        self.assertEqual(self.config.path.read_text(encoding="utf-8"), before)
+
+    def test_key_delete_failure_rolls_back_file(self):
+        from mkga.ai import accounts
+        from mkga.ai.credentials import KeyStoreError
+
+        before = self.config.path.read_text(encoding="utf-8")
+
+        def broken(name):
+            raise KeyStoreError("Диспетчер учётных данных недоступен")
+
+        self.keys.delete = broken
+        with self.assertRaises(KeyStoreError):
+            accounts.remove_provider(self.config, "DeepSeek", self.keys, self.begin)
+        self.assertEqual(self.config.path.read_text(encoding="utf-8"), before)
+        self.assertIsNotNone(self.config.get("DeepSeek"))
+
+    def test_local_without_key(self):
+        from mkga.ai import accounts
+
+        accounts.remove_provider(self.config, "Ollama", self.keys, self.begin)
+        self.assertEqual([p.name for p in self.config.providers], ["DeepSeek"])
+        self.assertEqual(self.keys.get("DeepSeek"), "sk-СЕКРЕТ")              # чужой ключ цел
+        with self.assertRaises(KeyError):
+            accounts.remove_provider(self.config, "Нет такого", self.keys, self.begin)
 
 
 if __name__ == "__main__":

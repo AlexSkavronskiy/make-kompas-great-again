@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core import api5
+from ..core import assembly as assembly_recipe
 from ..core import constants as C
 from ..core.inspect3d import summarize
 from ..core.kompas import KompasError
@@ -376,6 +377,30 @@ def _readable(env: ToolEnv, kompas, path: Path):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _assembly_text(summary: dict) -> str:
+    """Текст сводки сборки (A16): состав, масса, габарит; чего КОМПАС не отдал, помечено «не прочитано»."""
+    box = summary.get("bbox_mm")
+    mass = summary.get("mass_g")
+    props = summary.get("props") or {}
+    lines = [
+        f"Сборка «{summary['file']}», КОМПАС {'.'.join(str(v) for v in summary['kompas_version'])}.",
+        f"Наименование: {props.get('title') or '—'}; обозначение: {props.get('marking') or '—'}.",
+        f"Масса: {_num(mass) + ' г' if mass is not None else 'не прочитана'}.",
+        ("Габарит, мм: " + ", ".join(_num(v) for v in box)) if box else "Габарит: не прочитан.",
+        f"Сопряжений: {summary['mates'] if summary.get('mates') is not None else 'не прочитано'}.",
+        f"Компонентов: {summary['component_count']}:",
+    ]
+    for i, comp in enumerate(summary.get("components") or [], 1):
+        origin = comp.get("origin")
+        where = f", начало ({', '.join(_num(v) for v in origin)}) мм" if origin else ""
+        fixed = ", зафиксирован" if comp.get("fixed") else ""
+        lines.append(f"{i}. «{comp.get('name') or '—'}» файл {comp.get('file') or '—'}{where}{fixed}")
+    outside = summary.get("outside_folder") or []
+    if outside:
+        lines.append("Вне папки сборки (не попадут в версии проекта): " + ", ".join(outside))
+    return "\n".join(lines)
+
+
 def part_inspect(env: ToolEnv, arguments: dict) -> ToolResult:
     try:
         path = checked_part_path(arguments["path"])
@@ -384,14 +409,15 @@ def part_inspect(env: ToolEnv, arguments: dict) -> ToolResult:
     kompas, problem = _connect(env)
     if kompas is None:
         return error_result(problem)
+    is_assembly = path.suffix.lower() == ".a3d"
     try:
         with _readable(env, kompas, path) as (source, note):
-            summary = summarize(kompas, source)
+            summary = (assembly_recipe.summarize_assembly if is_assembly else summarize)(kompas, source)
     except (KompasError, OSError) as e:
-        return error_result(f"Не удалось прочитать деталь {path.name}: {e}")
+        return error_result(f"Не удалось прочитать {'сборку' if is_assembly else 'деталь'} {path.name}: {e}")
     if note:
         summary["note"] = note
-    text = _summary_text(summary)
+    text = _assembly_text(summary) if is_assembly else _summary_text(summary)
     return text_result(f"{text}\n{note}" if note else text, summary)
 
 
@@ -435,9 +461,33 @@ def _recipe_counts(ops: list[dict]) -> dict:
     return counts
 
 
+def _assembly_validate(text: str) -> ToolResult:
+    """Проверка рецепта сборки (A16, раздел 4.4) без КОМПАСа: схема, ссылки, рецепты деталей, выражения."""
+    try:
+        evaluated = assembly_recipe.evaluate(assembly_recipe.parse(text))
+    except RecipeError as e:
+        return error_result(f"Рецепт сборки не принят: {e}")
+    sources: dict[str, int] = {}
+    for part in evaluated["parts"].values():
+        kind = next(k for k in ("recipe", "recipe_file", "standard", "file") if k in part)
+        sources[kind] = sources.get(kind, 0) + 1
+    lines = ["ок: рецепт сборки проверен, КОМПАС для проверки не нужен.",
+             f"Деталей: {len(evaluated['parts'])} ({', '.join(f'{k}: {n}' for k, n in sources.items())}), "
+             f"компонентов: {len(evaluated['components'])}, сопряжений: {len(evaluated['mates'])}.",
+             "Изделия каталога (standard) и файлы проекта проверяются при assembly_preview."]
+    return text_result("\n".join(lines), {
+        "ok": True, "type": "assembly", "name": evaluated.get("name"), "parts": len(evaluated["parts"]),
+        "sources": sources, "components": len(evaluated["components"]), "mates": len(evaluated["mates"]),
+        "expect": evaluated.get("expect") or {},
+    })
+
+
 def recipe_validate(env: ToolEnv, arguments: dict) -> ToolResult:
     raw = arguments["recipe"]
     text = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+    with contextlib.suppress(ValueError, RecursionError):
+        if assembly_recipe.is_assembly(raw if isinstance(raw, dict) else json.loads(text)):
+            return _assembly_validate(text)
     try:
         evaluated = evaluate(parse(text))
     except RecipeError as e:
@@ -522,11 +572,12 @@ TOOLS: list[Tool] = [
     ),
     Tool(
         name="part_inspect",
-        description="Сводка сохранённой детали .m3d или .a3d: масса в граммах, объём в мм³, габарит в мм, "
+        description="Сводка сохранённой детали .m3d: масса в граммах, объём в мм³, габарит в мм, "
                     "свойства (наименование, обозначение, материал, плотность, раздел спецификации), "
                     "переменные и дерево построения (эскизы, выдавливания с глубиной в мм, вращения с углом "
-                    "в градусах). Нужен полный путь к файлу. Документ открывается скрыто и только для чтения, "
-                    "файл не меняется.",
+                    "в градусах). Для сборки .a3d: состав (файлы компонентов, положение в мм, фиксация), масса, "
+                    "габарит, число сопряжений, файлы вне папки сборки. Нужен полный путь к файлу. Документ "
+                    "открывается скрыто и только для чтения, файл не меняется.",
         input_schema={
             "type": "object",
             "properties": {"path": {"type": "string", "maxLength": 260,
@@ -557,7 +608,7 @@ TOOLS: list[Tool] = [
     Tool(
         name="recipe_validate",
         description="Проверка рецепта детали (JSON по схеме 1: параметры, эскизы, операции, свойства, "
-                    "ожидаемые объём и габарит) БЕЗ КОМПАСа: схема, лимиты (200 операций, 50 фигур, "
+                    "ожидаемые объём и габарит) или рецепта сборки (type \"assembly\") БЕЗ КОМПАСа: схема, лимиты (200 операций, 50 фигур, "
                     "50 параметров), выражения, поля expect. Возвращает «ок» со сводкой (число операций, "
                     "параметры, ожидания) или текст первой ошибки. Ничего не строит и не пишет.",
         input_schema={

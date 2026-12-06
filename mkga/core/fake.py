@@ -16,7 +16,11 @@
   `IBody7.GetGabarit`), переменные (`VariablesCount`, `Variable`), свойства документа;
 - картинка (API5): `KompasObject.Document3D` -> `ksDocument3D.Open/RasterFormatParam/SaveAsToRasterFormat/
   close` через заглушки `mkga.core.api5.FakeApi5`, файл пишется настоящего формата (PNG/JPG);
-- несколько тел (`fake_bodies_mm`): габарит сводки объединяет все тела, как `inspect3d.read_bounds`.
+- несколько тел (`fake_bodies_mm`): габарит сводки объединяет все тела, как `inspect3d.read_bounds`;
+- сборка (задача A16, `FakeAssembly7`): `Parts.AddFromFile`/`Count`/`Part`, положение компонента (`Placement`,
+  `SetOrigin`, `SetVector`, применяется только `UpdatePlacement`), `Fixed`, `MateConstraints.Add` (сопряжения только
+  запоминаются, не решаются), масса = сумма масс деталей, габарит = объединение габаритов компонентов. Кроме вставки
+  из файла это НЕ проверено на живом КОМПАС: фейк повторяет справку SDK, а не замер.
 
 Чего фейк НЕ делает: он не заменяет проверку на живом КОМПАСе и **не строит настоящую геометрию**. Объём и
 габарит считаются по упрощённой модели: контур эскиза это окружности и замкнутые ломаные, выдавливание по
@@ -276,7 +280,7 @@ class FakeDocument:
     @property
     def TopPart(self) -> "FakePart7":
         if self._top is None:
-            self._top = FakePart7()
+            self._top = FakeAssembly7(self) if self.DocumentType == C.ksDocumentAssembly else FakePart7()
         return self._top
 
     def SaveAs(self, file_name: str) -> bool:
@@ -348,6 +352,8 @@ class FakeDocuments:
             saved = self.app.saved.get(target)
             if saved is not None:
                 doc._top = saved
+        if isinstance(doc._top, FakeAssembly7) or Path(path).suffix.lower() == ".a3d":
+            doc.DocumentType = C.ksDocumentAssembly
         return self._register(doc, visible)
 
     def _register(self, doc: FakeDocument, visible: bool = True) -> FakeDocument:
@@ -850,9 +856,231 @@ class FakePart7:
         return [s for s in self.created if s.kind == kind]
 
 
+
+# --- сборка (задача A16): НЕ проверено на живом КОМПАС, кроме Documents.Add и Parts.AddFromFile ----------
+def _transform_box(box: Sequence[float], origin: Sequence[float], axes: Sequence[Sequence[float]]) -> tuple[float, ...]:
+    """Габарит детали после переноса в `origin` и поворота (столбцы `axes` это оси детали в сборке)."""
+    corners = [(x, y, z) for x in (box[0], box[3]) for y in (box[1], box[4]) for z in (box[2], box[5])]
+    moved = [[origin[i] + sum(axes[k][i] * c[k] for k in range(3)) for i in range(3)] for c in corners]
+    return (min(p[0] for p in moved), min(p[1] for p in moved), min(p[2] for p in moved),
+            max(p[0] for p in moved), max(p[1] for p in moved), max(p[2] for p in moved))
+
+
+class FakePlacement3D:
+    """IPlacement3D: начало и оси локальной системы координат компонента (копия; применяет UpdatePlacement)."""
+
+    _AXIS_INDEX = {C.o3d_axisOX: 0, C.o3d_axisOY: 1, C.o3d_axisOZ: 2}
+    #: Для тестов: "z_as_y" изображает то, что видели на живом v25 (06.12.2026) после SetVector X, Y, Z при
+    #: повороте вокруг OX: ось Z читалась (0, 0, -1). Модель: SetVector(OZ) пишет в Y, Z = X × Y.
+    quirk: str | None = None
+
+    def __init__(self, origin=(0.0, 0.0, 0.0), axes=((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))):
+        self.origin = [float(v) for v in origin]
+        self.axes = [[float(v) for v in axis] for axis in axes]
+
+    def copy(self) -> "FakePlacement3D":
+        return FakePlacement3D(self.origin, self.axes)
+
+    def SetOrigin(self, x: float, y: float, z: float) -> bool:
+        self.origin = [float(x), float(y), float(z)]
+        return True
+
+    def SetVector(self, axis: int, x: float, y: float, z: float) -> bool:
+        index = self._AXIS_INDEX[axis]
+        if self.quirk == "z_as_y" and index == 2:
+            index = 1
+        self.axes[index] = [float(x), float(y), float(z)]
+        if self.quirk == "z_as_y":
+            (a1, a2, a3), (b1, b2, b3) = self.axes[0], self.axes[1]
+            self.axes[2] = [a2 * b3 - a3 * b2, a3 * b1 - a1 * b3, a1 * b2 - a2 * b1]
+        return True
+
+    def _call_with_outs_(self, name: str, *args):
+        if name == "GetOrigin":
+            values, outs = self.origin, args
+        elif name == "GetVector":
+            values, outs = self.axes[self._AXIS_INDEX[args[0]]], args[1:]
+        else:
+            raise NotImplementedError(f"фейк: IPlacement3D.{name}")
+        for out, value in zip(outs, values):
+            out.value = value
+        return True
+
+
+class FakeComponent7:
+    """Компонент сборки (IPart7 вставки): файл, положение, фиксация; масса и габарит берутся из детали-источника."""
+
+    def __init__(self, path: str, source: "FakePart7 | None"):
+        self.FileName = str(path)
+        self.source = source
+        self.Name = Path(str(path)).stem
+        self.Marking = ""
+        self.Fixed = False
+        self.placement = FakePlacement3D()
+        self._pending: FakePlacement3D | None = None
+        self.placement_updates = 0
+
+    @property
+    def Placement(self) -> FakePlacement3D:
+        """Как в КОМПАС: отдаётся объект положения; изменение вступает в силу только после UpdatePlacement."""
+        self._pending = self.placement.copy()
+        return self._pending
+
+    def UpdatePlacement(self, redraw: bool = True) -> bool:
+        if self._pending is not None:
+            self.placement = self._pending.copy()
+        self.placement_updates += 1
+        return False          # как живой v25 (06.12.2026): всегда False, хотя положение применяется
+
+    def DefaultObject(self, object_type: int):
+        return ("component-object", self.Name, int(object_type))
+
+    @property
+    def Mass(self) -> float:
+        return float(self.source.Mass) if self.source is not None else 0.0
+
+    @property
+    def Parts(self):
+        """У вставленной подсборки: её компоненты (как IPart7 подсборки)."""
+        parts = getattr(self.source, "Parts", None)
+        if parts is None:
+            raise AttributeError("Parts")
+        return parts
+
+    def _iface_(self, iface: str, kind: str, member: str, args: tuple):
+        # Тела вставки в её собственной системе координат (на живом КОМПАС НЕ проверено); у подсборки тел нет.
+        if (iface, member) == ("IFeature7", "ResultBodies"):
+            if self.source is None or isinstance(self.source, FakeAssembly7):
+                raise NotImplementedError("фейк: у вставки подсборки нет ResultBodies")
+            box = self.source.bbox_mm
+            return None if box is None else FakeBody(box)
+        raise NotImplementedError(f"фейк: {iface}.{member}")
+
+    def bbox(self) -> tuple[float, ...] | None:
+        box = self.source.bbox_mm if self.source is not None else None
+        if box is None:
+            return None
+        return _transform_box(box, self.placement.origin, self.placement.axes)
+
+
+class FakeParts7:
+    """IParts7: Count, Part(i), AddFromFile(путь, внешний, перерисовать)."""
+
+    def __init__(self, owner: "FakeAssembly7"):
+        self.owner = owner
+        self.items: list[FakeComponent7] = []
+
+    @property
+    def Count(self) -> int:
+        return len(self.items)
+
+    def Part(self, index: int) -> FakeComponent7:
+        return self.items[index]
+
+    Item = Part
+
+    def AddFromFile(self, path: str, external: bool = True, redraw: bool = True):
+        if not Path(str(path)).is_file():
+            return None                          # файла нет: компонент не вставлен
+        app = self.owner.app
+        source = app.saved.get(_key(path)) if app is not None else None
+        component = FakeComponent7(str(path), source)
+        self.items.append(component)
+        return component
+
+
+class FakeMate:
+    """Сопряжение: только запоминается (фейк не решает сопряжения и не двигает компоненты)."""
+
+    def __init__(self, constraint_type: int):
+        self.ConstraintType = constraint_type
+        self.BaseObject1 = self.BaseObject2 = None
+        self.ParamValue = 0.0
+        self.Fixed = False
+        self.update_result = True
+
+    def Update(self) -> bool:
+        return self.update_result
+
+
+class FakeMates:
+    def __init__(self):
+        self.items: list[FakeMate] = []
+
+    @property
+    def Count(self) -> int:
+        return len(self.items)
+
+    def Add(self, constraint_type: int) -> FakeMate:
+        mate = FakeMate(constraint_type)
+        self.items.append(mate)
+        return mate
+
+
+class FakeAssembly7:
+    """IPart7 верхнего уровня сборки: компоненты, сопряжения, масса (сумма) и габарит (объединение компонентов)."""
+
+    fake_bbox_mm: tuple[float, ...] | None = None   # задать габарит сборки вручную
+    bounds_supported = False      # как живой v25 (06.12.2026): у сборки нет ResultBodies («у детали нет тел»)
+
+    def __init__(self, doc: "FakeDocument | None" = None):
+        self.doc = doc
+        self.Parts = FakeParts7(self)
+        self.MateConstraints = FakeMates()
+        self.Name, self.Marking = "", ""
+        self.Density = 7.856
+        self.rebuilds = 0
+
+    @property
+    def app(self) -> "FakeApp7 | None":
+        return self.doc._app if self.doc is not None else None
+
+    @property
+    def Mass(self) -> float:
+        return sum(component.Mass for component in self.Parts.items)
+
+    @property
+    def bbox_mm(self) -> tuple[float, ...] | None:
+        if self.fake_bbox_mm is not None:
+            return tuple(self.fake_bbox_mm)
+        boxes = [box for box in (c.bbox() for c in self.Parts.items) if box is not None]
+        return _union(None, None) if not boxes else tuple(
+            f(b[i] for b in boxes) for f, i in ((min, 0), (min, 1), (min, 2), (max, 3), (max, 4), (max, 5)))
+
+    def DefaultObject(self, object_type: int):
+        return FakeDefaultObject(object_type)
+
+    def RebuildModel(self, redraw: bool = True) -> bool:
+        self.rebuilds += 1
+        return True
+
+    def Update(self) -> bool:
+        return False
+
+    def SubFeatures(self, *args):
+        return ()
+
+    def _iface_(self, iface: str, kind: str, member: str, args: tuple):
+        if (iface, member) == ("IFeature7", "ResultBodies"):
+            if not self.bounds_supported:
+                raise NotImplementedError("фейк: у сборки нет ResultBodies")
+            box = self.bbox_mm
+            return None if box is None else FakeBody(box)
+        raise NotImplementedError(f"фейк: {iface}.{member}")
+
+
 # --- приложение и API5 --------------------------------------------------------------------------------
 class FakeApp7:
     """IApplication: только то, что подтверждено на реальном КОМПАСе v24."""
+
+    #: Признак фейка: ядро не включает на нём запрет непроверенных операций сборки (mkga.core.assembly).
+    is_fake = True
+    #: Типы сопряжений фейка (MateConstraintType). Значения УСЛОВНЫЕ: настоящие печатает tools/probe_assembly_api.py.
+    MATE_CONSTANTS = {"mc_Coincidence": 1001, "mc_Parallel": 1002, "mc_Perpendicular": 1003,
+                      "mc_Distance": 1004, "mc_Angle": 1005, "mc_Concentric": 1006}
+
+    def mate_constant(self, name: str) -> int:
+        return self.MATE_CONSTANTS[name]
 
     def __init__(self, version: tuple[int, int, int, int], documents: list[FakeDocument]):
         self._version = version
@@ -962,6 +1190,8 @@ class _FakeImageExport:
             saved = self.app.saved.get(_key(path))
             if saved is not None:
                 doc._top = saved
+            if isinstance(doc._top, FakeAssembly7) or path.suffix.lower() == ".a3d":
+                doc.DocumentType = C.ksDocumentAssembly
             doc._owner = self.app.documents
             self.app.documents.append(doc)
         return doc

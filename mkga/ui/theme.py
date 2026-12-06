@@ -19,6 +19,7 @@ Title.TLabel, Heading.TLabel, Muted.TLabel, PillOk/PillError/PillMuted.TLabel (�
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 import time
@@ -224,6 +225,21 @@ def screen_size(root: tk.Misc) -> tuple[int, int]:
     """Размер экрана в физических пикселях (с учётом подмены `MKGA_FAKE_SCREEN`)."""
     fake = fake_screen()
     return (fake[0], fake[1]) if fake else (root.winfo_screenwidth(), root.winfo_screenheight())
+
+
+def geometry_over(owner: tk.Misc, width: int, height: int) -> str:
+    """Строка `geometry` для окна width x height по центру окна-владельца (по горизонтали, чуть выше середины),
+    не за краями экрана. Без неё Windows ставит новое окно в левый верхний угол экрана."""
+    owner = owner.winfo_toplevel()
+    with contextlib.suppress(tk.TclError):
+        owner.update_idletasks()
+    sw, sh = screen_size(owner)
+    width, height = min(width, sw), min(height, sh)
+    x = owner.winfo_rootx() + (owner.winfo_width() - width) // 2
+    y = owner.winfo_rooty() + max(0, (owner.winfo_height() - height) // 3)
+    x = max(0, min(x, sw - width))
+    y = max(0, min(y, sh - height))
+    return f"{width}x{height}+{x}+{y}"
 
 
 def apply_theme(root: tk.Tk, palette: Palette = LIGHT) -> Theme:

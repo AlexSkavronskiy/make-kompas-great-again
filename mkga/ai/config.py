@@ -405,7 +405,7 @@ def consent_text(provider: Provider, preset: dict | None = None) -> str:
         f"Отправлять данные в «{name}»?",
         "",
         "На сервер провайдера уйдут:",
-        "• сообщения чата;",
+        "• сообщения чата и приложенные к ним файлы (чертежи, фото, PDF, текст);",
         "• ответы инструментов MKGA — сводки и картинки деталей, которые вы показываете модели.",
         "",
         f"Сервер: {host}",
@@ -559,7 +559,21 @@ class Config:
 
     def save(self, path: str | os.PathLike | None = None) -> Path:
         """Пишет providers.json (UTF-8, отступ 1, атомарно). Возвращает путь файла."""
-        target = Path(path) if path is not None else (self.path or data_dir() / PROVIDERS_FILE)
+        target = Path(path) if path is not None else self.target_path()
+        text = self.dumps()
+        try:
+            _atomic_write(target, text)
+        except OSError as exc:
+            raise ConfigError(f"Не удалось сохранить настройки {target}: {exc}") from exc
+        self.path = target
+        return target
+
+    def target_path(self) -> Path:
+        """Куда пишется providers.json: путь, из которого прочитали, иначе папка данных чата."""
+        return self.path or data_dir() / PROVIDERS_FILE
+
+    def dumps(self) -> str:
+        """Текст providers.json, ровно как его пишет `save()` (для записи через сессию отката, A15)."""
         if self.active and self.get(self.active) is None:
             self.active = self.providers[0].name if self.providers else ""
         payload = {
@@ -567,13 +581,7 @@ class Config:
             "active": self.active,
             "providers": [provider.to_dict() for provider in self.providers],
         }
-        text = json.dumps(payload, ensure_ascii=False, indent=1)
-        try:
-            _atomic_write(target, text)
-        except OSError as exc:
-            raise ConfigError(f"Не удалось сохранить настройки {target}: {exc}") from exc
-        self.path = target
-        return target
+        return json.dumps(payload, ensure_ascii=False, indent=1)
 
     # -- работа со списком ----------------------------------------------------
 
