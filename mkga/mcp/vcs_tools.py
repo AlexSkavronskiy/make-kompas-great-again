@@ -3,7 +3,8 @@
 Нормативно: docs/AI_AND_VERSIONS.md, разделы 5.1, 6.1 (таблица `vcs_*`), 6.2 и 6.3;
 docs/tasks/A07-versions-window-and-diff.md, шаги 3-4. Контракт реестра: mkga/mcp/tools.py.
 
-`vcs_status` и `vcs_log` только читают: репозиторий проекта не создаётся и git не скачивается. Для
+`vcs_status` и `vcs_log` только читают: репозиторий проекта не создаётся и git не скачивается. `vcs_status`
+показывает и занятость файлов (A12, `mkga/vcs/locks.py`) по последней проверке сервера, сам сервер не спрашивает. Для
 изменённых деталей `.m3d` статус сравнивает сохранённую в HEAD сводку (`.mkga/summaries/<путь>.json`)
 с текущей (`mkga.core.inspect3d.summarize`), если КОМПАС доступен; без КОМПАСа просто перечисляет
 файлы. Открытая пользователем деталь читается по сохранённой копии (`read_tools._readable`).
@@ -141,6 +142,46 @@ def _status_lines(status, summaries: list[dict], skipped: list[str], kompas_ok: 
     return lines
 
 
+def _locks(repo: Repo):
+    """Занятость файлов (A12) по последней проверке сервера: `Locks` или None (сервер не подключён). Без сети."""
+    from ..vcs.locks import Locks
+    from ..vcs.sync import Sync
+    try:
+        sync = Sync(repo)
+        return Locks(sync) if sync.remote_url() is not None else None
+    except VcsError:
+        return None
+
+
+def _lock_lines(locks) -> tuple[list[str], dict]:
+    """Строки и данные о занятых файлах для `vcs_status` (только чтение, сервер не спрашивается)."""
+    if locks is None:
+        return [], {"locks": [], "locks_checked": None}
+    try:
+        items, checked = locks.all(), locks.checked_at()
+    except VcsError:
+        return [], {"locks": [], "locks_checked": None}
+    lines = [f"Занятость файлов ({locks.checked_text()}; это предупреждение, а не запрет, обновляется только "
+             "по «Проверить сервер» или «Получить» в GitCAD):"]
+    lines += [f"- {lock.path}: {lock.text()}" for lock in items] or ["- занятых файлов нет"]
+    return lines, {"locks": [lock.as_dict() for lock in items], "locks_checked": checked}
+
+
+def _foreign_note(repo: Repo, rels: list[str]) -> str:
+    """Добавка к окну подтверждения: файлы, которые взяли в работу другие люди."""
+    locks = _locks(repo)
+    if locks is None:
+        return ""
+    try:
+        busy = locks.foreign(rels)
+    except VcsError:
+        return ""
+    if not busy:
+        return ""
+    return " Внимание: эти файлы взяли в работу другие люди: " + "; ".join(
+        f"{lock.path} ({lock.text()})" for lock in busy) + "."
+
+
 def vcs_status(env: ToolEnv, arguments: dict) -> ToolResult:
     """`vcs_status(folder)`: что изменилось в папке проекта и различия сводок деталей."""
     try:
@@ -173,9 +214,11 @@ def vcs_status(env: ToolEnv, arguments: dict) -> ToolResult:
                 continue
             summaries.append({"path": rel, "changes": changes})
 
+    lock_lines, lock_data = _lock_lines(_locks(repo))
     lines = [f"Папка проекта: {repo.folder}",
-             *_status_lines(status, summaries, skipped, kompas is not None)]
+             *_status_lines(status, summaries, skipped, kompas is not None), *lock_lines]
     return text_result("\n".join(lines), {
+        **lock_data,
         "folder": str(repo.folder),
         "new": list(status.new),
         "modified": list(status.modified),
@@ -247,7 +290,7 @@ def vcs_commit(env: ToolEnv, arguments: dict) -> ToolResult:
         "title": f"ИИ просит зафиксировать версию: {len(files)} файлов",
         "tool": "vcs_commit",
         "changes": [{"kind": "create", "path": path} for path in files],
-        "note": message,
+        "note": message + _foreign_note(repo, status.paths),
     }
     if env.confirm is None:
         return error_result("Окно подтверждения недоступно: запись отключена")
@@ -327,7 +370,7 @@ def vcs_restore(env: ToolEnv, arguments: dict) -> ToolResult:
         "title": f"Вернуть файл из версии {info['short']}",
         "tool": "vcs_restore",
         "changes": [{"kind": "replace", "path": str(target)}],
-        "note": _version_note(info),
+        "note": _version_note(info) + _foreign_note(repo, [rel]),
     }
     kompas = _kompas(env)
     if _open_in_kompas(kompas, target):
@@ -397,7 +440,9 @@ TOOLS: list[Tool] = [
         description="Что изменилось в папке проекта: новые, изменённые и удалённые файлы (.m3d, .mkga.json "
                     "и другие по настройкам проекта), а для изменённых деталей .m3d — различия сводки с "
                     "зафиксированной версией (масса в г, объём в мм³, габарит в мм, свойства, переменные, "
-                    "дерево построения), если КОМПАС запущен. Ничего не пишет и не создаёт репозиторий: если "
+                    "дерево построения), если КОМПАС запущен. Если проект подключён к серверу, показывает и "
+                    "занятость файлов («Взять в работу» в GitCAD: кто, с какого времени, ветка) по последней "
+                    "проверке сервера; сервер не спрашивает. Ничего не пишет и не создаёт репозиторий: если "
                     "папка не проект, вернёт команду `mkga vcs init`.",
         input_schema={"type": "object", "properties": {"folder": _FOLDER},
                       "required": ["folder"], "additionalProperties": False},

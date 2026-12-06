@@ -963,7 +963,8 @@ class ConflictsDialog(Dialog):
 
     def _fill(self) -> None:
         for i, item in enumerate(self.items):
-            self.tree.insert("", "end", iid=f"c{i}", text=item.path, values=("выберите",))
+            mark = self.win.lock_suffix(item.path) if hasattr(self.win, "lock_suffix") else ""
+            self.tree.insert("", "end", iid=f"c{i}", text=item.path + mark, values=("выберите",))
         if self.items:
             self.tree.selection_set("c0")
         self._highlight()
