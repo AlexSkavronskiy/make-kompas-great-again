@@ -1,6 +1,9 @@
 """Подставной ACP-агент для тестов `mkga/ai/acp.py` (только стандартная библиотека).
 
-    python tests/fake_acp_agent.py [basic|permission|auth|slow|crash|limit|v2]
+    python tests/fake_acp_agent.py [basic|permission|auth|slow|crash|limit|v2|logout|slash_logout|no_logout]
+
+logout: агент объявляет `agentCapabilities.auth.logout` и выходит по методу `logout`; slash_logout: метода нет,
+выход командой `/logout` в разговоре (как codex-acp); no_logout: выйти нельзя никак.
 
 Читает по одному JSON-сообщению на строку, отвечает так же. Ничего не скачивает и окон не открывает.
 """
@@ -32,7 +35,8 @@ if SCENARIO == "auth":
 
 EOF = False
 GARBAGE_SENT = False
-STATE = {"auth": False, "cwd": None, "servers": [], "prompt_id": None}
+STATE = {"auth": SCENARIO != "auth", "cwd": None, "servers": [], "prompt_id": None}
+LOGOUT_CAPS = {"auth": {"logout": {}}} if SCENARIO == "logout" else {}
 
 _LINES: queue.Queue = queue.Queue()
 
@@ -205,6 +209,11 @@ def handle_prompt(request_id, params: dict) -> None:
     if SCENARIO == "permission":
         _permission_turn(request_id, session_id)
         return
+    if SCENARIO == "slash_logout" and text.strip() == "/logout":
+        STATE["auth"] = False
+        _chunk(session_id, "agent_message_chunk", "Logged out")
+        send_result(request_id, {"stopReason": "end_turn"})
+        return
     _basic_turn(request_id, session_id, text)
 
 
@@ -213,10 +222,10 @@ def handle_request(message: dict) -> None:
     method = message.get("method")
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
-        send_result(request_id, {"protocolVersion": PROTOCOL, "agentCapabilities": {},
+        send_result(request_id, {"protocolVersion": PROTOCOL, "agentCapabilities": LOGOUT_CAPS,
                                  "agentInfo": {"name": "fake"}, "authMethods": AUTH_METHODS})
     elif method == "session/new":
-        if SCENARIO == "auth" and not STATE["auth"]:
+        if not STATE["auth"]:
             send_error(request_id, -32000, "Authentication required")
             return
         STATE["cwd"] = params.get("cwd")
@@ -228,6 +237,9 @@ def handle_request(message: dict) -> None:
             send_result(request_id, {})
         else:
             send_error(request_id, -32000, "Authentication required")
+    elif method == "logout" and SCENARIO == "logout":
+        STATE["auth"] = False
+        send_result(request_id, {})
     elif method == "session/prompt":
         handle_prompt(request_id, params)
     elif method == "session/set_mode":

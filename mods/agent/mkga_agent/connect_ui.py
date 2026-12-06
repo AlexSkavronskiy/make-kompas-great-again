@@ -7,7 +7,12 @@
 Страница подписки это три шага с галочками, окно само проверяет каждый шаг раз в пару секунд:
 1) Node.js (кнопка открывает страницу загрузки); 2) агент для MKGA (кнопка «Установить» открывает окно консоли с
 командой npm, человек видит установку); 3) вход в свою подписку (кнопка проверяет и, если нужно, открывает вход
-самого агента). «Начать работу» выбирает агента в чате.
+самого агента). «Начать работу» выбирает агента в чате. Там же пояснение о разрешениях агента и кнопка
+«Всегда разрешать чтение КОМПАС» (A14).
+
+«Уже подключено» (A15): у каждого подключения «Отключить…». Ключ API или своя модель: «Удалить ключ» (запись в
+Диспетчере учётных данных и подключение в providers.json через сессию отката). Подписка: «Выйти из подписки» делает
+сам агент (MKGA вход не хранит), «Убрать из MKGA» прячет агента из списка над чатом, команда удаления адаптера.
 """
 
 from __future__ import annotations
@@ -19,14 +24,16 @@ import subprocess
 import threading
 import tkinter as tk
 import webbrowser
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
-from mkga.ai import acp
+from mkga.ai import accounts, acp
+from mkga.ai.credentials import KeyStoreError
 
+from . import account_ui
 from .acp_ui import label_of, work_dir
 from .providers_ui import _Tile
 
-__all__ = ["ConnectDialog", "NODE_URL", "SUBSCRIPTIONS"]
+__all__ = ["ConnectDialog", "NODE_URL", "SUBSCRIPTIONS", "connected_items"]
 
 NODE_URL = "https://nodejs.org/ru/download"
 
@@ -153,10 +160,19 @@ class ConnectDialog(tk.Toplevel):
         tile.grid(row=len(SUBSCRIPTIONS), column=0, sticky="ew", pady=(0, t.px(8)))
         self.tiles["keys"] = tile
 
-        ready = self._ready_items()
+        ready = connected_items(self.window, self.which)
+        self.disconnect_btns: dict[tuple[str, str], ttk.Button] = {}
         if ready:
-            ttk.Label(self.frame, text="Уже подключено: " + ", ".join(ready), style="TLabel",
-                      wraplength=t.px(620), justify="left").grid(row=3, column=0, sticky="w", pady=(t.pad_small, 0))
+            box = ttk.Frame(self.frame)
+            box.grid(row=3, column=0, sticky="ew", pady=(t.pad_small, 0))
+            box.columnconfigure(0, weight=1)
+            ttk.Label(box, text="Уже подключено:", style="TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+            for index, (kind, ident, label) in enumerate(ready, start=1):
+                ttk.Label(box, text="• " + label, style="TLabel").grid(row=index, column=0, sticky="w")
+                button = ttk.Button(box, text="Отключить…", style="Ghost.TButton",
+                                    command=lambda k=kind, i=ident: self.show_disconnect(k, i))
+                button.grid(row=index, column=1, sticky="e")
+                self.disconnect_btns[(kind, ident)] = button
         other = ttk.Frame(self.frame)
         other.grid(row=4, column=0, sticky="w", pady=(t.pad, 0))
         ttk.Label(other, text="Работаете в Claude Desktop, VS Code или Codex? MKGA можно подключить и к их окну.",
@@ -165,11 +181,6 @@ class ConnectDialog(tk.Toplevel):
         self.apps_btn.grid(row=1, column=0, sticky="w")
         self.frame.rowconfigure(5, weight=1)
         ttk.Button(self.frame, text="Закрыть", command=self.close).grid(row=6, column=0, sticky="e")
-
-    def _ready_items(self) -> list[str]:
-        items = [label_of(spec) for spec in acp.AGENTS if acp.resolve_command(spec, which=self.which)]
-        items += [provider.name for provider in getattr(self.window.config, "providers", [])]
-        return items
 
     def open_keys(self) -> None:
         """Ключ API или своя модель: окно провайдеров сразу на выборе провайдера."""
@@ -220,11 +231,23 @@ class ConnectDialog(tk.Toplevel):
             button.grid(row=index, column=2, sticky="ne", padx=(t.pad_small, 0))
             self.rows[key] = {"mark": mark, "info": info, "button": button, "note": note}
 
+        perms = ttk.Frame(self.frame)
+        perms.grid(row=3, column=0, sticky="ew", pady=(t.pad_small, 0))
+        perms.columnconfigure(0, weight=1)
+        self.permission_note = ttk.Label(perms, text=account_ui.PERMISSION_NOTE, style="Small.Muted.TLabel",
+                                         wraplength=t.px(620), justify="left")
+        self.permission_note.grid(row=0, column=0, sticky="w")
+        self.read_only_btn = None
+        path = account_ui.permissions_file(spec)
+        if path is not None and not accounts.has_read_only_preset(path):
+            self.read_only_btn = ttk.Button(perms, text=account_ui.READ_ONLY_LABEL + "…", style="Ghost.TButton",
+                                            command=self.allow_read_only)
+            self.read_only_btn.grid(row=1, column=0, sticky="w")
         self.message = ttk.Label(self.frame, text="", style="TLabel", wraplength=t.px(620), justify="left")
-        self.message.grid(row=3, column=0, sticky="w", pady=(t.pad_small, 0))
-        self.frame.rowconfigure(4, weight=1)
+        self.message.grid(row=4, column=0, sticky="w", pady=(t.pad_small, 0))
+        self.frame.rowconfigure(5, weight=1)
         bottom = ttk.Frame(self.frame)
-        bottom.grid(row=5, column=0, sticky="ew")
+        bottom.grid(row=6, column=0, sticky="ew")
         bottom.columnconfigure(1, weight=1)
         ttk.Button(bottom, text="← Назад", command=self.show_choice).grid(row=0, column=0, sticky="w")
         self.start_btn = ttk.Button(bottom, text="Начать работу", style="Primary.TButton", command=self.start)
@@ -421,9 +444,173 @@ class ConnectDialog(tk.Toplevel):
 
         threading.Thread(target=work, daemon=True, name="mkga-acp-login").start()
 
+    def allow_read_only(self, confirm=None) -> None:
+        """Набор «чтение КОМПАС всегда» (A14): только инструменты чтения MKGA, через сессию отката."""
+        spec = self.spec
+        if spec is None:
+            return
+        question = (f"{account_ui.READ_ONLY_NOTE} Правила запишутся в настройки {spec.title} в папке MKGA, "
+                    "отменить можно в «Истории изменений» хаба или кнопкой «Сбросить разрешения агента». Разрешить?")
+        if confirm is None:
+            def confirm(text: str) -> bool:
+                return messagebox.askyesno(account_ui.READ_ONLY_LABEL, text, parent=self)
+        if not confirm(question):
+            return
+        ok, text = account_ui.allow_read_only(self.window, spec)
+        self.say(text, error=not ok)
+        if ok and self.read_only_btn is not None:
+            self.read_only_btn.grid_remove()
+
     def start(self) -> None:
         spec = self.spec
         if spec is None:
             return
         self.window.select_acp(spec)
         self.close()
+
+    # ------------------------------------------------------------------ «Отключить…» (A15)
+
+    def show_disconnect(self, kind: str, ident: str) -> None:
+        """Страница отключения: ключ API / своя модель (kind "provider") или агент по подписке (kind "acp")."""
+        self._clear()
+        t = self.theme
+        self.spec = None
+        self.disconnect_target = (kind, ident)
+        self.action_btns: dict[str, ttk.Button] = {}
+        body = ttk.Frame(self.frame, style="Card.TFrame", padding=t.pad)
+        body.grid(row=2, column=0, sticky="ew")
+        body.columnconfigure(0, weight=1)
+
+        def text(row: int, value: str, style: str = "Card.TLabel") -> None:
+            ttk.Label(body, text=value, style=style, wraplength=t.px(600), justify="left").grid(
+                row=row, column=0, columnspan=2, sticky="w", pady=(0, t.pad_small))
+
+        def button(row: int, key: str, caption: str, command, primary: bool = False) -> None:
+            widget = ttk.Button(body, text=caption, command=command,
+                                style="Card.Primary.TButton" if primary else "Card.TButton")
+            widget.grid(row=row, column=0, sticky="w", pady=(0, t.pad))
+            self.action_btns[key] = widget
+
+        if kind == "provider":
+            provider = self.window.config.get(ident)
+            has_key = self._has_key(ident)
+            self._title(f"Отключить «{ident}»", "Что произойдёт:")
+            if has_key:
+                text(0, f"Ключ API хранится в Диспетчере учётных данных Windows (запись MKGA/{ident}). «Удалить ключ» "
+                        f"удалит эту запись и уберёт «{ident}» из списка моделей над чатом.")
+            else:
+                text(0, f"«{ident}» пропадёт из списка моделей над чатом. Ключа у этого подключения нет"
+                        + (" (модель на компьютере)." if provider is not None and not self.window._needs_key(provider)
+                           else "."))
+            text(1, "Открытые и сохранённые диалоги останутся в истории. Файл подключений можно вернуть в «Истории "
+                    "изменений» хаба, но ключ после удаления придётся ввести заново.", "Card.Small.Muted.TLabel")
+            button(2, "remove", "Удалить ключ" if has_key else "Убрать подключение", self.remove_provider, True)
+        else:
+            spec = acp.agent_spec(ident)
+            item = accounts.account(ident)
+            plan = _subscription(ident)[3]
+            self._title(f"Отключить {spec.title}", f"Подписка {plan}. Что можно сделать:")
+            text(0, f"Вход в подписку хранит сам {spec.title}, MKGA его не видит и не хранит. Поэтому выйти может "
+                    f"только сам агент: MKGA попросит его об этом. Выход действует для {spec.title} на всём компьютере "
+                    "(и в терминале, и в других программах), текущий разговор с ним закроется.")
+            button(1, "logout", "Выйти из подписки", self.logout, True)
+            text(2, "Или только убрать из MKGA: агент останется установленным и с входом, но пропадёт из списка над "
+                    "чатом. Вернуть: «Подключить ИИ» → подписка.")
+            button(3, "forget", "Убрать из MKGA", self.forget_agent)
+            text(4, f"Удалить сам адаптер (MKGA ничего не удаляет сам), команда в терминале: {item.uninstall}",
+                 "Card.Small.Muted.TLabel")
+            button(5, "copy", "Копировать команду", lambda: self._copy(item.uninstall))
+
+        self.message = ttk.Label(self.frame, text="", style="TLabel", wraplength=t.px(620), justify="left")
+        self.message.grid(row=3, column=0, sticky="w", pady=(t.pad_small, 0))
+        self.frame.rowconfigure(4, weight=1)
+        bottom = ttk.Frame(self.frame)
+        bottom.grid(row=5, column=0, sticky="ew")
+        ttk.Button(bottom, text="← Назад", command=self.show_choice).grid(row=0, column=0, sticky="w")
+
+    def _has_key(self, name: str) -> bool:
+        try:
+            return bool(self.window.keys.has(name))
+        except (KeyStoreError, ValueError):
+            return False
+
+    def _copy(self, value: str) -> None:
+        self.window.copy_text(value)
+        self.say(f"Скопировано: {value}")
+
+    def _done(self, key: str) -> None:
+        widget = getattr(self, "action_btns", {}).get(key)
+        if widget is not None:
+            try:
+                widget.state(["disabled"])
+            except tk.TclError:
+                pass
+
+    def remove_provider(self) -> None:
+        """«Удалить ключ»: подключение из providers.json (сессия отката) и запись из Диспетчера учётных данных."""
+        _kind, name = self.disconnect_target
+        window = self.window
+        try:
+            accounts.remove_provider(window.config, name, window.keys, lambda title: window.ctx.session(title))
+        except KeyError:
+            self.say(f"Подключения «{name}» уже нет.")
+            return
+        except (KeyStoreError, OSError, ValueError) as exc:
+            self.say(f"Не удалось удалить: {exc}. Ничего не изменено.", error=True)
+            return
+        self._done("remove")
+        window.provider_removed(name)
+        self.say(f"«{name}» отключено, ключ удалён из Диспетчера учётных данных. Открытые диалоги остались.")
+
+    def forget_agent(self) -> None:
+        """«Убрать из MKGA»: агент пропадает из списка над чатом (установка и вход не трогаются)."""
+        _kind, agent_id = self.disconnect_target
+        spec = acp.agent_spec(agent_id)
+        self.window.forget_acp(spec)
+        self._done("forget")
+        self.say(f"{spec.title} убран из списка над чатом. Он остался установленным и с входом.")
+
+    def logout(self) -> None:
+        """«Выйти из подписки»: агент выходит сам (метод ACP `logout` или его команда), в фоне."""
+        _kind, agent_id = self.disconnect_target
+        spec = acp.agent_spec(agent_id)
+        self._done("logout")
+        self.say(f"Прошу {spec.title} выйти из подписки…")
+        factory = self.session_factory
+        kwargs = self._command_kw(spec)
+
+        def work() -> None:
+            try:
+                result = accounts.logout(spec, cwd=work_dir(spec), session_factory=factory, **kwargs)
+            except OSError as exc:
+                result = accounts.LogoutResult("error", f"Агент не запустился: {exc}")
+            self._queue.put((self._logout_result, (spec, result)))
+
+        threading.Thread(target=work, daemon=True, name="mkga-acp-logout").start()
+
+    def _logout_result(self, spec: acp.AgentSpec, result: accounts.LogoutResult) -> None:
+        self.logout_result = result
+        if result.status in ("done", "still", "already"):
+            try:
+                account_ui.after_logout(self.window, spec, result)
+            except Exception:  # noqa: BLE001 - окно агента могли закрыть
+                pass
+            self.say(result.text + " Подключиться снова: «← Назад» и выберите подписку.",
+                     error=result.status == "still")
+            return
+        widget = getattr(self, "action_btns", {}).get("logout")
+        if widget is not None:
+            try:
+                widget.state(["!disabled"])
+            except tk.TclError:
+                pass
+        self.say(result.text, error=result.status == "error")
+
+
+def connected_items(window, which=shutil.which) -> list[tuple[str, str, str]]:
+    """Что уже подключено: [(вид, id, подпись)]; вид "acp" (агент установлен и не убран из MKGA) или "provider"."""
+    hidden = account_ui.hidden_agents(window.ctx)
+    items = [("acp", spec.id, label_of(spec)) for spec in acp.AGENTS
+             if spec.id not in hidden and acp.resolve_command(spec, which=which)]
+    items += [("provider", provider.name, provider.name) for provider in getattr(window.config, "providers", [])]
+    return items
