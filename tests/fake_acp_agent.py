@@ -1,9 +1,11 @@
 """Подставной ACP-агент для тестов `mkga/ai/acp.py` (только стандартная библиотека).
 
-    python tests/fake_acp_agent.py [basic|permission|auth|slow|crash|limit|v2|logout|slash_logout|no_logout]
+    python tests/fake_acp_agent.py [basic|permission|auth|slow|crash|limit|v2|logout|slash_logout|no_logout|media]
 
 logout: агент объявляет `agentCapabilities.auth.logout` и выходит по методу `logout`; slash_logout: метода нет,
 выход командой `/logout` в разговоре (как codex-acp); no_logout: выйти нельзя никак.
+media: как basic, но агент объявляет promptCapabilities (image, embeddedContext) и отвечает списком видов блоков
+задания («блоки: text,image,resource»), чтобы тест видел, как ушли вложения.
 
 Читает по одному JSON-сообщению на строку, отвечает так же. Ничего не скачивает и окон не открывает.
 """
@@ -214,6 +216,9 @@ def handle_prompt(request_id, params: dict) -> None:
         _chunk(session_id, "agent_message_chunk", "Logged out")
         send_result(request_id, {"stopReason": "end_turn"})
         return
+    if SCENARIO == "media":
+        kinds = [str(b.get("type")) for b in params.get("prompt") or [] if isinstance(b, dict)]
+        text = "блоки: " + ",".join(kinds)
     _basic_turn(request_id, session_id, text)
 
 
@@ -222,7 +227,10 @@ def handle_request(message: dict) -> None:
     method = message.get("method")
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
-        send_result(request_id, {"protocolVersion": PROTOCOL, "agentCapabilities": LOGOUT_CAPS,
+        capabilities = dict(LOGOUT_CAPS)
+        if SCENARIO == "media":
+            capabilities["promptCapabilities"] = {"image": True, "embeddedContext": True}
+        send_result(request_id, {"protocolVersion": PROTOCOL, "agentCapabilities": capabilities,
                                  "agentInfo": {"name": "fake"}, "authMethods": AUTH_METHODS})
     elif method == "session/new":
         if not STATE["auth"]:

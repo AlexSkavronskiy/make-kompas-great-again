@@ -689,6 +689,94 @@ class AgentWindowTests(unittest.TestCase):
         for path in (self.base / "conversations").glob("*.json"):
             self.assertNotIn(KEY, path.read_text(encoding="utf-8"))
 
+    # ------------------------------------------------------------------ вложения (A17)
+
+    def _png_file(self, name: str = "чертёж.png") -> Path:
+        from mkga.ai.attachments import encode_png
+
+        path = self.base / name
+        path.write_bytes(encode_png(4, 3, (b"\x00" + b"\x10\x20\x30" * 4) * 3))
+        return path
+
+    def test_attach_and_send_image_to_model(self) -> None:
+        window = self._make([Reply(text="Вижу чертёж")])
+        asked = []
+        window._confirm_attachments = lambda lines: asked.append(lines) or True
+        path = self._png_file()
+        original = path.read_bytes()
+        self.assertEqual(window.attachments.add_paths([path]), 1)
+        window.root.update()
+        self.assertEqual(len(window.attachments.tiles), 1)
+        self.assertTrue(window.attachments.frame.winfo_ismapped())
+        self.assertEqual(str(window.send_btn.cget("state")), "normal")       # можно отправить без текста
+        self._send("построй по чертежу")
+        self.assertTrue(self._pump(6, lambda: not window._running), "агент не завершился")
+        self.assertEqual(len(asked), 1)                     # модель m1 неизвестна: человек предупреждён
+        self.assertIn("Неизвестно", asked[0][0])
+        client = window.client_factory("Тест", None)
+        sent = client.calls[0][-1]["content"]
+        self.assertIn("image", [b["type"] for b in sent])
+        self.assertEqual(window.attachments.items, [])
+        self.assertFalse(window.attachments.frame.winfo_ismapped())
+        transcript = window.text.get("1.0", "end")
+        self.assertIn("Вложение: чертёж.png", transcript)
+        saved = self.history.load(self.history.list()[0].id)
+        block = [b for b in saved.messages[0]["content"] if b.get("type") == "attachment"][0]
+        copy = self.history.attachment_path(block["file"])
+        self.assertTrue(copy.is_file())
+        self.assertEqual(copy.parent.parent, self.base / "conversations")
+        self.assertEqual(path.read_bytes(), original)       # файл человека только прочитан
+        window.new_conversation()
+        window.open_conversation(saved.id)
+        self.assertIn("Вложение: чертёж.png", window.text.get("1.0", "end"))
+
+    def test_attach_cross_removes_and_bad_file_explained(self) -> None:
+        window = self._make([Reply(text="x")])
+        window.attachments.add_paths([self._png_file("a.png"), self._png_file("b.png")])
+        window.root.update()
+        window.attachments.tiles[0].close_button.invoke()
+        window.root.update()
+        self.assertEqual([a.name for a in window.attachments.items], ["b.png"])
+        kompas = self.base / "деталь.m3d"
+        kompas.write_bytes(b"\x00\x01kompas")
+        self.assertEqual(window.attachments.add_paths([kompas]), 0)
+        self.assertIn("файл КОМПАС", window.text.get("1.0", "end"))
+
+    def test_text_only_model_warns_before_sending(self) -> None:
+        self.config.providers[0].model = "deepseek-chat"
+        self.config.providers[0].models = ["deepseek-chat"]
+        window = self._make([Reply(text="x")])
+        asked = []
+        window._confirm_attachments = lambda lines: asked.append(lines) or False
+        window.attachments.add_paths([self._png_file()])
+        self._send("смотри")
+        window.root.update()
+        self.assertEqual(len(asked), 1)
+        self.assertIn("не принимает картинки", asked[0][0])
+        self.assertFalse(window._running)
+        self.assertEqual(window.client_factory("Тест", None).calls, [])
+        self.assertEqual(len(window.attachments.items), 1)          # отмена: вложения остались
+        self.assertEqual(self.history.list(), [])
+
+    def test_ctrl_v_without_windows_pastes_text(self) -> None:
+        from types import SimpleNamespace
+
+        window = self._make([Reply(text="x")])
+        event = SimpleNamespace(keysym="v", keycode=55)
+        if sys.platform != "win32":
+            self.assertIsNone(window.attachments.on_ctrl_key(event))
+            self.assertFalse(window.attachments.paste())
+            self.assertFalse(window.attachments.enable_drop())
+
+    def test_acp_agent_gets_image_block(self) -> None:
+        window = self._acp_window("media")
+        window.attachments.add_paths([self._png_file()])
+        self._send("построй")
+        self.assertTrue(self._pump(10, lambda: not window._running), "ход не завершился")
+        transcript = window.text.get("1.0", "end")
+        self.assertIn("блоки: text,image", transcript)
+        self.assertIn("Вложение: чертёж.png", transcript)
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

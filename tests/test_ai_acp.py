@@ -128,6 +128,27 @@ class BasicTurnTests(AcpTestBase):
         self.assertEqual("".join(e["delta"] for e in events if e["type"] == "text"), "При")
 
 
+class AttachmentPromptTests(AcpTestBase):
+    """A17: агент объявляет promptCapabilities, задание уходит блоками (картинка, ресурс)."""
+
+    def test_prompt_capabilities_and_blocks(self):
+        session = self.make_session("media")
+        session.start()
+        self.assertEqual(session.prompt_capabilities, {"image": True, "embeddedContext": True})
+        blocks = [{"type": "text", "text": "построй"},
+                  {"type": "image", "mimeType": "image/png", "data": "AAAA"},
+                  {"type": "resource", "resource": {"uri": "file:///tmp/a.txt", "mimeType": "text/plain",
+                                                    "text": "Ø20"}}]
+        events, _messages = self.run_prompt(session, blocks)
+        text = "".join(e.get("delta", "") for e in events if e.get("type") == "text")
+        self.assertIn("блоки: text,image,resource", text)
+
+    def test_no_capabilities_by_default(self):
+        session = self.make_session()
+        session.start()
+        self.assertEqual(session.prompt_capabilities, {})
+
+
 class PermissionTests(AcpTestBase):
     def _ask(self, answer):
         calls = []

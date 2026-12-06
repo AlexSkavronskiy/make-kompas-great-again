@@ -8,7 +8,10 @@
     {"role": "tool", "tool_call_id": str, "name": str, "is_error": bool, "content": [блок, ...]}
 
 Блоки: {"type": "text", "text"}, {"type": "image", "mime", "data" (base64)},
-{"type": "tool_call", "id", "name", "arguments" (dict)}.
+{"type": "tool_call", "id", "name", "arguments" (dict)},
+{"type": "document", "mime", "name", "data" (base64)} (PDF человека, только в запросе к провайдеру),
+{"type": "attachment", "kind", "name", "mime", "size", "file"} (ссылка на копию вложения в истории; перед запросом
+заменяется блоками выше, `mkga.ai.attachments.expand_for_model`).
 """
 
 from __future__ import annotations

@@ -529,6 +529,7 @@ class AcpSession:
         self.auth_methods: list[dict] = []
         self.session_id: str | None = None
         self.modes: dict = {}
+        self.prompt_capabilities: dict = {}    # promptCapabilities агента: {"image", "audio", "embeddedContext"}
 
         # Состояние текущего хода.
         self._on_event: Callable[[dict], None] | None = None
@@ -596,6 +597,10 @@ class AcpSession:
         self.agent_capabilities = caps if isinstance(caps, dict) else {}
         methods = result.get("authMethods")
         self.auth_methods = [m for m in methods if isinstance(m, dict)] if isinstance(methods, list) else []
+        caps = result.get("agentCapabilities") if isinstance(result.get("agentCapabilities"), dict) else {}
+        prompt_caps = caps.get("promptCapabilities")
+        self.prompt_capabilities = ({str(k): bool(v) for k, v in prompt_caps.items()}
+                                    if isinstance(prompt_caps, dict) else {})
         self._initialized = True
         if open_session:
             self.new_session()
@@ -647,9 +652,10 @@ class AcpSession:
         args = method.get("args")
         return list(command) + (list(args) if isinstance(args, list) else [])
 
-    def prompt(self, text: str, on_event: Callable[[dict], None], ask_permission: AskPermission,
+    def prompt(self, text: str | list[dict], on_event: Callable[[dict], None], ask_permission: AskPermission,
                cancel: threading.Event | None = None) -> list[dict]:
-        """Один ход: `session/prompt` {sessionId, prompt: [{"type": "text", "text": text}]}, ждать stopReason без
+        """Один ход: `session/prompt` {sessionId, prompt: [{"type": "text", "text": text}]} (или готовый список блоков
+        ACP, если text это список: картинки и файлы, `mkga.ai.attachments.acp_prompt`), ждать stopReason без
         таймаута (ход агента может длиться долго), но с отменой: если `cancel` установлен, послать уведомление
         `session/cancel` {sessionId}, ответить на ожидающие запросы разрешения {"outcome": {"outcome": "cancelled"}}
         и дождаться ответа на prompt. Процесс умер -> событие error kind "exited".
@@ -677,7 +683,7 @@ class AcpSession:
         try:
             result = conn.request("session/prompt", {
                 "sessionId": self.session_id,
-                "prompt": [{"type": "text", "text": text}],
+                "prompt": list(text) if isinstance(text, list) else [{"type": "text", "text": text}],
             })
             if isinstance(result, dict) and isinstance(result.get("stopReason"), str):
                 stop_reason = result["stopReason"]
