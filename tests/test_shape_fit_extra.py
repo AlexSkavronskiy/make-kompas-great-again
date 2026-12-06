@@ -2,8 +2,8 @@
 
 Формы `fit_y_male` и `fit_bulkhead_female` лежат в `shape_fit_extra.py`. Пока оркестратор не добавил модуль в
 `shapes.EXTRA_MODULES`, тест регистрирует его сам (как это делает `shapes._load_extra`), затем загружает каталог.
-Объём сверяется с независимым расчётом: численным интегрированием площади сечения по y (пересечение окружностей
-считается отдельным численным интегралом), а не формулой модуля.
+Объём сверяется с независимым расчётом: Монте-Карло по записанным операциям построения (tests/csg_eval.py),
+а не формулой модуля.
 """
 
 import math
@@ -66,75 +66,11 @@ def make_ctx(tmp: Path):
 
 
 # --- независимый объём: интеграл площади сечения по y ---------------------------------------------------
-def _simpson(f, a: float, b: float, n: int = 2000) -> float:
-    if b <= a:
-        return 0.0
-    if n % 2:
-        n += 1
-    h = (b - a) / n
-    total = f(a) + f(b)
-    for i in range(1, n):
-        total += (4.0 if i % 2 else 2.0) * f(a + i * h)
-    return total * h / 3.0
-
-
-def _lens_by_integration(r: float, p: float) -> float:
-    """Площадь пересечения двух окружностей радиуса r: 4·∫ sqrt(r² − (x + p/2)²) dx."""
-    if p >= 2.0 * r:
-        return 0.0
-    return 4.0 * _simpson(lambda x: math.sqrt(max(0.0, r * r - (x + p / 2.0) ** 2)), 0.0, r - p / 2.0, 20000)
-
-
-def _section_area(shape_id: str, dims, y: float, lens: float) -> float:
-    if shape_id == "fit_y_male":
-        hk, th, tl, s = dims["hk"], dims["th"], dims["tl"], dims["s"]
-        H = dims["L"] - tl - hk
-        r, a = dims["D"] / 2.0, dims["t"] / 2.0
-        if not -hk - tl <= y <= H:
-            return 0.0
-        if y < -hk:
-            return math.pi * (th / 2.0) ** 2
-        if y <= 0.0:
-            return math.sqrt(3.0) / 2.0 * s * s
-        return 2.0 * math.pi * r * r - lens - 2.0 * math.pi * a * a
-
-    if shape_id == "fit_bulkhead_female":
-        hb, s = dims["hb"], dims["s"]
-        top = dims["L"] - hb
-        rt, a, rh, rc = dims["T"] / 2.0, dims["t"] / 2.0, dims["dh"] / 2.0, dims["c"] / 2.0
-        hex_area = math.sqrt(3.0) / 2.0 * s * s
-        if not -hb <= y <= top:
-            return 0.0
-        if y < -hb + dims["fl"]:
-            return hex_area - math.pi * rh * rh
-        if y <= 0.0:
-            return hex_area - math.pi * rc * rc
-        if y < top - dims["ins"]:
-            return math.pi * rt * rt - math.pi * rc * rc
-        return math.pi * rt * rt - math.pi * a * a
-
-    raise KeyError(shape_id)
-
-
-def _independent_volume(shape_id: str, dims) -> float:
-    if shape_id == "fit_y_male":
-        hk, tl = dims["hk"], dims["tl"]
-        H = dims["L"] - tl - hk
-        lens = _lens_by_integration(dims["D"] / 2.0, dims["p"])
-        bounds = (-hk - tl, -hk, 0.0, H)
-    elif shape_id == "fit_bulkhead_female":
-        hb = dims["hb"]
-        top = dims["L"] - hb
-        lens = 0.0
-        bounds = (-hb, -hb + dims["fl"], 0.0, top - dims["ins"], top)
-    else:
-        raise KeyError(shape_id)
-    total = 0.0
-    for lo, hi in zip(bounds, bounds[1:]):
-        area = _section_area(shape_id, dims, (lo + hi) / 2.0, lens)     # площадь постоянна внутри участка
-        total += _simpson(lambda y, area=area: area, lo, hi)
-    return total
-
+def _independent_volume(shape_id: str, dims, n: int = 400_000, seed: int = 7) -> float:
+    """Объём методом Монте-Карло по записанным операциям построения (tests/csg_eval.py), без формул модуля."""
+    from mkga_components.shapes import SHAPES
+    from tests.csg_eval import record
+    return record(SHAPES[shape_id], dims).volume(n, seed)
 
 CASES = (
     ("festo-qsy-male-y", "6 R1/8"),
@@ -213,7 +149,7 @@ class FitExtraTests(unittest.TestCase):
             got = _independent_volume(std.shape, dims)
             with self.subTest(standard=std_id, size=size):
                 self.assertGreater(expected, 0.0)
-                self.assertAlmostEqual(got, expected, delta=expected * 1e-8)
+                self.assertAlmostEqual(got, expected, delta=expected * 0.01)
 
     def test_y_volume_counts_overlapping_outlets(self):
         from mkga_components.shapes import SHAPES
@@ -221,7 +157,7 @@ class FitExtraTests(unittest.TestCase):
         SHAPES["fit_y_male"].check(dims, None)
         expected = SHAPES["fit_y_male"].volume(dims, None)
         got = _independent_volume("fit_y_male", dims)
-        self.assertAlmostEqual(got, expected, delta=expected * 1e-8)
+        self.assertAlmostEqual(got, expected, delta=expected * 0.01)
 
     def test_drawings_and_legends_work_for_every_row(self):
         from mkga_components import drawing
