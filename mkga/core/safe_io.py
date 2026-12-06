@@ -379,6 +379,20 @@ class BackupStore:
                 restored.append(op.path)
         return UndoReport(ok=True, restored=restored)
 
+    def snapshot_size(self, session_id: str, op: Operation) -> int | None:
+        """Размер файла ДО операции (по снимку в хранилище; файлы пользователя не читаются). None: снимка нет."""
+        if not op.snapshot:
+            return None
+        try:
+            return (self.root / session_id / op.snapshot).stat().st_size
+        except OSError:
+            return None
+
+    @staticmethod
+    def changed_after(op: Operation) -> bool:
+        """Файл изменили после операции? Та же проверка, что отказ отката без force (для показа заранее)."""
+        return BackupStore._conflict(op)
+
     @staticmethod
     def _conflict(op: Operation) -> bool:
         """Файл изменили после сессии? Тогда откат затёр бы чужую работу."""

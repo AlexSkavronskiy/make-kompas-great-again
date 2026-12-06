@@ -8,7 +8,8 @@ from unittest import mock
 
 from mkga.core.safe_io import BackupStore
 from mkga.hub_model import (
-    AVAILABLE, INSTALLED, LOCAL, UPDATE, build_rows, filter_rows, history_rows, missing_requirements, parse_version,
+    AVAILABLE, INSTALLED, LOCAL, UPDATE, build_rows, check_history_row, filter_rows, format_size, history_rows,
+    missing_requirements, parse_version, plan_text, undo_plan_text,
 )
 from mkga.launcher import mod_command, start_mod
 from mkga.manifest import parse_manifest
@@ -87,6 +88,97 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual([(r.mod_id, r.status_label, r.files, r.can_undo) for r in rows],
                              [("m2", "Применено", 1, True), ("m1", "Откачено", 1, False)])
             self.assertRegex(rows[0].when, r"^\d\d\.\d\d\.\d{4} \d\d:\d\d$")
+
+
+class HistoryDetailsTests(unittest.TestCase):
+    """Подробности записи истории (T06): файлы, действия, размеры до/после, правки после операции."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.store = BackupStore(self.tmp / "s", trash=lambda p: p.unlink())
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _session(self):
+        changed, created, removed = self.tmp / "a.txt", self.tmp / "b.txt", self.tmp / "c.txt"
+        changed.write_bytes(b"12345")
+        removed.write_bytes(b"123")
+        with self.store.begin("m1", "Три файла") as s:
+            s.write_bytes(changed, b"1234567")
+            s.write_bytes(created, b"xy")
+            s.delete(removed)
+        return changed, created, removed
+
+    def test_rows_list_files_without_reading_user_files(self):
+        changed, created, removed = self._session()
+        (row,) = history_rows(self.store)
+        self.assertEqual([(c.name, c.action_label, c.size_before) for c in row.changes],
+                         [("a.txt", "Изменён", 5), ("b.txt", "Создан", None), ("c.txt", "Удалён", 3)])
+        self.assertFalse(any(c.checked for c in row.changes))       # без проверки размеры «после» неизвестны
+        self.assertEqual([c.size_text for c in row.changes], ["5 Б", "—", "3 Б → в корзине"])
+
+    def test_check_fills_sizes_after_and_finds_later_edits(self):
+        changed, created, removed = self._session()
+        (row,) = history_rows(self.store)
+        checked = check_history_row(self.store, row)
+        self.assertEqual([c.size_text for c in checked.changes], ["5 Б → 7 Б", "— → 2 Б", "3 Б → в корзине"])
+        self.assertEqual(checked.conflicts, [])
+        created.write_bytes(b"user edit")
+        checked = check_history_row(self.store, row)
+        self.assertEqual([c.name for c in checked.conflicts], ["b.txt"])
+        self.assertEqual(checked.changes[1].size_text, "— → изменён")
+
+    def test_undo_plan_says_what_comes_back(self):
+        changed, created, removed = self._session()
+        created.write_bytes(b"user edit")
+        row = check_history_row(self.store, history_rows(self.store)[0])
+        text = undo_plan_text(row)
+        self.assertIn("«Три файла»", text)
+        self.assertIn("a.txt: вернётся прежний (5 Б)", text)
+        self.assertIn("b.txt: созданный файл уйдёт в корзину", text)
+        self.assertIn("c.txt: будет восстановлен (3 Б)", text)
+        self.assertIn("Внимание: после операции изменены файлы: b.txt", text)
+        self.assertEqual(changed.read_bytes(), b"1234567")          # ни проверка, ни текст ничего не меняют
+
+    def test_undone_sessions_are_not_checked(self):
+        self._session()
+        (row,) = history_rows(self.store)
+        self.store.undo(row.id)
+        (row,) = history_rows(self.store)
+        self.assertIs(check_history_row(self.store, row), row)
+
+    def test_long_undo_plan_is_shortened(self):
+        files = [self.tmp / f"f{i}.txt" for i in range(20)]
+        with self.store.begin("m1", "Много") as s:
+            for f in files:
+                s.write_bytes(f, b"x")
+        text = undo_plan_text(history_rows(self.store)[0], limit=5)
+        self.assertIn("…и ещё 15", text)
+
+    def test_format_size(self):
+        self.assertEqual([format_size(n) for n in (None, 0, 1023, 1536, 5 * 1024 * 1024)],
+                         ["—", "0 Б", "1023 Б", "1,5 КБ", "5,0 МБ"])
+
+
+class PlanTextTests(unittest.TestCase):
+    def test_plan_lines(self):
+        from mkga.installer import INSTALL, KEEP, REMOVE, REPLACE, PlannedChange
+        text = plan_text([
+            PlannedChange(INSTALL, "/m/a", "a", "А", "0.1.0", files=3, size=2048),
+            PlannedChange(INSTALL, "/m/b", "b", "Б", "1.0.0"),
+            PlannedChange(REPLACE, "/m/c", "c", "В", "0.2.0", old_version="0.1.0"),
+            PlannedChange(REMOVE, "/m/d", "d", "Г", "0.3.0", files=4, size=10),
+            PlannedChange(KEEP, "/data/d", "d", "Г"),
+        ])
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "• Будет создана папка /m/a: «А» 0.1.0 Beta (файлов 3, 2,0 КБ).")
+        self.assertIn("после скачивания и проверки хеша", lines[1])
+        self.assertIn("/m/c: 0.1.0 Beta → 0.2.0 Beta, старая версия удаляется целиком", lines[2])
+        self.assertEqual(lines[3], "• Будет удалена папка /m/d: «Г» 0.3.0 Beta (файлов 4, 10 Б).")
+        self.assertEqual(lines[4], "• Не затрагивается: /data/d (настройки и данные мода).")
+        self.assertEqual(plan_text([]), "Менять нечего.")
 
 
 class RequirementsTests(unittest.TestCase):
