@@ -393,6 +393,11 @@ class HubTests(unittest.TestCase):
         self.assertEqual(len(names), 2)
         self.assertTrue(names[0].endswith(".m3d") and names[1].endswith(".mkga.json"), names)
         self.assertTrue(all("…" in n for n in names), names)
+        # столбец «Размер» вмещает самый длинный текст размера
+        from tkinter import font
+        fnt = font.nametofont("TkDefaultFont")
+        sizes = [win.h_files.item(i, "values")[2] for i in win.h_files.get_children()]
+        self.assertGreaterEqual(int(win.h_files.column("size", "width")), max(fnt.measure(t) for t in sizes))
 
     def test_undo_conflict_asks_and_can_be_declined(self):
         f = self._make_history()

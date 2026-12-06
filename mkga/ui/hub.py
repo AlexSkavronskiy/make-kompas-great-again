@@ -881,7 +881,15 @@ class HubWindow(WindowBase):
         if not changes:
             return
         fnt = font.nametofont("TkDefaultFont")
-        room = max(int(self.h_files.column("file", "width")) - self.theme.px(14), self.theme.px(30))
+        pad = self.theme.px(14)
+        # «Размер» по самому длинному тексту («335,2 КБ → 335,2 КБ»), иначе правый край обрезался (06.12.2026)
+        size_w = max([fnt.measure(c.size_text) for c in changes] + [fnt.measure("РАЗМЕР")]) + pad
+        if int(self.h_files.column("size", "width")) != size_w:
+            self.h_files.column("size", width=size_w, minwidth=size_w)
+        tree_w = self.h_files.winfo_width()
+        file_w = (tree_w - size_w - int(self.h_files.column("action", "width")) if tree_w > 1
+                  else int(self.h_files.column("file", "width")))   # столбец «Файл» тянется: ширина ещё не пересчитана
+        room = max(file_w - pad, self.theme.px(30))
         fits = lambda text: fnt.measure(text) <= room  # noqa: E731
         for i, c in enumerate(changes):
             iid = str(i)
