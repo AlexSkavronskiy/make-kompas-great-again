@@ -13,3 +13,5 @@ dist/
 *.cdw
 *.frw
 *.spw
+# настройки и ключи Pi (субагенты ollama)
+.pi/
