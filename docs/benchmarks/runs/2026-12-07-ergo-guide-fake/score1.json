@@ -1,0 +1,215 @@
+{
+  "schema": 1,
+  "fake_kompas": true,
+  "note": "фейковый КОМПАС, не живой прогон",
+  "kompas_version": "24.0.3.0",
+  "tasks_total": 10,
+  "results": [
+    {
+      "task": 1,
+      "model": "ergo",
+      "file": "01-ergo.mkga.json",
+      "status": "ok",
+      "volume_mm3": 5717.69863,
+      "expected_volume_mm3": 5717.69863,
+      "volume_rel_error": 0.0,
+      "extents_mm": [
+        20.0,
+        20.0,
+        20.0
+      ],
+      "expected_extents_mm": [
+        20,
+        20,
+        20
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 2,
+      "model": "ergo",
+      "file": "02-ergo.mkga.json",
+      "status": "ok",
+      "volume_mm3": 233.030777,
+      "expected_volume_mm3": 233.030777,
+      "volume_rel_error": 0.0,
+      "extents_mm": [
+        1.6,
+        16.0,
+        16.0
+      ],
+      "expected_extents_mm": [
+        1.6,
+        16,
+        16
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 3,
+      "model": "ergo",
+      "file": "03-ergo.mkga.json",
+      "status": "ok",
+      "volume_mm3": 11607.300918,
+      "expected_volume_mm3": 11607.300918,
+      "volume_rel_error": 0.0,
+      "extents_mm": [
+        5.0,
+        40.0,
+        60.0
+      ],
+      "expected_extents_mm": [
+        5,
+        40,
+        60
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 4,
+      "model": "ergo",
+      "file": "04-ergo.mkga.json",
+      "status": "ok",
+      "volume_mm3": 624.60327,
+      "expected_volume_mm3": 624.60327,
+      "volume_rel_error": 0.0,
+      "extents_mm": [
+        6.5,
+        13.0,
+        15.011106
+      ],
+      "expected_extents_mm": [
+        6.5,
+        13,
+        15.011107
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 5,
+      "model": "ergo",
+      "file": "05-ergo.mkga.json",
+      "status": "ok",
+      "volume_mm3": 13681.636006,
+      "expected_volume_mm3": 13681.636006,
+      "volume_rel_error": 1.3295116188569526e-16,
+      "extents_mm": [
+        20.0,
+        20.0,
+        65.0
+      ],
+      "expected_extents_mm": [
+        20,
+        20,
+        65
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 6,
+      "model": "ergo",
+      "file": "06-ergo.mkga.json",
+      "status": "ok",
+      "volume_mm3": 8550.0,
+      "expected_volume_mm3": 8550.0,
+      "volume_rel_error": 0.0,
+      "extents_mm": [
+        30.0,
+        30.0,
+        50.0
+      ],
+      "expected_extents_mm": [
+        30,
+        30,
+        50
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 7,
+      "model": "ergo",
+      "file": "07-ergo.mkga.json",
+      "status": "ok",
+      "volume_mm3": 18749.024957,
+      "expected_volume_mm3": 18749.024957,
+      "volume_rel_error": 0.0,
+      "extents_mm": [
+        8.0,
+        60.0,
+        60.0
+      ],
+      "expected_extents_mm": [
+        8,
+        60,
+        60
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 8,
+      "model": "ergo",
+      "file": "08-ergo.mkga.json",
+      "status": "build_error",
+      "volume_mm3": null,
+      "expected_volume_mm3": 5111.371247,
+      "volume_rel_error": null,
+      "extents_mm": null,
+      "expected_extents_mm": [
+        20,
+        30,
+        30
+      ],
+      "extents_ok": false,
+      "error": "объём 12544.3795 мм³ отличается от ожидаемого 5111.3712 мм³ на 1.45e+00 (допуск 1e-06; отношение фактического к ожидаемому 2.454). Как исправить: не вырезано отверстие или паз: проверьте cut: true и направление выреза"
+    },
+    {
+      "task": 9,
+      "model": "ergo",
+      "file": "09-ergo.mkga.json",
+      "status": "ok",
+      "volume_mm3": 3280.0,
+      "expected_volume_mm3": 3280.0,
+      "volume_rel_error": 1.38642485026361e-16,
+      "extents_mm": [
+        4.0,
+        20.0,
+        50.0
+      ],
+      "expected_extents_mm": [
+        4,
+        20,
+        50
+      ],
+      "extents_ok": true,
+      "error": ""
+    },
+    {
+      "task": 10,
+      "model": "ergo",
+      "file": "10-ergo.mkga.json",
+      "status": "ok",
+      "volume_mm3": 3413.864017,
+      "expected_volume_mm3": 3413.864017,
+      "volume_rel_error": 1.3320605291691786e-16,
+      "extents_mm": [
+        20.0,
+        20.0,
+        20.0
+      ],
+      "expected_extents_mm": [
+        20,
+        20,
+        20
+      ],
+      "extents_ok": true,
+      "error": ""
+    }
+  ]
+}

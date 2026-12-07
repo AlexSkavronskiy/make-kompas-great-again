@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "name": "Кронштейн Г-образный 45x35x4, два отверстия D2,5",
+  "params": {
+    "A": 45,
+    "B": 35,
+    "t": 4,
+    "d": 2.5
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "profile",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "polyline": {
+            "points": [
+              [0, 0],
+              ["A", 0],
+              ["A", "t"],
+              ["t", "t"],
+              ["t", "B"],
+              [0, "B"]
+            ],
+            "closed": true
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "profile",
+      "depth": "t"
+    },
+    {
+      "op": "sketch",
+      "id": "holes",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": "A - 10",
+            "y": "t/2",
+            "r": "d/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "t/2",
+            "y": "B - 10",
+            "r": "d/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "holes",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Кронштейн Г-образный 45x35x4",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    }
+  },
+  "expect": {
+    "volume_mm3": "(A*t + (B - t)*t)*t - 2*pi*(d/2)**2*t",
+    "volume_tol": 1e-6,
+    "bbox_mm": [0, 0, 0, "A", "B", "t"],
+    "bbox_tol_mm": 0.001
+  }
+}

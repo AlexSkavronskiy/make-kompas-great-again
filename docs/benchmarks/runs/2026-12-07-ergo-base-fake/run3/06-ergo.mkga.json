@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "name": "Уголок L 30×30, толщина 3, длина 50",
+  "params": {
+    "A": 30,
+    "B": 30,
+    "t": 3,
+    "L": 50
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "profile",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "polyline": {
+            "points": [
+              [0, 0],
+              ["A", 0],
+              ["A", "t"],
+              ["t", "t"],
+              ["t", "B"],
+              [0, "B"]
+            ],
+            "closed": true
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "profile",
+      "depth": "L"
+    }
+  ],
+  "props": {
+    "title": "Уголок L 30×30×3, длина 50"
+  },
+  "expect": {
+    "volume_mm3": "(A*B-(A-t)*(B-t))*L",
+    "volume_tol": 1e-6,
+    "bbox_mm": [0, 0, 0, "A", "B", "L"],
+    "bbox_tol_mm": 0.001
+  }
+}

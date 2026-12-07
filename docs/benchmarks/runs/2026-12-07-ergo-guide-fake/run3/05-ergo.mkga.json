@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "name": "Вал ступенчатый Ø20×30, Ø14×20, Ø10×15",
+  "params": {
+    "D1": 20,
+    "L1": 30,
+    "D2": 14,
+    "L2": 20,
+    "D3": 10,
+    "L3": 15
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "profile",
+      "plane": "XOZ",
+      "shapes": [
+        {
+          "polyline": {
+            "points": [
+              [0, 0],
+              ["D1/2", 0],
+              ["D1/2", "-L1"],
+              ["D2/2", "-L1"],
+              ["D2/2", "-(L1+L2)"],
+              ["D3/2", "-(L1+L2)"],
+              ["D3/2", "-(L1+L2+L3)"],
+              [0, "-(L1+L2+L3)"]
+            ],
+            "closed": true
+          }
+        }
+      ]
+    },
+    {
+      "op": "revolve",
+      "sketch": "profile",
+      "axis": "OZ",
+      "angle": 360
+    }
+  ],
+  "props": {
+    "title": "Вал ступенчатый Ø20×30, Ø14×20, Ø10×15",
+    "marking": "",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    },
+    "spec_section": 30,
+    "color": [180, 180, 190]
+  },
+  "expect": {
+    "volume_mm3": "pi/4*(D1**2*L1 + D2**2*L2 + D3**2*L3)",
+    "volume_tol": 1e-6,
+    "bbox_mm": [
+      "-D1/2",
+      "-D1/2",
+      0,
+      "D1/2",
+      "D1/2",
+      "L1+L2+L3"
+    ],
+    "bbox_tol_mm": 0.001
+  }
+}

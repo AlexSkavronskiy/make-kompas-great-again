@@ -1,0 +1,123 @@
+{
+  "schema": 1,
+  "name": "Фланец Ø60×8; центральное отверстие Ø20; 6 отверстий Ø6 на Ø45",
+  "params": {
+    "D": 60,
+    "d": 20,
+    "t": 8,
+    "Db": 45,
+    "dh": 6
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "flange_outer",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": 0,
+            "y": 0,
+            "r": "D/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "flange_outer",
+      "depth": "t"
+    },
+    {
+      "op": "sketch",
+      "id": "central_hole",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": 0,
+            "y": 0,
+            "r": "d/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "central_hole",
+      "direction": "both"
+    },
+    {
+      "op": "sketch",
+      "id": "bolt_holes",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": "Db/2*cos(0)",
+            "y": "Db/2*sin(0)",
+            "r": "dh/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "Db/2*cos(60)",
+            "y": "Db/2*sin(60)",
+            "r": "dh/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "Db/2*cos(120)",
+            "y": "Db/2*sin(120)",
+            "r": "dh/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "Db/2*cos(180)",
+            "y": "Db/2*sin(180)",
+            "r": "dh/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "Db/2*cos(240)",
+            "y": "Db/2*sin(240)",
+            "r": "dh/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "Db/2*cos(300)",
+            "y": "Db/2*sin(300)",
+            "r": "dh/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "bolt_holes",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Фланец Ø60×8",
+    "marking": "",
+    "spec_section": 30
+  },
+  "expect": {
+    "volume_mm3": "pi*t/4*(D**2-d**2-6*dh**2)",
+    "volume_tol": 1e-6,
+    "bbox_mm": [
+      "-D/2",
+      "-D/2",
+      0,
+      "D/2",
+      "D/2",
+      "t"
+    ],
+    "bbox_tol_mm": 0.001
+  }
+}

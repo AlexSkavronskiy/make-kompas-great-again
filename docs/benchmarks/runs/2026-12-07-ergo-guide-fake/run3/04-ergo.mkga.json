@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "name": "Гайка шестигранная 13x6,5; отверстие Ø8",
+  "params": {
+    "S": 13,
+    "H": 6.5,
+    "d": 8
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "hex",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "polygon": {
+            "sides": 6,
+            "cx": 0,
+            "cy": 0,
+            "across_flats": "S",
+            "angle_deg": 0
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "hex",
+      "depth": "H"
+    },
+    {
+      "op": "sketch",
+      "id": "hole",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": 0,
+            "y": 0,
+            "r": "d/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "hole",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Гайка шестигранная 13x6,5; отверстие Ø8",
+    "marking": "",
+    "spec_section": 30
+  },
+  "expect": {
+    "volume_mm3": "(sqrt(3)/2*S**2 - pi*(d/2)**2)*H",
+    "volume_tol": 1e-6,
+    "bbox_mm": [
+      "-S/sqrt(3)",
+      "-S/2",
+      0,
+      "S/sqrt(3)",
+      "S/2",
+      "H"
+    ],
+    "bbox_tol_mm": 0.001
+  }
+}

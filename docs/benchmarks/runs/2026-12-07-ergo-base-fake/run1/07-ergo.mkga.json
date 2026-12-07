@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "name": "Фланец 60x8",
+  "params": {
+    "D": 60,
+    "d": 20,
+    "L": 8,
+    "D_bolt": 45,
+    "d_hole": 6,
+    "N": 6
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "outer",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": 0,
+            "y": 0,
+            "r": "D/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "outer",
+      "depth": "L"
+    },
+    {
+      "op": "sketch",
+      "id": "holes",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": 0,
+            "y": 0,
+            "r": "d/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "D_bolt/2*cos(0)",
+            "y": "D_bolt/2*sin(0)",
+            "r": "d_hole/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "D_bolt/2*cos(60)",
+            "y": "D_bolt/2*sin(60)",
+            "r": "d_hole/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "D_bolt/2*cos(120)",
+            "y": "D_bolt/2*sin(120)",
+            "r": "d_hole/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "D_bolt/2*cos(180)",
+            "y": "D_bolt/2*sin(180)",
+            "r": "d_hole/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "D_bolt/2*cos(240)",
+            "y": "D_bolt/2*sin(240)",
+            "r": "d_hole/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "D_bolt/2*cos(300)",
+            "y": "D_bolt/2*sin(300)",
+            "r": "d_hole/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "holes",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Фланец 60x8",
+    "marking": "",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    },
+    "spec_section": 30,
+    "color": [180, 180, 190]
+  },
+  "expect": {
+    "volume_mm3": "pi*L/4*(D**2-d**2-N*d_hole**2)",
+    "volume_tol": 1e-6,
+    "bbox_mm": ["-D/2", "-D/2", 0, "D/2", "D/2", "L"],
+    "bbox_tol_mm": 0.001
+  }
+}

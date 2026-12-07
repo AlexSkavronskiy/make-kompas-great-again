@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "name": "Пластина 60x40x5 с четырьмя отверстиями Ø5",
+  "params": {
+    "L": 60,
+    "W": 40,
+    "T": 5,
+    "d": 5,
+    "edge": 6
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "plate_profile",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "rect": {
+            "x": "-L/2",
+            "y": "-W/2",
+            "w": "L",
+            "h": "W"
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "plate_profile",
+      "depth": "T"
+    },
+    {
+      "op": "sketch",
+      "id": "mounting_holes",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": "-L/2+edge",
+            "y": "-W/2+edge",
+            "r": "d/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "L/2-edge",
+            "y": "-W/2+edge",
+            "r": "d/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "-L/2+edge",
+            "y": "W/2-edge",
+            "r": "d/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "L/2-edge",
+            "y": "W/2-edge",
+            "r": "d/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "mounting_holes",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Пластина 60x40x5 с четырьмя отверстиями Ø5"
+  },
+  "expect": {
+    "volume_mm3": "L*W*T - 4*pi*(d/2)**2*T",
+    "volume_tol": 1e-6,
+    "bbox_mm": [
+      "-L/2",
+      "-W/2",
+      0,
+      "L/2",
+      "W/2",
+      "T"
+    ],
+    "bbox_tol_mm": 0.001
+  }
+}

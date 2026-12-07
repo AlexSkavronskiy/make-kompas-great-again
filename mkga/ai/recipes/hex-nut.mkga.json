@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "name": "Гайка шестигранная s13, m6,5, отверстие D8; V = (sqrt(3)/2*s^2 - pi*(d/2)^2)*m",
+  "params": {
+    "s": 13,
+    "m": 6.5,
+    "d": 8
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "hex",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "polygon": {
+            "sides": 6,
+            "cx": 0,
+            "cy": 0,
+            "across_flats": "s"
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "hex",
+      "depth": "m"
+    },
+    {
+      "op": "sketch",
+      "id": "bore",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": 0,
+            "y": 0,
+            "r": "d/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "bore",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Гайка шестигранная s13",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    }
+  },
+  "expect": {
+    "volume_mm3": "(sqrt(3)/2*s**2 - pi*(d/2)**2)*m",
+    "volume_tol": 1e-06,
+    "bbox_mm": ["-s/sqrt(3)", "-s/2", 0, "s/sqrt(3)", "s/2", "m"],
+    "bbox_tol_mm": 0.001
+  }
+}

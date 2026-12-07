@@ -87,7 +87,21 @@ def draw_agent(size: int = SIZE) -> raster.Image:
     return img
 
 
-ICONS = {"components": draw_components, "versions": draw_versions, "agent": draw_agent}
+def draw_bom(size: int = SIZE) -> raster.Image:
+    """«Ведомость и раскрой»: хлыст, разрезанный на куски разной длины, над строками ведомости."""
+    color = "#1D4ED8"
+    img = _base(size, color)
+    s = size
+    x = 0.16
+    for width in (0.30, 0.20, 0.14):                                                # куски хлыста с пропилами
+        img.rrect(x * s, 0.22 * s, width * s, 0.14 * s, 0.03 * s, WHITE)
+        x += width + 0.035
+    for i, width in enumerate((0.68, 0.56, 0.62)):                                  # строки ведомости
+        img.rrect(0.16 * s, (0.50 + 0.11 * i) * s, width * s, 0.055 * s, 0.027 * s, WHITE)
+    return img
+
+
+ICONS = {"components": draw_components, "versions": draw_versions, "agent": draw_agent, "bom": draw_bom}
 
 
 def icon_path(mod_id: str) -> Path:

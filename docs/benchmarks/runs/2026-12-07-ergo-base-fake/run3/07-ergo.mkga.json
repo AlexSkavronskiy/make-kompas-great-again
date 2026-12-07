@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "name": "Фланец Ø60x8; центральное отверстие Ø20; 6 отверстий Ø6 на окружности Ø45",
+  "params": {
+    "D": 60,
+    "d": 20,
+    "L": 8,
+    "dh": 6,
+    "Dp": 45
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "outer",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": 0,
+            "y": 0,
+            "r": "D/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "outer",
+      "depth": "L"
+    },
+    {
+      "op": "sketch",
+      "id": "central_hole",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": 0,
+            "y": 0,
+            "r": "d/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "central_hole",
+      "direction": "both"
+    },
+    {
+      "op": "sketch",
+      "id": "bolt_holes",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": "Dp/2",
+            "y": 0,
+            "r": "dh/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "Dp/2*cos(60)",
+            "y": "Dp/2*sin(60)",
+            "r": "dh/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "Dp/2*cos(120)",
+            "y": "Dp/2*sin(120)",
+            "r": "dh/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "-Dp/2",
+            "y": 0,
+            "r": "dh/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "Dp/2*cos(240)",
+            "y": "Dp/2*sin(240)",
+            "r": "dh/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "Dp/2*cos(300)",
+            "y": "Dp/2*sin(300)",
+            "r": "dh/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "bolt_holes",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Фланец Ø60x8",
+    "marking": "",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    },
+    "spec_section": 30,
+    "color": [180, 180, 190]
+  },
+  "expect": {
+    "volume_mm3": "pi/4*(D**2 - d**2 - 6*dh**2)*L",
+    "volume_tol": 1e-6,
+    "bbox_mm": [-30, -30, 0, 30, 30, 8],
+    "bbox_tol_mm": 0.001
+  }
+}

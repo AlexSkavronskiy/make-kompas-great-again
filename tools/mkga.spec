@@ -38,7 +38,10 @@ a = Analysis(
            (str(ROOT / "mkga" / "vcs" / "git_pin.json"), "mkga/vcs"),
            (str(ROOT / "mkga" / "vcs" / "remote_apps.json"), "mkga/vcs"),
            (str(ROOT / "mkga" / "ai" / "presets.json"), "mkga/ai"),
-           (str(ROOT / "mkga" / "ai" / "recipe_format.md"), "mkga/ai")],
+           (str(ROOT / "mkga" / "ai" / "recipe_format.md"), "mkga/ai"),
+           (str(ROOT / "mkga" / "ai" / "modeling_guide.md"), "mkga/ai")]
+    + [(str(path), "mkga/ai/recipes")
+       for path in sorted((ROOT / "mkga" / "ai" / "recipes").glob("*"))],
     hiddenimports=stdlib + pywin32 + mkga_modules,
     excludes=sorted(_EXCLUDED_STDLIB) + ["PyInstaller"],
     noarchive=False,

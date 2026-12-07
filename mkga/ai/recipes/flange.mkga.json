@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "name": "Фланец D70x25, t10, 4 отверстия D6,5 на окружности D52",
+  "params": {
+    "D": 70,
+    "d": 25,
+    "t": 10,
+    "dh": 6.5,
+    "db": 52
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "outer",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": 0,
+            "y": 0,
+            "r": "D/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "outer",
+      "depth": "t"
+    },
+    {
+      "op": "sketch",
+      "id": "holes",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "circle": {
+            "x": 0,
+            "y": 0,
+            "r": "d/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "db/2",
+            "y": 0,
+            "r": "dh/2"
+          }
+        },
+        {
+          "circle": {
+            "x": 0,
+            "y": "db/2",
+            "r": "dh/2"
+          }
+        },
+        {
+          "circle": {
+            "x": "-db/2",
+            "y": 0,
+            "r": "dh/2"
+          }
+        },
+        {
+          "circle": {
+            "x": 0,
+            "y": "-db/2",
+            "r": "dh/2"
+          }
+        }
+      ]
+    },
+    {
+      "op": "cut_extrude",
+      "sketch": "holes",
+      "direction": "both"
+    }
+  ],
+  "props": {
+    "title": "Фланец D70x25, t10, 4 отверстия D6,5 на D52",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    }
+  },
+  "expect": {
+    "volume_mm3": "pi/4*(D**2 - d**2)*t - 4*pi/4*dh**2*t",
+    "volume_tol": 1e-6,
+    "bbox_mm": ["-D/2", "-D/2", 0, "D/2", "D/2", "t"],
+    "bbox_tol_mm": 0.001
+  }
+}

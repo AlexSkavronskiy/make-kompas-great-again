@@ -196,8 +196,9 @@ def check_arguments(tool: Tool, arguments: Any) -> dict:
 
 def all_tools(read_only: bool = False) -> list[Tool]:
     """Все инструменты в порядке таблицы п. 6.1. `read_only` убирает инструменты с `writes=True`."""
+    from . import knowledge_tools
     from . import read_tools
-    tools: list[Tool] = list(read_tools.TOOLS)
+    tools: list[Tool] = list(read_tools.TOOLS) + list(knowledge_tools.TOOLS)
     try:
         from . import create_tools
     except ImportError:  # A05 ещё не подключена
