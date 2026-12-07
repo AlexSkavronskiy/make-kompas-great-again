@@ -38,7 +38,10 @@ class ConstantsMatchTypelibTests(unittest.TestCase):
         lib = dict(read_enum_constants())
         for members in read_enums().values():          # 3D-константы: библиотека Kompas6Constants3D
             lib.update(members)
-        wrong = {n: (v, lib.get(n)) for n, v in C.ALL.items() if lib.get(n) != v}
+        # Этого имени нет в библиотеке типов 23.0.3.0. Значение проверяем, если имя есть.
+        optional_names = {"ksObjectMassInertiaProperties"}
+        wrong = {n: (v, lib.get(n)) for n, v in C.ALL.items()
+                 if lib.get(n) != v and (n in lib or n not in optional_names)}
         self.assertEqual(wrong, {}, "расхождения (в файле, в КОМПАСе); возможно, другая версия КОМПАСа")
 
 
