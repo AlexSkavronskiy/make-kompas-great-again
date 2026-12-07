@@ -410,12 +410,13 @@ class Part:
 
     def thread(self, radius: float, length: float | None = None, *,
                start_near: tuple[float, float, float] | None = None,
-               face_index: int = 0) -> tuple[float, float, float, float, float, float]:
+               face_index: int = 0) -> tuple[float, float, float, float, float, float] | None:
         """Условное изображение резьбы на цилиндре радиуса `radius` (мм): тонкая окружность на виде, объём не меняется.
 
         length=None: на всю длину цилиндра. Иначе резьба длиной `length` отсчитывается от торцевой кромки цилиндра,
         ближайшей к точке `start_near` (x, y, z): по умолчанию КОМПАС начинает от кромки, которая ему «первая»
-        (у винта это головка), а нужно от конца. Возвращаются крайние точки резьбы (x1, y1, z1, x2, y2, z2).
+        (у винта это головка), а нужно от конца. Возвращаются крайние точки резьбы (x1, y1, z1, x2, y2, z2)
+        или None, если КОМПАС построил резьбу, но его API не отдаёт эти точки (проверено на 23.0.3.0).
         Проверено на v24: резьба от кромки конца винта идёт от самого конца (с фаской), объём детали не меняется.
         """
         faces = self.cylinder_faces(radius)
@@ -437,6 +438,8 @@ class Part:
             built = t.Update()
         if not built:
             raise ModelError("КОМПАС не смог построить условное изображение резьбы")
+        if not self.kompas.supports("thread_limit_points"):
+            return None
         outs = com_iface.out_doubles(6)
         if not com_iface.invoke_with_outs(t, "GetLimitPoints", *outs):
             raise ModelError("КОМПАС не сообщил границы резьбы")
