@@ -973,7 +973,7 @@ class ModuleEntryTests(unittest.TestCase):
     def test_manifest_is_valid_and_claims_only_the_tested_version(self):
         from mkga.manifest import load_manifest
         m = load_manifest(MOD_DIR)
-        self.assertEqual((m.id, list(m.kompas_versions)), ("components", [24, 25]))
+        self.assertEqual((m.id, list(m.kompas_versions)), ("components", [23, 24, 25]))
 
     def test_mod_passes_the_io_guard(self):
         from mkga.guard import check_path, violations
