@@ -21,8 +21,7 @@ from typing import Sequence
 OK, WARN, REFUSE = "ok", "warn", "refuse"
 
 # имя возможности -> первая версия КОМПАСа (major), где она подтверждённо есть.
-# Пока пусто: нет подтверждённых фактов. Пример записи: "some_feature": 23
-FEATURES: dict[str, int] = {}
+FEATURES: dict[str, int] = {"thread_limit_points": 24}  # IThread.GetLimitPoints отсутствует в 23.0.3.0
 
 
 @dataclass(frozen=True)

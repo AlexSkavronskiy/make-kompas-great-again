@@ -176,12 +176,25 @@ class LiveArcThreadPropertyTests(unittest.TestCase):
         self.part.verify_volume(math.pi * h * (3 * (dk / 2) ** 2 + h ** 2) / 6, TOL)
 
     def test_thread_does_not_change_volume_and_starts_from_the_requested_edge(self):
+        from mkga.core import com_iface
+
         with self.part.sketch("XOY") as sk:
             sk.polyline([(0, 0), (4, 0), (4, -30), (0, -30)])
         self.part.revolve(sk, axis="OY")
         before = self.part.volume_mm3
         limits = self.part.thread(4.0, 10.0, start_near=(4.0, -30.0, 0.0))     # 10 мм от нижнего торца
         self.assertAlmostEqual(self.part.volume_mm3, before, delta=before * 1e-9)
+        if not self.k.supports("thread_limit_points"):
+            # В 23.0.3.0 геометрию границ не выдаёт IThread.GetLimitPoints. Проверяем кромку и длину.
+            self.assertIsNone(limits)
+            thread = self.part.top.Threads.Item(0)
+            self.assertTrue(thread.Valid)
+            self.assertFalse(thread.AutoLenght)
+            self.assertAlmostEqual(thread.Lenght, 10.0, places=3)
+            outs = com_iface.out_doubles(3)
+            self.assertTrue(com_iface.invoke_with_outs(thread.InitialBorder, "GetPoint", True, *outs))
+            self.assertAlmostEqual(outs[1].value, -30.0, places=3)
+            return
         ys = sorted((limits[1], limits[4]))
         self.assertAlmostEqual(ys[0], -30.0, places=3)
         self.assertAlmostEqual(ys[1], -20.0, places=3)

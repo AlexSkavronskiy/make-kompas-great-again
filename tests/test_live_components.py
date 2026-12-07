@@ -115,12 +115,21 @@ class LiveComponentsTests(unittest.TestCase):
         self.assertTrue(r.title.endswith(NONSTANDARD_MARK))
 
     def test_din912_m8x60_partial_thread_from_the_tip(self):
-        from mkga.core.model3d import Part
+        from mkga.core import com_iface
+
         r = self.create("din-912", "M8", 60)
         doc = self.k.app7.Documents.Open(str(r.path), False, False)
         try:
-            from mkga.core import com_iface
             thread = doc.TopPart.Threads.Item(0)
+            if not self.k.supports("thread_limit_points"):
+                # Проверено на 23.0.3.0, 07.12.2026: кромка цилиндра y = -(k + l - P) = -66,75 мм.
+                self.assertTrue(thread.Valid)
+                self.assertFalse(thread.AutoLenght)
+                self.assertAlmostEqual(thread.Lenght, 28.0, places=3)
+                outs = com_iface.out_doubles(3)
+                self.assertTrue(com_iface.invoke_with_outs(thread.InitialBorder, "GetPoint", True, *outs))
+                self.assertAlmostEqual(outs[1].value, -66.75, places=3)
+                return
             outs = com_iface.out_doubles(6)
             com_iface.invoke_with_outs(thread, "GetLimitPoints", *outs)
             y1, y2 = outs[1].value, outs[4].value

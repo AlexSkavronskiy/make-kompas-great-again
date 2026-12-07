@@ -8,7 +8,7 @@
   "kind": "app",
   "entry": "main.py",
   "icon": "icon.png",
-  "kompas_versions": [24, 25],
+  "kompas_versions": [23, 24, 25],
   "tags": ["components", "fasteners", "catalog", "standard-parts", "din", "iso"],
   "requires": ["pywin32"]
 }
