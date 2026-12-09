@@ -1480,9 +1480,10 @@ SHAPES: dict[str, Shape] = {
 
 
 # --- формы в отдельных модулях (C04): каждый модуль даёт SHAPES, DRAWERS, LEGENDS (mkga_components/shape_contract.md) ----
-EXTRA_MODULES = ("shape_angle_inner", "shape_stud", "shape_taper_pin", "shape_spring_pin", "shape_flange", "shape_tab_washer", "shape_carriage", "shape_wing_nut", "shape_eye_bolt", "shape_pneumatic_plug", "shape_fit_straight",
+EXTRA_MODULES = ("shape_stud", "shape_taper_pin", "shape_spring_pin", "shape_flange", "shape_tab_washer", "shape_carriage", "shape_wing_nut", "shape_eye_bolt", "shape_pneumatic_plug", "shape_fit_straight",
                  "shape_fit_branch", "shape_fit_cap", "shape_fit_extra", "shape_fit_female", "shape_bearing_kp", "shape_bearing_kfl", "shape_bearing", "shape_coupling_disc", "shape_coupling_slit",
-                 "shape_coupling", "shape_shaft_support", "shape_lead_nut", "shape_linear_bushing", "shape_ballscrew", "shape_linear_guide")
+                 "shape_coupling", "shape_shaft_support", "shape_lead_nut", "shape_linear_bushing", "shape_ballscrew", "shape_linear_guide",
+                 "shape_angle_inner")
 
 
 def _load_extra() -> None:
