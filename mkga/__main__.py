@@ -234,8 +234,20 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def normalize_executable() -> None:
+    """Убрать `..` из `sys.executable` собранной версии.
+
+    Пункты модов в меню КОМПАС ведут на `...\\MKGA\\..\\MKGA\\MKGA.exe` (см. `kompas_menu.distinct_path`). Windows
+    запускает тот же файл, но `sys.executable` остаётся с `..`, и раньше этот путь уходил дальше: в настройки ИИ-клиентов,
+    помощник git, запуск модов из хаба.
+    """
+    if getattr(sys, "frozen", False) and sys.executable:
+        sys.executable = os.path.normpath(os.path.abspath(sys.executable))
+
+
 def main(argv: list[str] | None = None) -> int:
     ensure_utf8_output()  # перенаправленный вывод (CI, запуск из хаба) на Windows иначе падает на русском
+    normalize_executable()  # пункт меню КОМПАС запускает `MKGA\\..\\MKGA\\MKGA.exe`: дальше этот путь не тащим
     args = build_parser().parse_args(argv)
     mods_dir = args.mods_dir or default_mods_dir()
     try:

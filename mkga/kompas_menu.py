@@ -165,12 +165,21 @@ def _check_xml(text: str, path: Path) -> None:
 # --- состав пунктов ------------------------------------------------------------------------------------------------
 def default_entries(exe: str | Path, mod_ids: Sequence[tuple[str, str]] = (), mods_dir: str | Path | None = None) -> list[MenuEntry]:
     """Пункт хаба и по пункту на каждый мод (id, название). `exe` это MKGA.exe собранной версии."""
-    exe = os.path.abspath(exe)         # КОМПАС запускает утилиту из своей папки: относительный путь он не найдёт
+    exe = normalize_exe(exe)           # КОМПАС запускает утилиту из своей папки: относительный путь он не найдёт
     extra = f'--mods-dir "{os.path.abspath(mods_dir)}" ' if mods_dir else ""
     entries = [MenuEntry("MKGA: хаб модов", exe, "", "Каталог модов MKGA: найти, поставить и запустить мод")]
     for number, (mod_id, name) in enumerate(mod_ids, start=1):
         entries.append(MenuEntry(f"MKGA: {name}", distinct_path(exe, number), f"{extra}run {mod_id}", f"Мод {mod_id}"))
     return entries
+
+
+def normalize_exe(exe: str | Path) -> str:
+    r"""Абсолютный путь без `.` и `..`: `...\MKGA\..\MKGA\MKGA.exe` -> `...\MKGA\MKGA.exe`.
+
+    Если взять за основу уже «размноженный» путь пункта (MKGA.exe, запущенный из меню КОМПАС), `distinct_path` добавил бы
+    свои заходы поверх старых, и пути росли бы при каждом обновлении меню.
+    """
+    return os.path.normpath(os.path.abspath(os.fspath(exe)))
 
 
 def distinct_path(exe: str, number: int) -> str:
@@ -181,7 +190,7 @@ def distinct_path(exe: str, number: int) -> str:
     все). Windows приводит `...\MKGA\..\MKGA\MKGA.exe` к тому же файлу, а КОМПАС сравнивает пути как строки, поэтому каждому
     следующему пункту добавляется ещё один заход «вверх и обратно». Запуск такого пункта проверен: параметры доходят.
     """
-    folder, name = os.path.split(exe)
+    folder, name = os.path.split(normalize_exe(exe))
     parent = os.path.basename(folder)
     if number <= 0 or not parent:
         return exe
@@ -192,9 +201,9 @@ def find_exe(explicit: str | Path | None = None) -> Path | None:
     """MKGA.exe для пунктов меню: заданный, текущий (собранная версия) или собранный в build/dist."""
     import sys
     if explicit:
-        return Path(explicit) if Path(explicit).is_file() else None
+        return Path(normalize_exe(explicit)) if Path(explicit).is_file() else None
     if getattr(sys, "frozen", False):
-        current = Path(sys.executable)
+        current = Path(normalize_exe(sys.executable))
         # Пункты меню всегда ведут на оконный MKGA.exe: консольный mkga-cli.exe (им тоже можно добавить пункты)
         # открывал бы рядом с окном хаба или мода терминал, а закрытие терминала закрывало бы и окно.
         windowed = current.with_name("MKGA.exe")
