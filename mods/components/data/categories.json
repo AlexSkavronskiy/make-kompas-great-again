@@ -92,6 +92,10 @@
     "name": "Пневматика",
     "subcategories": [
       {
+        "id": "plugs",
+        "name": "Заглушки-штекеры"
+      },
+      {
         "id": "straight",
         "name": "Прямые штуцеры"
       },
