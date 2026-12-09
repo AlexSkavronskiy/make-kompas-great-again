@@ -429,6 +429,16 @@ class LiveComponentsTests(unittest.TestCase):
                         doc.Close(0)
         self.assertGreaterEqual(n, 200)
 
+    def test_ldo_gt2_idlers_build_with_exact_volume(self):
+        standard = "ldo-gt2-toothed-idler"
+        for size in self.catalog.standards[standard].size_labels:
+            with self.subTest(size=size):
+                result = self.create(standard, size)
+                self.assertTrue(result.path.is_file())
+                self.assertEqual(result.path.name, f"Ролик натяжной GT2 {size}.m3d")
+                self.assertAlmostEqual(result.volume_mm3, result.expected_mm3,
+                                       delta=result.expected_mm3 * 1e-6)
+
     def test_roller_material_variant_changes_density(self):
         """Материал варианта исполнения попадает в деталь: масса стального колеса относится к пластиковому как плотности."""
         plastic = self.create("roller-v", "Ø24 паз 6", variant="пластик")

@@ -1,0 +1,37 @@
+{
+  "id": "ldo-gt2-toothed-idler",
+  "category": "profiles",
+  "subcategory": "drive",
+  "number": "LDO 2GT 20TI",
+  "aliases": [
+    "GT2",
+    "2GT"
+  ],
+  "kind_name": "Ролик натяжной GT2",
+  "full_name": "Ролик натяжной зубчатый GT2 с двумя бортами",
+  "section": "other",
+  "shape": "pulley",
+  "file_template": "{kind_name} {size}",
+  "title_template": "{full_name} {size}",
+  "source": "Чертежи LDO, лист 1 каждого: LDO-2GT-20TI-ID5-H10 — https://ooznest.co.uk/wp-content/uploads/2020/02/2GT-Toothed-Idler-20-Tooth-5mm-Bore-6mm-Belt-Drawing.pdf ; LDO-2GT-20TI-ID5-H14 — https://ooznest.co.uk/wp-content/uploads/2020/02/2GT-Toothed-Idler-20-Tooth-5mm-Bore-9mm-Belt-Drawing.pdf",
+  "verified": false,
+  "notes": "20 зубьев, шаг 2 мм. Ø12,22 по вершинам зубьев, борты Ø15, отверстие под ось Ø5. Для ремня 6 мм: длина 10, между бортами 7. Для ремня 9 мм: длина 14, между бортами 11. Сечение симметрично: толщина каждого борта равна половине разности общей длины и рабочей ширины, 1,5 мм. Профиль зубьев заменён цилиндром по вершинам. Подшипники с корпусом представлены одним телом, внутреннее устройство и мелкие фаски опущены.",
+  "sizes": {
+    "20T ось 5 ремень 6": {
+      "bore": 5,
+      "od": 12.22,
+      "tw": 7,
+      "fd": 15,
+      "ft1": 1.5,
+      "ft2": 1.5
+    },
+    "20T ось 5 ремень 9": {
+      "bore": 5,
+      "od": 12.22,
+      "tw": 11,
+      "fd": 15,
+      "ft1": 1.5,
+      "ft2": 1.5
+    }
+  }
+}

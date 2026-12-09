@@ -16,7 +16,7 @@ from mkga_components import drawing, shapes  # noqa: E402
 from mkga_components.catalog import load_catalog  # noqa: E402
 
 CAT = load_catalog(MOD / "data")
-IDS = ("angle-alu", "plate-g", "plate-t", "plate-x", "plate-straight", "plate-u", "bracket-sheet-20", "leveling-foot", "pulley-gt2", "lead-screw", "roller-v", "roller-plain")
+IDS = ("angle-alu", "plate-g", "plate-t", "plate-x", "plate-straight", "plate-u", "bracket-sheet-20", "leveling-foot", "pulley-gt2", "ldo-gt2-toothed-idler", "lead-screw", "roller-v", "roller-plain")
 
 PLATE = dict(t=2.0, hd=5.2, p1x=0, p1y=0, p2x=40, p2y=0, p3x=40, p3y=20, p4x=0, p4y=20, h1x=10, h1y=10, h2x=30, h2y=10)
 BRACKET = dict(w=37, a=18.5, b=18.5, t=2.5, ri=2.0, hd=5.1, hp=20, h0=10, nx=2, na=1, nb=1)
@@ -36,6 +36,17 @@ class StandardsTests(unittest.TestCase):
                     self.assertGreater(std.shape_obj.volume(dims, length), 0)
                     dr = drawing.draw(std.shape, dims, length)
                     self.assertGreater(len(dr.prims), 5)
+
+    def test_ldo_idler_preserves_drawing_dimensions_and_volume(self):
+        std = CAT.standards["ldo-gt2-toothed-idler"]
+        for belt, total, working in ((6, 10, 7), (9, 14, 11)):
+            with self.subTest(belt=belt):
+                dims = std.dims(f"20T ось 5 ремень {belt}")
+                self.assertEqual((dims["bore"], dims["fd"], dims["od"], dims["tw"]), (5, 15, 12.22, working))
+                self.assertEqual(dims["ft1"], dims["ft2"])
+                self.assertEqual(dims["ft1"] + dims["tw"] + dims["ft2"], total)
+                expected = math.pi / 4 * (15**2 * (total - working) + 12.22**2 * working - 5**2 * total)
+                self.assertAlmostEqual(std.shape_obj.volume(dims, None), expected, places=6)
 
     def test_one_item_per_type_and_size(self):
         """Размеры внутри стандарта не повторяются (по одному изделию на типоразмер)."""
