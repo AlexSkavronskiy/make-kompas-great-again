@@ -20,6 +20,7 @@ from typing import Callable
 from mkga.ai import acp
 from mkga.ai import attachments as ai_attachments
 from mkga.ai import paths as ai_paths
+from mkga.ai import permission_policy
 
 __all__ = [
     "AcpBridge", "LABEL_SUFFIX", "MODEL_KEY_PREFIX", "label_of", "load_saved_model",
@@ -86,25 +87,20 @@ def work_dir(spec: acp.AgentSpec) -> Path:
     return ai_paths.data_dir().parent / "acp" / spec.id
 
 
-#: режимы агентов, в которых агент спрашивает человека перед каждым действием (Claude Code: «Manual»)
-MANUAL_MODES = ("default",)
-
-
 def prefer_manual(session) -> None:
-    """Переключить агента в режим «спрашивать перед каждым действием», если он его предлагает.
+    """Переключить агента в режим, где чтение не требует вопросов (A22).
 
-    Claude Code стартует в режиме из настроек человека (например «Auto», где решает сам Claude); окно MKGA обещает
-    показывать каждое действие агента, поэтому режим «Manual». Ошибка переключения ход не останавливает.
+    Claude Code стартует в режиме из настроек человека (например «Auto», где решает сам Claude); окно MKGA
+    показывает разрешения через карточки. Предпочитаем `default`: вопросы записи остаются, а наши allow-правила
+    убирают вопросы чтения. Ошибка переключения ход не останавливает.
     """
     modes = getattr(session, "modes", None) or {}
-    available = {m.get("id") for m in modes.get("availableModes") or [] if isinstance(m, dict)}
-    for mode in MANUAL_MODES:
-        if mode in available and modes.get("currentModeId") != mode:
-            try:
-                session.set_mode(mode)
-            except acp.AcpError:
-                pass
-            return
+    mode = permission_policy.pick_default_mode(modes.get("availableModes"))
+    if mode is not None and modes.get("currentModeId") != mode:
+        try:
+            session.set_mode(mode)
+        except acp.AcpError:
+            pass
 
 
 def _short(value, limit: int = 300) -> str:
@@ -128,6 +124,7 @@ class AcpBridge:
         self._cards: list = []
         self.problem_shown = False      # в этом ходе показана карточка «не установлен» / «нужен вход»
         self._intro_shown_for = None    # id разговора, где уже есть пояснение о разрешениях (A14)
+        self.session_allow: set[str] = set()  # групповые разрешения на текущий разговор (A22)
 
     # ------------------------------------------------------------------ сессия
 
@@ -142,6 +139,8 @@ class AcpBridge:
             if self._session is not None and self._key == key and self._session.alive \
                     and self._session.session_id:
                 return self._session, False
+            if self._key != key:
+                self.session_allow.clear()   # другой разговор или агент: групповые разрешения не переносим
             old, self._session, self._key = self._session, None, None
         if old is not None:
             old.close()
@@ -182,6 +181,7 @@ class AcpBridge:
     def close(self) -> None:
         with self._lock:
             session, self._session, self._key = self._session, None, None
+        self.session_allow.clear()
         if session is not None:
             session.close()
         self.finish_cards("Разговор закрыт")
@@ -241,6 +241,12 @@ class AcpBridge:
     def _ask_permission(self, tool: acp.ToolInfo, options: list[dict],
                         cancel: threading.Event) -> str | None:
         """Показать карточку с вариантами агента и ждать выбора человека (или отмены хода)."""
+        option_id = permission_policy.auto_decision(tool, options, self.session_allow)
+        if option_id is not None:
+            # Карточки нет, но человек видит, что чтение MKGA разрешено автоматически (A22).
+            if permission_policy.is_mkga_read_tool(tool):
+                self.window.post("acp_note", f"Разрешено автоматически: {tool.title or tool.kind}")
+            return option_id
         answer: dict = {}
         chosen = threading.Event()
 
@@ -272,6 +278,12 @@ class AcpBridge:
             name = _KIND_LABEL.get(option.get("kind")) or option.get("name") or str(option_id)
             primary = option.get("kind") == "allow_once"
             actions.append((name, lambda oid=option_id: reply(oid), primary))
+        if permission_policy.group_key(tool) == permission_policy.MKGA_READ_GROUP:
+            def allow_mkga_read() -> None:
+                self.session_allow.add(permission_policy.MKGA_READ_GROUP)
+                reply(permission_policy.auto_decision(tool, payload.get("options") or [],
+                                                      self.session_allow))
+            actions.append(("Разрешать чтение файлов в этом разговоре", allow_mkga_read, False))
         if not actions:
             reply(None)
             return
@@ -280,6 +292,9 @@ class AcpBridge:
         self._cards.append(card)
         self.window.render.scroll_to_end()          # агент ждёт решения: карточка всегда на виду
         self.window.set_status("Агент ждёт вашего решения")
+        notify = getattr(self.window, "notify_event", None)
+        if callable(notify):
+            notify("permission", tool.title or tool.kind)
 
     def _intro_once(self) -> None:
         """Над первой карточкой разрешения в разговоре: почему агент спрашивает и что запоминается (A14)."""
@@ -289,10 +304,13 @@ class AcpBridge:
         if session is None or self._intro_shown_for == conv_id:
             return
         self._intro_shown_for = conv_id
-        from .account_ui import permission_intro      # account_ui сам импортирует этот модуль
+        from . import account_ui          # account_ui сам импортирует этот модуль
 
         try:
-            permission_intro(self.window, session.spec)
+            # Папка проекта для набора разрешений (A22): рабочая папка агента.
+            if account_ui.first_run_offer(self.window, session.spec, work_dir(session.spec)):
+                return
+            self.window.render.add_system(account_ui.PERMISSION_NOTE)
         except Exception:  # noqa: BLE001 - пояснение не должно мешать карточке разрешения
             pass
 
@@ -303,6 +321,10 @@ class AcpBridge:
         render = self.window.render
         render.flush_stream()
         self.problem_shown = True
+        self.window._turn_error = True
+        notify = getattr(self.window, "notify_event", None)
+        if callable(notify):
+            notify("error", str(payload.get("message") or f"{spec.title}: {kind}"))
         if kind == "missing":
             text = (f"{spec.title} в окне MKGA работает через адаптер ACP. Установите его один раз (нужен Node.js), "
                     f"команда в терминале:\n{spec.install}\n"
@@ -360,5 +382,6 @@ class AcpBridge:
         """Перезапустить агента при следующем сообщении (после входа в отдельном окне)."""
         with self._lock:
             session, self._session, self._key = self._session, None, None
+        self.session_allow.clear()
         if session is not None:
             session.close()

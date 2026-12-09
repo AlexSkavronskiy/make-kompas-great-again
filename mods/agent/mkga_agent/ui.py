@@ -16,8 +16,11 @@ from mkga.ai import credentials
 from mkga.ai import history as ai_history
 from mkga.ai import messages as msg_mod
 from mkga.ai import providers
+from mkga.ai import result_card as result_card_mod
+from mkga.ai.notify_rules import NotifySettings, looks_like_question, message_for, should_notify
 from mkga.ui import dock
 from mkga.ui.base import WindowBase
+from mkga.ui.notify import Notifier
 from mkga.ui.theme import LIGHT, Palette, palette_by_name
 
 from . import account_ui
@@ -170,8 +173,15 @@ class AgentWindow(WindowBase):
             self._acp_spec = None
 
         self._build()
+        self.notify_settings = NotifySettings.from_dict(self.ctx.settings.get("notify", {}))
+        self.notifier = Notifier(self.root, sound=self.notify_settings.sound)
+        self._turn_error = False
+        self._turn_cancelled = False
         self.render = TranscriptRenderer(self.text, t)
         self.render.attachment_loader = getattr(self.history, "read_attachment", None)
+        self.render.path_dirs = self._path_link_dirs
+        self.render.open_path_callback = self.open_created_path
+        self.render.copy_path_callback = self.copy_text
         self.register("agent", self._on_agent_event)
         self.register("agent_finished", self._on_agent_finished)
         self.register("account", self._on_account)
@@ -554,6 +564,8 @@ class AgentWindow(WindowBase):
         if provider == "acp":
             self._select_acp(model)
             return
+        if self._acp_spec is not None:
+            self.acp.session_allow.clear()
         self._acp_spec = None
         self._remember_acp("")
         self._acp_config_options = []
@@ -1062,6 +1074,7 @@ class AgentWindow(WindowBase):
         self._cancel = threading.Event()
         cancel = self._cancel
         self._set_running(True)
+        self._turn_error = self._turn_cancelled = False
 
         messages = list(self.conversation.messages)
         model = self.conversation.model
@@ -1110,6 +1123,7 @@ class AgentWindow(WindowBase):
         self._cancel = threading.Event()
         cancel = self._cancel
         self._set_running(True)
+        self._turn_error = self._turn_cancelled = False
         self.acp.problem_shown = False
         model = self._current_acp_model_name()
         self.set_status(f"{spec.title}{' · ' + model if model else ''} работает…")
@@ -1160,7 +1174,70 @@ class AgentWindow(WindowBase):
             pass
 
     def render_note(self, text: str) -> None:
+        # Системная строка не должна исчезнуть при следующем flush_stream (A22: авто-разрешение чтения).
+        if self._acp_spec is not None:
+            self.render.flush_stream()
         self.render.add_system(str(text or ""))
+
+    # ------------------------------------------------------------------ уведомления (A21)
+
+    def notify_event(self, kind, detail="") -> None:
+        """Уведомить о событии, если окно не активно и настройка это разрешает."""
+        if not should_notify(kind, self.notify_settings, self.notifier.is_active()):
+            return
+        title, text = message_for(kind, detail)
+        self.notifier.sound = self.notify_settings.sound
+        self.notifier.notify(title, text, self._reveal_from_notification)
+
+    def _reveal_from_notification(self) -> None:
+        """Щелчок по уведомлению: поднять окно и показать карточку разрешения или конец ответа."""
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
+        except tk.TclError:
+            return
+        for card in reversed(getattr(self.acp, "_cards", [])):
+            if not getattr(card, "done", True):
+                self.render.scroll_to_card(card)
+                return
+        self.render.scroll_to_end()
+
+    def _set_notify_option(self, field, value) -> None:
+        setattr(self.notify_settings, field, bool(value))
+        self.notifier.sound = self.notify_settings.sound
+        try:
+            self.ctx.settings.set("notify", self.notify_settings.to_dict())
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"Настройки уведомлений не сохранены: {exc}", tag="error")
+
+    # ------------------------------------------------------------------ открытие созданного (A23)
+
+    def _path_link_dirs(self) -> list:
+        """Папки, в которых путь к документу в ответе агента становится ссылкой."""
+        folders = []
+        project = getattr(self, "project_dir", None)
+        if project:
+            folders.append(project)
+        try:
+            from mkga.mcp.tools import default_output_dir
+            folders.append(default_output_dir())
+        except Exception:  # noqa: BLE001 - без MCP остаётся рабочая папка агента
+            pass
+        if self._acp_spec is not None:
+            folders.append(acp_ui.work_dir(self._acp_spec))
+        return folders
+
+    def open_created_path(self, path) -> None:
+        """Открыть созданный документ в КОМПАС: COM вызывается только в рабочем потоке окна."""
+        def work():
+            try:
+                message = result_card_mod.open_in_kompas(self.ctx.kompas(), path)
+            except Exception as exc:  # noqa: BLE001 - сообщение показывается в переписке
+                message = f"Не удалось открыть в КОМПАС: {exc}"
+            self.post("acp_note", message)
+
+        self._worker().submit(work)
 
     def _consent_ok(self, provider) -> bool:
         if not ai_config.needs_consent(provider):
@@ -1328,6 +1405,8 @@ class AgentWindow(WindowBase):
             self._steps = int(event.get("n") or 0)
             self._update_usage()
         elif kind == "error":
+            self._turn_error = True
+            self.notify_event("error", str(event.get("message") or "неизвестная ошибка"))
             self.render.add_error(str(event.get("message") or "неизвестная ошибка"),
                                   str(event.get("kind") or "other"))
         elif kind == "limit":
@@ -1337,6 +1416,7 @@ class AgentWindow(WindowBase):
             if self._acp_spec is not None:
                 self.render.add_system(str(event.get("message") or ""))
         elif kind == "cancelled":
+            self._turn_cancelled = True
             self.acp.finish_cards("Отменено")
             self.render.add_system("Остановлено")
         elif kind == "thought":
@@ -1368,6 +1448,15 @@ class AgentWindow(WindowBase):
         self._save_conversation()
         self._update_title()
         self._update_usage()
+        if self._turn_error or self._turn_cancelled or (
+                self._acp_spec is not None and self.acp.problem_shown):
+            return
+        last = ""
+        for message in reversed(self.conversation.messages if self.conversation else []):
+            if isinstance(message, dict) and message.get("role") == "assistant":
+                last = msg_mod.message_text(message)
+                break
+        self.notify_event("question" if looks_like_question(last) else "finished", last)
 
     def _save_conversation(self) -> None:
         if self.conversation is None:
@@ -1502,6 +1591,17 @@ class AgentWindow(WindowBase):
         menu.add_command(label="Сбросить разрешения агента…", command=self.reset_agent_permissions)
         menu.add_command(label=self._beside_text(), command=self.place_beside)
         menu.add_command(label="Проверить КОМПАС", command=self.check_kompas)
+        notify_menu = tk.Menu(menu, tearoff=0)
+        self._notify_vars = {}
+        for label, field in (("Разрешения", "permissions"), ("Вопросы", "questions"),
+                             ("Конец ответа", "finished"), ("Ошибки", "errors"),
+                             ("Звук", "sound")):
+            var = tk.BooleanVar(value=getattr(self.notify_settings, field))
+            self._notify_vars[field] = var
+            notify_menu.add_checkbutton(
+                label=label, variable=var,
+                command=lambda f=field, v=var: self._set_notify_option(f, v.get()))
+        menu.add_cascade(label="Уведомления", menu=notify_menu)
         try:
             x = self.hamburger.winfo_rootx()
             y = self.hamburger.winfo_rooty() + self.hamburger.winfo_height()
@@ -1581,6 +1681,10 @@ class AgentWindow(WindowBase):
         try:
             self.acp.close()
         except Exception:  # noqa: BLE001 - процесс агента мог уже завершиться
+            pass
+        try:
+            self.notifier.close()
+        except Exception:  # noqa: BLE001 - уведомления могли быть не созданы
             pass
         super().close()
 

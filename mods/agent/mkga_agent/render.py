@@ -18,7 +18,9 @@ import math
 import re
 import tkinter as tk
 import tkinter.font as tkfont
+from pathlib import Path
 
+from mkga.ai import result_card as result_card_mod
 from mkga.ai.attachments import describe
 
 __all__ = [
@@ -211,6 +213,7 @@ class ActionCard:
         self.buttons: list = []
         self.done = False
         self.on_press = on_press
+        self.mark: str | None = None     # позиция карточки в Text, для прокрутки по уведомлению (A21)
 
     def press(self, command, caption: str) -> None:
         if self.done:
@@ -256,6 +259,8 @@ class TranscriptRenderer:
         self._base = 0
         self._images: list = []
         self._image_viewers: list = []       # окна просмотра: держим ссылки, пока их не закрыли
+        self._result_cards: list = []       # карточки созданных моделей (A23)
+        self._result_dirs: list = []          # папки созданных моделей: пути в ответе кликабельны
         self._tool: dict[str, dict] = {}
         self._tag_calls: dict[str, str] = {}
         self._counter = 0
@@ -265,6 +270,11 @@ class TranscriptRenderer:
         self._fonts: list = []
         self._card_labels: list = []      # надписи карточек: перенос по ширине переписки
         self.attachment_loader = None     # file -> bytes копии вложения (A17); None: только подписи
+        # A23: пути в ответе агента кликабельны; окно задаёт разрешённые папки и открытие в рабочем потоке.
+        self.path_dirs = None             # список папок или callable -> список папок
+        self.open_path_callback = None    # Path -> None, открытие в КОМПАС через рабочий поток окна
+        self.show_path_callback = None    # Path -> None, «Показать в папке» (None: системное)
+        self.copy_path_callback = None    # str -> None, «Копировать путь» (None: буфер обмена)
         self._configure_tags()
         text.bind("<Button-1>", self._on_click, add="+")
         text.bind("<Configure>", self._on_configure, add="+")
@@ -449,6 +459,28 @@ class TranscriptRenderer:
         except tk.TclError:
             pass
 
+    def scroll_to_card(self, card) -> None:
+        """Показать карточку действий в переписке (A21: щелчок по уведомлению о разрешении)."""
+        mark = getattr(card, "mark", None)
+        if not mark:
+            self.scroll_to_end()
+            return
+
+        def see() -> None:
+            try:
+                if mark in self.text.mark_names():
+                    self.text.see(mark)
+                    return
+            except tk.TclError:
+                pass
+            self.scroll_to_end()
+
+        see()
+        try:
+            self.text.after_idle(see)
+        except tk.TclError:
+            pass
+
     def _has_text(self) -> bool:
         try:
             return bool(self.text.get("1.0", "end-1c").strip())
@@ -464,6 +496,8 @@ class TranscriptRenderer:
         self._images.clear()
         self._image_viewers = [viewer for viewer in self._image_viewers
                                if self._alive(viewer)]
+        self._result_cards = []
+        self._result_dirs = []
         self._tool.clear()
         self._tag_calls.clear()
         self._stream_mark = None
@@ -544,6 +578,33 @@ class TranscriptRenderer:
                 self._insert_image(image)
         self._follow(at)
 
+    def add_result_card(self, model, *, open_callback=None, show_callback=None,
+                        copy_callback=None):
+        """Карточка созданной модели (A23): имя, картинка, путь и действия.
+
+        `open_callback` обязан увести открытие в рабочий поток окна: сам виджет COM не вызывает.
+        """
+        from .result_ui import ResultCard
+
+        at = self._at_bottom()
+        with _Writable(self.text):
+            self._ensure_newline()
+            start = self.text.index(self._end())
+            card = ResultCard(self.text, model, self.theme,
+                              open_callback=open_callback,
+                              show_callback=show_callback,
+                              copy_callback=copy_callback)
+            self.text.window_create(self._end(), window=card, padx=0, pady=self.theme.px(4))
+            self._apply_gap(start, GAP_MESSAGE)
+            self.text.insert(self._end(), "\n")
+        self._result_cards.append(card)
+        try:
+            self._result_dirs.append(Path(model.path).parent)
+        except TypeError:
+            pass
+        self._follow(at)
+        return card
+
     def add_user(self, text: str, images=None, attachments=None) -> None:
         """Сообщение пользователя: подпись «Вы» и мягкий «пузырь»; вложения строкой «Вложение: …» и картинкой PNG."""
         at = self._at_bottom()
@@ -619,6 +680,10 @@ class TranscriptRenderer:
         with _Writable(self.text):
             self._ensure_newline()
             start = self.text.index(self._end())
+            self._counter += 1
+            card.mark = f"card_mark_{self._counter}"
+            self.text.mark_set(card.mark, start)
+            self.text.mark_gravity(card.mark, "left")
             self.text.window_create(self._end(), window=frame, padx=0, pady=t.px(4))
             self._apply_gap(start, GAP_MESSAGE)
             self.text.insert(self._end(), "\n")
@@ -651,6 +716,7 @@ class TranscriptRenderer:
         """Обновить строку инструмента и добавить свёрнутые подробности с картинками."""
         at = self._at_bottom()
         text, images = message_parts(message)
+        model = None if is_error else self._find_created(name, message)
         with _Writable(self.text):
             info = self._tool.get(call_id)
             if info is None:
@@ -684,8 +750,23 @@ class TranscriptRenderer:
             self.text.tag_configure(details_tag, elide=True)
             pos = self.text.index(f"{mark} lineend + 1 char")
             self.text.insert(pos, details + "\n", ("details", details_tag))
+        # Картинка созданной модели показывается в карточке A23, поэтому отдельно не дублируем её.
+        if model is not None and model.image:
+            rest = []
+            skipped = False
+            for block in images:
+                if not skipped and self._image_data(block) == model.image:
+                    skipped = True
+                    continue
+                rest.append(block)
+            images = rest
         if images:
             self.add_images(images)
+        if model is not None:
+            self.add_result_card(model,
+                                 open_callback=self.open_path_callback,
+                                 show_callback=self.show_path_callback,
+                                 copy_callback=self.copy_path_callback)
         self._follow(at)
 
     def render_conversation(self, messages) -> None:
@@ -715,6 +796,13 @@ class TranscriptRenderer:
                                      bool(message.get("is_error")), message)
 
     # ------------------------------------------------------------------ внутреннее
+
+    def _find_created(self, tool_name: str, message):
+        """Созданная модель из результата инструмента (A23), либо None."""
+        try:
+            return result_card_mod.find_created(tool_name, message)
+        except Exception:  # noqa: BLE001 - разбор результата не должен ломать переписку
+            return None
 
     def _insert_line(self, content: str, tags: tuple, gap: int = GAP_MESSAGE) -> None:
         """Одна служебная строка (ошибка, подсказка, системное сообщение)."""
@@ -828,14 +916,71 @@ class TranscriptRenderer:
         pos = 0
         for match in _INLINE.finditer(line):
             if match.start() > pos:
-                self.text.insert(self._end(), line[pos:match.start()], tags)
+                self._insert_with_paths(line[pos:match.start()], tags)
             if match.group(1) is not None:
-                self.text.insert(self._end(), match.group(1), tags + ("bold",))
+                self._insert_with_paths(match.group(1), tags + ("bold",))
             else:
-                self.text.insert(self._end(), match.group(2), tags + ("code",))
+                self._insert_with_paths(match.group(2), tags + ("code",))
             pos = match.end()
         if pos < len(line):
-            self.text.insert(self._end(), line[pos:], tags)
+            self._insert_with_paths(line[pos:], tags)
+
+    # ------------------------------------------------------------------ ссылки на документы (A23)
+
+    def _path_dirs(self) -> list:
+        source = self.path_dirs
+        if callable(source):
+            try:
+                source = source()
+            except Exception:  # noqa: BLE001 - папки ссылок не должны ронять переписку
+                return []
+        if isinstance(source, (str, bytes)) or source is None:
+            return [] if source is None else [source]
+        try:
+            return list(source)
+        except TypeError:
+            return []
+
+    def _insert_with_paths(self, text: str, tags: tuple) -> None:
+        """Вставить текст, превратив существующие пути к документам КОМПАС в ссылки."""
+        if not text:
+            return
+        allowed = self._path_dirs() + list(self._result_dirs)
+        if not allowed:
+            self.text.insert(self._end(), text, tags)
+            return
+        try:
+            found = result_card_mod.find_paths(text, allowed)
+        except Exception:  # noqa: BLE001 - проверка путей не должна ронять переписку
+            found = []
+        if not found:
+            self.text.insert(self._end(), text, tags)
+            return
+        pos = 0
+        for start, end, path in found:
+            if start > pos:
+                self.text.insert(self._end(), text[pos:start], tags)
+            self.text.insert(self._end(), text[start:end], tags + (self._path_link(path),))
+            pos = end
+        if pos < len(text):
+            self.text.insert(self._end(), text[pos:], tags)
+
+    def _path_link(self, path) -> str:
+        self._counter += 1
+        tag = f"path_link_{self._counter}"
+        try:
+            self.text.tag_configure(tag, foreground=self.theme.palette.accent, underline=True)
+        except tk.TclError:
+            pass
+        self.text.tag_bind(tag, "<Button-1>", lambda _e, p=path: self._open_path(p))
+        self.text.tag_bind(tag, "<Enter>", lambda _e: self.text.configure(cursor="hand2"))
+        self.text.tag_bind(tag, "<Leave>", lambda _e: self.text.configure(cursor=""))
+        return tag
+
+    def _open_path(self, path) -> None:
+        callback = self.open_path_callback
+        if callback is not None:
+            callback(path)
 
     def _insert_attachment(self, block) -> None:
         """Вложение человека: подпись с видом и размером, у PNG и GIF ещё и картинка из копии в папке диалога."""
@@ -867,7 +1012,9 @@ class TranscriptRenderer:
             # JPEG и редкие форматы без Pillow: остаётся подпись, по ней открывается просмотр.
             name = str(block.get("name") or "картинка")
             mime = str(block.get("mime") or block.get("mimeType") or "")
-            label = f"Картинка: {name}" + (f" ({mime})" if mime else "")
+            kind = {"image/jpeg": "JPEG", "image/jpg": "JPEG", "image/png": "PNG",
+                    "image/gif": "GIF"}.get(mime.lower(), mime)
+            label = f"Картинка: {name}" + (f" ({kind})" if kind else "")
             tag = self._image_link(block)
             self.text.insert(self._end(), label, ("hint", tag))
             self.text.insert(self._end(), "\n")

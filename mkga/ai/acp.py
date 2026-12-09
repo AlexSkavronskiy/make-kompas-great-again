@@ -15,6 +15,7 @@ stdin/stdout. Инструменты MKGA агент получает как о�
 
 from __future__ import annotations
 
+import base64
 import collections
 import json
 import os
@@ -24,6 +25,8 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
+
+from . import acp_images
 
 PROTOCOL_VERSION = 1
 AUTH_REQUIRED = -32000          # код ошибки ACP «нужен вход»
@@ -968,6 +971,16 @@ class AcpSession:
             text = "ошибка" if is_error else "готово"
         message = {"role": "tool", "tool_call_id": tool_id, "name": name, "is_error": is_error,
                    "content": [{"type": "text", "text": text}]}
+        # A20: картинки из content инструмента кладём в сообщение (base64, потому что история это JSON).
+        # `_tool_done` выше не даёт добавить их повторно при повторном tool_call_update.
+        for image in acp_images.extract_images(
+                self._tool_contents.get(tool_id) or [], acp_images.allowed_image_dirs()):
+            message["content"].append({
+                "type": "image",
+                "mime": image["mime"],
+                "data": base64.b64encode(image["data"]).decode("ascii"),
+                "name": image["name"],
+            })
         self._turn_messages.append(message)
         self._emit({"type": "tool_result", "id": tool_id, "name": name,
                     "is_error": is_error, "message": message})

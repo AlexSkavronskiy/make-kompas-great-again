@@ -168,8 +168,11 @@ def is_mkga_read_tool(tool_info: Any) -> bool:
 
 
 def group_key(tool_info: Any) -> str | None:
-    """Ключ группового разрешения для карточки: `mkga_read` или None."""
-    return MKGA_READ_GROUP if is_mkga_read_tool(tool_info) else None
+    """Ключ группового разрешения для карточки: `mkga_read` (инструмент чтения MKGA или чтение файла) или None."""
+    if is_mkga_read_tool(tool_info):
+        return MKGA_READ_GROUP
+    kind = str(_field(tool_info, "kind", "") or "").lower()
+    return MKGA_READ_GROUP if kind == "read" else None
 
 
 def _allow_option(options: Iterable[dict] | None) -> str | None:
@@ -188,7 +191,7 @@ def _allow_option(options: Iterable[dict] | None) -> str | None:
 def auto_decision(tool_info: Any, options: list[dict] | None, session_allow: set[str] | None) -> str | None:
     """Решить запрос разрешения без вопроса. Возвращает id варианта или None (нужна карточка).
 
-    Без вопроса разрешаются только незаписывающие инструменты MKGA. Если человек нажал «разрешить чтение MKGA
+    Без вопроса разрешаются только незаписывающие инструменты MKGA. Если человек нажал «разрешать чтение файлов
     в этом разговоре», дополнительно разрешаются вызовы с видом `read`: это чтение, а не изменение файлов.
     Запись, команды и неизвестные инструменты всегда остаются человеку.
     """
