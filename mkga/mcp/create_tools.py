@@ -60,6 +60,25 @@ class _ToolError(Exception):
     """Понятная ошибка инструмента (возвращается модели текстом, диск и КОМПАС не тронуты)."""
 
 
+def _confirm_answer(answer: Any) -> tuple[bool, bool | None]:
+    """Ответ окна подтверждения: (разрешено, открывать ли). bool остаётся совместимым со старыми тестами.
+
+    `open_after=None` значит, что особого выбора человека нет и действует аргумент инструмента `open`.
+    """
+    if isinstance(answer, bool):
+        return answer, None
+    if isinstance(answer, dict):
+        open_after = answer.get("open_after")
+        allowed = answer.get("allowed", answer.get("allow", False))
+        return bool(allowed), open_after if isinstance(open_after, bool) else None
+    if hasattr(answer, "allowed") or hasattr(answer, "allow"):
+        allowed = getattr(answer, "allowed", getattr(answer, "allow", False))
+        open_after = getattr(answer, "open_after", None)
+        return bool(allowed), open_after if isinstance(open_after, bool) else None
+    open_after = getattr(answer, "open_after", None)
+    return bool(answer), open_after if isinstance(open_after, bool) else None
+
+
 # --- разбор аргументов ------------------------------------------------------------------------------
 
 def _parse_recipe(value: Any) -> Recipe:
@@ -368,14 +387,17 @@ def recipe_create(env: ToolEnv, arguments: dict) -> ToolResult:
         "changes": [{"kind": "replace" if p.exists() else "create", "path": str(p)} for p in paths],
         "image_png_base64": base64.b64encode(preview.image).decode("ascii"),
         "note": recipe.get("description") or name,
+        "open": open_after,
     }
     try:
-        allowed = bool(env.confirm(proposal))
+        allowed, open_override = _confirm_answer(env.confirm(proposal))
     except Exception as e:  # noqa: BLE001 - сломанное окно это отказ, записывать нельзя
         _cleanup_dirs(created)
         result = error_result(f"Окно подтверждения не ответило: {e}. Ничего не записано")
         result.log.update(decision="refused", files=[])
         return result
+    if open_override is not None:
+        open_after = open_override
 
     if not allowed:
         _cleanup_dirs(created)
@@ -420,6 +442,7 @@ def recipe_create(env: ToolEnv, arguments: dict) -> ToolResult:
     ])
     data = {
         "files": [str(m3d), str(recipe_json)],
+        "path": str(m3d),
         "session": session_id,
         "opened": opened,
         "volume_mm3": preview.volume_mm3,
@@ -600,14 +623,17 @@ def part_create_from_standard(env: ToolEnv, arguments: dict) -> ToolResult:
         "changes": [{"kind": "replace" if p.exists else "create", "path": str(p.path)}],
         "image_png_base64": base64.b64encode(preview.image).decode("ascii"),
         "note": p.title,
+        "open": open_after,
     }
     try:
-        allowed = bool(env.confirm(proposal))
+        allowed, open_override = _confirm_answer(env.confirm(proposal))
     except Exception as e:  # noqa: BLE001 - сломанное окно это отказ, записывать нельзя
         _cleanup_dirs(created)
         result = error_result(f"Окно подтверждения не ответило: {e}. Ничего не записано")
         result.log.update(decision="refused", files=[])
         return result
+    if open_override is not None:
+        open_after = open_override
 
     if not allowed:
         _cleanup_dirs(created)
@@ -649,6 +675,9 @@ def part_create_from_standard(env: ToolEnv, arguments: dict) -> ToolResult:
         lines.append(f"Масса по сводке: {_num(mass)} г")
     if preview.bbox_mm is not None:
         lines.append(f"Габарит (x1, y1, z1, x2, y2, z2): {_bbox(preview.bbox_mm)} мм")
+    cut_from = getattr(p, "cut_from", "") or ""
+    if cut_from:
+        lines.append(f"Заготовка: {cut_from}, обрезать до {_num(req.length)} мм")
     lines.append(f"Построение: {preview.seconds:.1f} с")
     if open_note:
         lines.append(open_note)
@@ -657,6 +686,7 @@ def part_create_from_standard(env: ToolEnv, arguments: dict) -> ToolResult:
     lines.append(f"Откат: хаб MKGA → «История изменений» или команда `mkga undo {session_id}`.")
     data = {
         "files": [str(built.path)],
+        "path": str(built.path),
         "session": session_id,
         "opened": opened,
         "standard": std.id,
@@ -665,6 +695,9 @@ def part_create_from_standard(env: ToolEnv, arguments: dict) -> ToolResult:
         "mass_g": mass,
         "bbox_mm": list(preview.bbox_mm) if preview.bbox_mm is not None else None,
         "summary": preview.summary,
+        "cut_from": cut_from or None,
+        "cut_from_length": getattr(p, "cut_from_length", None),
+        "note": getattr(p, "note", ""),
     }
     result = image_result("\n".join(lines), preview.image, data=data)
     result.log.update(decision="allowed",

@@ -502,6 +502,7 @@ class McpAssemblyTests(unittest.TestCase):
         self.assertFalse(result.is_error, result.text())
         data = data_of(result)
         self.assertEqual(data["components"], 9)
+        self.assertEqual(data["path"], str(self.out / "Плита 80x60 с крепежом M6.a3d"))
         names = sorted(p.name for p in self.out.iterdir())
         self.assertEqual(names, sorted(["Плита 80x60x10.m3d", "Плита 80x60x10.mkga.json", "Шайба DIN 125 A - M6.m3d",
                                         "Винт DIN 912 - M6 x 20.m3d", "Плита 80x60 с крепежом M6.a3d",

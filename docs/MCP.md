@@ -3,7 +3,7 @@
 MCP (Model Context Protocol) это способ, которым внешний ИИ-клиент вызывает инструменты другой программы.
 MKGA выставляет через MCP возможности КОМПАС-3D: посмотреть, что открыто, найти стандарт в каталоге,
 прочитать сохранённую деталь, проверить и построить деталь по рецепту. Один клиент (Claude Code, Claude
-Desktop, VS Code/Copilot, Codex, Cursor) получает доступ к КОМПАС без нашего интерфейса.
+Desktop, VS Code/Copilot, Codex, Antigravity, Cursor) получает доступ к КОМПАС без нашего интерфейса.
 
 Сервер на стандартной библиотеке, работает по stdio (JSON-RPC 2.0). Он ничего не делает сам: ИИ вызывает
 инструменты, а запись файлов выполняется только после подтверждения человека в отдельном окне.
@@ -15,7 +15,7 @@ Desktop, VS Code/Copilot, Codex, Cursor) получает доступ к КОМ
 - Установленная MKGA: рядом с `MKGA.exe` лежит консольный `mkga-cli.exe`. MCP запускается командой
   `mkga-cli.exe mcp`, а не `MKGA.exe` (у него нет рабочих stdin/stdout).
 - Из исходников: `python -m mkga mcp` (нужны Python и pywin32).
-- MCP-клиент вроде Claude Code, Claude Desktop, VS Code, Codex или Cursor.
+- MCP-клиент вроде Claude Code, Claude Desktop, VS Code, Codex, Antigravity или Cursor.
 - Для записи файлов нужен графический сеанс: окно подтверждения показывает отдельный процесс
   `mkga-cli.exe confirm`.
 
@@ -24,11 +24,13 @@ Desktop, VS Code/Copilot, Codex, Cursor) получает доступ к КОМ
 ## Быстрее всего: кнопкой
 
 Мод «ИИ-агент» → «Подключить ИИ» → «Подключить к их окну…»:
-для Claude Desktop, Claude Code и Codex кнопки «Подключить» / «Отключить» и «… рядом с КОМПАС» (окно Claude Desktop
-или VS Code справа, КОМПАС слева). Настройка пишется в файл приложения через историю MKGA (откат в хабе):
+для Claude Desktop, Claude Code, Codex и Antigravity кнопки «Подключить» / «Отключить», для первых трёх также
+«… рядом с КОМПАС» (окно Claude Desktop или VS Code справа, КОМПАС слева). Настройка пишется в файл приложения
+через историю MKGA (откат в хабе):
 Claude Desktop `claude_desktop_config.json` (версия из Microsoft Store: `%LOCALAPPDATA%\Claude-Data\claude_<пакет>`,
 обычная: `%APPDATA%\Claude`), Claude Code `%USERPROFILE%\.claude.json` (`mcpServers.mkga`, область «user»), Codex
-`%USERPROFILE%\.codex\config.toml` (`[mcp_servers.mkga]`). Остальные серверы и настройки в файлах не трогаются,
+`%USERPROFILE%\.codex\config.toml` (`[mcp_servers.mkga]`), Antigravity `%USERPROFILE%\.gemini\config\mcp_config.json`
+(`mcpServers.mkga`). Остальные серверы и настройки в файлах не трогаются,
 повреждённый файл не перезаписывается. Логика: `mkga/mcp/client_install.py`.
 
 ## Быстрый старт: Claude Code
@@ -106,6 +108,27 @@ tool_timeout_sec = 300
 
 `tool_timeout_sec = 300` важен: построение и окно подтверждения могут занять до 180 секунд, а стандартный
 таймаут клиента может быть меньше.
+
+### Antigravity
+
+Общий файл CLI и IDE `%USERPROFILE%\.gemini\config\mcp_config.json` (в Linux и macOS `~/.gemini/config/mcp_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "mkga": {
+      "command": "C:\\Program Files\\MKGA\\mkga-cli.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Кнопка «Подключить» в окне «Подключить к их окну…» пишет тот же ключ `mcpServers.mkga` и не трогает остальные
+серверы. Обнаружение: папка `~/.gemini` или `agy` в PATH. После подключения перезапустите Antigravity или нажмите
+Refresh в Manage MCP Servers. Старые сборки IDE читают `%USERPROFILE%\.gemini\antigravity\mcp_config.json`, этот
+файл MKGA не меняет. **Не проверено на живом Antigravity** (09.12.2026): путь и формат взяты из документации,
+с настоящим CLI и IDE не запускалось.
 
 ### Cursor
 
@@ -318,8 +341,9 @@ Store), MKGA подключён кнопкой «Подключить» в ок�
 MCP-клиента инструменты `modeling_guide`, `recipe_examples`, `recipe_example` не проверялись; живая проверка
 четырёх новых рецептов не выполнена.
 
-Не проверено: Claude Desktop напрямую (без Claude Code), VS Code, Codex и Cursor как MCP-клиенты; создание детали через
-настоящий клиент; КОМПАС v24; окно подтверждения при масштабе 200%.
+Не проверено: Claude Desktop напрямую (без Claude Code), VS Code, Codex, Antigravity и Cursor как MCP-клиенты;
+создание детали через настоящий клиент; КОМПАС v24; окно подтверждения при масштабе 200%. Antigravity (09.12.2026)
+добавлен по документации, **на живом Antigravity не проверен**.
 
 ### Скилл для Claude
 

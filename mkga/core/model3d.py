@@ -300,6 +300,21 @@ class Part:
         with com_errors("имя детали"):
             self.top.Name = text
 
+    def set_note(self, text: str) -> None:
+        """Свойство документа «Примечание» (графа «Примечание» спецификации), ищется по имени (C08).
+
+        Свойство ищется по имени в менеджере свойств: на v25 это № 7 (проверено 09.12.2026 живым тестом
+        tests/test_cut_from.py: значение сохраняется в файле), в других версиях номер не подтверждён.
+        Если свойства нет, `ModelError`, вызывающий решает, что делать.
+        """
+        with com_errors("свойства документа"):
+            props = com_iface.get(self.kompas.app7, "IPropertyMng", "GetProperties", self.doc)
+        found = next((p for p in props if str(getattr(p, "Name", "")).strip().lower() == "примечание"), None)
+        if found is None:
+            raise ModelError("в КОМПАСе нет свойства документа «Примечание»")
+        if not com_iface.call(self.doc, "IPropertyKeeper", "SetPropertyValue", found, text, True):
+            raise ModelError(f"КОМПАС не принял значение свойства «Примечание»: {text!r}")
+
     def set_object_type(self, text: str = "Стандартное изделие") -> None:
         """Свойство «Тип объекта» № 14: «Стандартное изделие» отправляет деталь в раздел спецификации «Стандартные изделия».
 

@@ -1,18 +1,21 @@
 """Окно «Подключить ИИ»: одна точка входа для всех способов подключения.
 
-Первая страница задаёт один вопрос: как вы хотите пользоваться ИИ? Три больших варианта:
-подписка Claude (Claude Code прямо в окне), подписка ChatGPT (Codex прямо в окне), ключ API или своя модель
-(окно провайдеров). Ниже: что уже подключено, и ссылка для тех, кто работает в окне Claude Desktop или VS Code.
+Первая страница задаёт один вопрос: как вы хотите пользоваться ИИ? Большие варианты:
+подписка Claude (Claude Code прямо в окне), подписка ChatGPT (Codex прямо в окне), аккаунт Google
+(Antigravity прямо в окне), ключ API или своя модель (окно провайдеров). Ниже: что уже подключено, и ссылка
+для тех, кто работает в окне Claude Desktop, VS Code, Codex или Antigravity.
 
 Страница подписки это три шага с галочками, окно само проверяет каждый шаг раз в пару секунд:
-1) Node.js (кнопка открывает страницу загрузки); 2) агент для MKGA (кнопка «Установить» открывает окно консоли с
-командой npm, человек видит установку); 3) вход в свою подписку (кнопка проверяет и, если нужно, открывает вход
-самого агента). «Начать работу» выбирает агента в чате. Там же пояснение о разрешениях агента и кнопка
-«Всегда разрешать чтение КОМПАС» (A14).
+1) Node.js (кнопка открывает страницу загрузки) для npm-адаптеров; нативному Antigravity CLI он не нужен;
+2) агент для MKGA (кнопка «Установить» открывает окно консоли с командой установки, человек видит установку);
+3) вход в свою подписку (кнопка проверяет и, если нужно, открывает вход самого агента). «Начать работу»
+выбирает агента в чате. Там же пояснение о разрешениях агента и кнопка
+«Всегда разрешать чтение КОМПАС» (A14), если у агента известен файл правил.
 
 «Уже подключено» (A15): у каждого подключения «Отключить…». Ключ API или своя модель: «Удалить ключ» (запись в
 Диспетчере учётных данных и подключение в providers.json через сессию отката). Подписка: «Выйти из подписки» делает
-сам агент (MKGA вход не хранит), «Убрать из MKGA» прячет агента из списка над чатом, команда удаления адаптера.
+сам агент (MKGA вход не хранит), «Убрать из MKGA» прячет агента из списка над чатом, команда удаления адаптера
+или нативной программы.
 """
 
 from __future__ import annotations
@@ -34,7 +37,8 @@ from . import account_ui
 from .acp_ui import label_of, work_dir
 from .providers_ui import _Tile
 
-__all__ = ["ConnectDialog", "NODE_URL", "SUBSCRIPTIONS", "connected_items"]
+__all__ = ["ADAPTER_NOTE", "ConnectDialog", "NATIVE_ADAPTER_NOTE", "NODE_URL", "SUBSCRIPTIONS",
+           "adapter_note", "connected_items"]
 
 NODE_URL = "https://nodejs.org/ru/download"
 
@@ -44,6 +48,8 @@ SUBSCRIPTIONS = (
      "Claude"),
     ("codex", "У меня подписка ChatGPT", "Plus или Pro. ИИ работает прямо в этом окне, ключ API не нужен.",
      "ChatGPT"),
+    ("antigravity", "У меня аккаунт Google",
+     "Antigravity от Google: бесплатно или Google AI Pro. ИИ работает прямо в этом окне.", "Google"),
 )
 
 KEY_TILE = ("Ключ API или своя модель", "Claude, OpenAI, Gemini, DeepSeek, Qwen, OpenRouter по ключу; "
@@ -51,6 +57,14 @@ KEY_TILE = ("Ключ API или своя модель", "Claude, OpenAI, Gemini
 
 ADAPTER_NOTE = ("Это небольшая программа-переходник (адаптер ACP с открытым кодом от разработчиков редактора Zed): "
                 "через неё MKGA показывает агента в своём окне.")
+NATIVE_ADAPTER_NOTE = ("Это сам Antigravity CLI от Google: MKGA запускает его командой agy acp. "
+                       "Node.js и отдельный адаптер не нужны.")
+NODE_NOT_NEEDED = "Node.js не нужен: Antigravity CLI это отдельная программа."
+
+
+def adapter_note(spec: acp.AgentSpec) -> str:
+    """Пояснение к шагу установки: npm-адаптер или нативная программа."""
+    return NATIVE_ADAPTER_NOTE if not spec.package else ADAPTER_NOTE
 
 
 def _subscription(agent_id: str) -> tuple:
@@ -176,7 +190,7 @@ class ConnectDialog(tk.Toplevel):
                 self.disconnect_btns[(kind, ident)] = button
         other = ttk.Frame(self.frame)
         other.grid(row=4, column=0, sticky="w", pady=(t.pad, 0))
-        ttk.Label(other, text="Работаете в Claude Desktop, VS Code или Codex? MKGA можно подключить и к их окну.",
+        ttk.Label(other, text="Работаете в Claude Desktop, VS Code, Codex или Antigravity? MKGA можно подключить и к их окну.",
                   style="Small.Muted.TLabel").grid(row=0, column=0, sticky="w")
         self.apps_btn = ttk.Button(other, text="Подключить к их окну…", style="Ghost.TButton", command=self.open_apps)
         self.apps_btn.grid(row=1, column=0, sticky="w")
@@ -204,6 +218,7 @@ class ConnectDialog(tk.Toplevel):
         t = self.theme
         spec = acp.agent_spec(agent_id)
         self.spec = spec
+        native = not spec.package
         _id, _title, _hint, plan = _subscription(agent_id)
         self._login_state = ""
         self._methods = []
@@ -214,8 +229,8 @@ class ConnectDialog(tk.Toplevel):
         steps.columnconfigure(1, weight=1)
         self.rows: dict[str, dict] = {}
         defs = (
-            ("node", "Node.js", "Нужен, чтобы установить агента. Ставится как обычная программа."),
-            ("adapter", f"{spec.title} для MKGA", ADAPTER_NOTE),
+            ("node", "Node.js", NODE_NOT_NEEDED if native else "Нужен, чтобы установить агента. Ставится как обычная программа."),
+            ("adapter", spec.title if native else f"{spec.title} для MKGA", adapter_note(spec)),
             ("login", f"Вход в {plan}", f"По вашей подписке. Если вы уже пользуетесь {spec.title} на этом "
                                         "компьютере, вход уже есть."),
         )
@@ -240,7 +255,7 @@ class ConnectDialog(tk.Toplevel):
         self.permission_note.grid(row=0, column=0, sticky="w")
         self.read_only_btn = None
         path = account_ui.permissions_file(spec)
-        if path is not None and not accounts.has_read_only_preset(path):
+        if path is not None and not accounts.has_read_only_preset(path, work_dir(spec)):
             self.read_only_btn = ttk.Button(perms, text=account_ui.READ_ONLY_LABEL + "…", style="Ghost.TButton",
                                             command=self.allow_read_only)
             self.read_only_btn.grid(row=1, column=0, sticky="w")
@@ -277,12 +292,16 @@ class ConnectDialog(tk.Toplevel):
         if spec is None:
             return
         try:
-            node = bool(self.which("node"))
+            native = not spec.package
+            node = native or bool(self.which("node"))
             adapter = acp.resolve_command(spec, which=self.which) is not None
             self._set_row("node", node, "Скачать Node.js", self.download_node,
-                          None if node else "Нужен, чтобы установить агента. Скачайте версию LTS, установите как "
-                                            "обычную программу, затем вернитесь сюда.")
-            if not node:
+                          NODE_NOT_NEEDED if native else
+                          (None if node else "Нужен, чтобы установить агента. Скачайте версию LTS, установите как "
+                                             "обычную программу, затем вернитесь сюда."))
+            if native:
+                self._set_row("adapter", adapter, "Установить", self.install)
+            elif not node:
                 self._set_row("adapter", False, "Установить", None,
                               "Станет доступно после Node.js. " + ADAPTER_NOTE, busy=True)
             else:
@@ -340,8 +359,12 @@ class ConnectDialog(tk.Toplevel):
         except OSError as exc:
             self.say(f"Не удалось открыть окно установки: {exc}. Выполните в PowerShell: {spec.install}", error=True)
             return
-        self.say("Открылось чёрное окно установки, это 1–2 минуты. Когда в нём появится строка «added … packages», "
-                 "закройте его: здесь появится галочка.")
+        if spec.package:
+            self.say("Открылось чёрное окно установки, это 1–2 минуты. Когда в нём появится строка «added … packages», "
+                     "закройте его: здесь появится галочка.")
+        else:
+            self.say("Открылось окно установки Antigravity. Дождитесь окончания установки и закройте его: "
+                     "здесь появится галочка.")
 
     def _command_kw(self, spec: acp.AgentSpec) -> dict:
         """Запускать агента той же командой, что нашла проверка шагов (а не искать заново)."""
@@ -457,7 +480,7 @@ class ConnectDialog(tk.Toplevel):
                 return messagebox.askyesno(account_ui.READ_ONLY_LABEL, text, parent=self)
         if not confirm(question):
             return
-        ok, text = account_ui.allow_read_only(self.window, spec)
+        ok, text = account_ui.allow_read_only(self.window, spec, project_dir=work_dir(spec))
         self.say(text, error=not ok)
         if ok and self.read_only_btn is not None:
             self.read_only_btn.grid_remove()
@@ -518,9 +541,12 @@ class ConnectDialog(tk.Toplevel):
             text(2, "Или только убрать из MKGA: агент останется установленным и с входом, но пропадёт из списка над "
                     "чатом. Вернуть: «Подключить ИИ» → подписка.")
             button(3, "forget", "Убрать из MKGA", self.forget_agent)
-            text(4, f"Удалить сам адаптер (MKGA ничего не удаляет сам), команда в терминале: {item.uninstall}",
+            text(4, f"Удалить сам {spec.title} (MKGA ничего не удаляет сам): {item.uninstall}"
+                 if not spec.package else
+                 f"Удалить сам адаптер (MKGA ничего не удаляет сам), команда в терминале: {item.uninstall}",
                  "Card.Small.Muted.TLabel")
-            button(5, "copy", "Копировать команду", lambda: self._copy(item.uninstall))
+            button(5, "copy", "Копировать" if not spec.package else "Копировать команду",
+                   lambda: self._copy(item.uninstall))
 
         self.message = ttk.Label(self.frame, text="", style="TLabel", wraplength=t.px(620), justify="left")
         self.message.grid(row=3, column=0, sticky="w", pady=(t.pad_small, 0))

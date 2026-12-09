@@ -1,10 +1,11 @@
-"""Клиент ACP (Agent Client Protocol): Claude Code, Codex и другие агенты прямо в окне мода «ИИ-агент».
+"""Клиент ACP (Agent Client Protocol): Claude Code, Codex, Antigravity и другие агенты в окне «ИИ-агент».
 
 Как в SolidCraft и Zed: MKGA не продаёт и не перепродаёт подписку и не видит её токенов. Агент — это программа
-пользователя (адаптер ACP к его Claude Code или Codex), вход выполняется в самом агенте (его вход по подписке или его
-ключ). MKGA запускает адаптер дочерним процессом и говорит с ним по ACP: JSON-RPC 2.0, одно сообщение на строку,
-stdin/stdout. Инструменты MKGA агент получает как обычный MCP-сервер (`mcp_servers` в `session/new`), значит
-запись файлов идёт тем же путём, что у внешнего клиента: окно подтверждения, сессия отката.
+пользователя (адаптер ACP к его Claude Code или Codex, нативный Antigravity CLI), вход выполняется в самом агенте
+(его вход по подписке или его ключ). MKGA запускает агента дочерним процессом и говорит с ним по ACP: JSON-RPC 2.0,
+одно сообщение на строку, stdin/stdout. Инструменты MKGA агент получает как обычный MCP-сервер
+(`mcp_servers` в `session/new`), значит запись файлов идёт тем же путём, что у внешнего клиента: окно подтверждения,
+сессия отката.
 
 Спецификация: https://agentclientprotocol.com (версия протокола 1). Клиент объявляет fs и terminal как
 неподдерживаемые: файлы и команды агент выполняет сам, но каждое действие спрашивает через
@@ -15,8 +16,10 @@ stdin/stdout. Инструменты MKGA агент получает как о�
 
 from __future__ import annotations
 
+import base64
 import collections
 import json
+import ntpath
 import os
 import shutil
 import subprocess
@@ -24,6 +27,8 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
+
+from . import acp_images
 
 PROTOCOL_VERSION = 1
 AUTH_REQUIRED = -32000          # код ошибки ACP «нужен вход»
@@ -50,15 +55,23 @@ class AcpError(Exception):
 
 @dataclass(frozen=True)
 class AgentSpec:
-    """Известный агент ACP."""
+    """Известный агент ACP.
+
+    `package` пустой означает нативный исполняемый файл (например, `agy`), а не npm-адаптер: npm и Node.js
+    для него не нужны. `args` добавляются после исполняемого файла (у Antigravity это `acp`).
+    `default_paths` это запасные пути на Windows (`%LOCALAPPDATA%\\agy\\bin\\agy.exe`), переменные
+    окружения раскрываются, несуществующий файл пропускается.
+    """
 
     id: str              # "claude-code"
     title: str           # "Claude Code"
-    package: str         # пакет npm адаптера
-    bin: str             # имя исполняемого файла адаптера (из `bin` пакета)
-    install: str         # команда установки, которую человек выполняет сам (окно даёт «Копировать»)
-    account: str         # чем входить: подписка или ключ, для подсказки
-    login: str           # что сделать для входа, если агент сам не предлагает способов входа
+    package: str = ""    # пакет npm адаптера; "" для нативного исполняемого файла
+    bin: str = ""        # имя исполняемого файла адаптера (из `bin` пакета) или нативной программы
+    install: str = ""    # команда установки, которую человек выполняет сам (окно даёт «Копировать»)
+    account: str = ""    # чем входить: подписка или ключ, для подсказки
+    login: str = ""      # что сделать для входа, если агент сам не предлагает способов входа
+    args: tuple[str, ...] = ()            # аргументы после исполняемого файла
+    default_paths: tuple[str, ...] = ()   # запасные пути Windows, переменные окружения раскрываются
 
 
 AGENTS: tuple[AgentSpec, ...] = (
@@ -76,6 +89,14 @@ AGENTS: tuple[AgentSpec, ...] = (
         account="подписка ChatGPT или ключ OpenAI",
         login="Войдите в Codex: в терминале выполните codex login.",
     ),
+    AgentSpec(
+        id="antigravity", title="Antigravity",
+        package="", bin="agy", args=("acp",),
+        default_paths=("%LOCALAPPDATA%\\agy\\bin\\agy.exe",),
+        install='powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://antigravity.google/cli/install.ps1 | iex"',
+        account="аккаунт Google (бесплатно или Google AI Pro/Ultra)",
+        login="Войдите в Antigravity: в терминале выполните agy, откроется вход Google в браузере.",
+    ),
 )
 
 
@@ -87,24 +108,78 @@ def agent_spec(agent_id: str) -> AgentSpec:
     raise KeyError(agent_id)
 
 
-def resolve_command(spec: AgentSpec, *, which: Callable[[str], str | None] = shutil.which) -> list[str] | None:
-    """Команда запуска установленного адаптера или None, если не установлен. Ничего не скачивает.
+def flatten_config_options(options: Any) -> list[dict]:
+    """Плоский список значений настройки ACP `configOptions[..].options`.
 
-    - `which(spec.bin)` нашёл `.exe` (или файл без расширения не из npm) -> `[путь]`.
+    Обычный вариант: `[{"value", "name", "description"?}]`. Группы:
+    `[{"group", "name", "options": [{"value", "name", ...}]}]`. Для групп возвращаются сами
+    значения (без обёртки), остальное пропускается.
+    """
+    if not isinstance(options, list):
+        return []
+    flat: list[dict] = []
+    for item in options:
+        if not isinstance(item, dict):
+            continue
+        nested = item.get("options")
+        if isinstance(nested, list) and "value" not in item:
+            flat.extend(value for value in nested if isinstance(value, dict))
+        else:
+            flat.append(item)
+    return flat
+
+
+def _legacy_model_option(models: dict) -> dict:
+    """Синтетическая настройка модели для старого ответа `models` (нестабильный ACP)."""
+    values: list[dict] = []
+    available = models.get("availableModels")
+    for item in available if isinstance(available, list) else []:
+        if not isinstance(item, dict):
+            continue
+        model_id = item.get("modelId")
+        if not isinstance(model_id, str) or not model_id:
+            continue
+        value = {"value": model_id, "name": str(item.get("name") or model_id)}
+        if isinstance(item.get("description"), str):
+            value["description"] = item["description"]
+        values.append(value)
+    current = models.get("currentModelId")
+    return {
+        "id": "model",
+        "name": "Модель",
+        "category": "model",
+        "type": "select",
+        "currentValue": current if isinstance(current, str) else "",
+        "options": values,
+    }
+
+
+def resolve_command(spec: AgentSpec, *, which: Callable[[str], str | None] = shutil.which) -> list[str] | None:
+    """Команда запуска установленного агента или None, если не установлен. Ничего не скачивает.
+
+    Нативный агент (`package` пустой): `which(spec.bin)` -> `[путь, *spec.args]`; на Windows ещё проверяются
+    `spec.default_paths` (переменные окружения раскрываются, нужен существующий файл). npm-логика не применяется.
+
+    npm-адаптер:
+    - `which(spec.bin)` нашёл `.exe` (или файл без расширения не из npm) -> `[путь, *spec.args]`.
     - Нашёл обёртку npm (`.cmd`, `.ps1` или файл без расширения рядом с ними в папке npm): берём
       `<папка>/node_modules/<package>/package.json`, из его поля `bin` (строка или словарь, ключ `spec.bin`)
-      путь к .js и возвращаем `[which("node"), <полный путь к .js>]`. Обёртку .cmd НЕ запускаем: через cmd.exe
-      процесс нельзя надёжно завершить и кавычки ломаются. Нет node или .js -> None.
+      путь к .js и возвращаем `[which("node"), <полный путь к .js>, *spec.args]`. Обёртку .cmd НЕ запускаем:
+      через cmd.exe процесс нельзя надёжно завершить и кавычки ломаются. Нет node или .js -> None.
     - Ничего не нашёл -> None.
     """
     found = which(spec.bin)
-    if not found and which is shutil.which:
+    if not found and not spec.package:
+        found = _native_default(spec)
+    if not found and spec.package and which is shutil.which:
         found = _npm_default(spec)
     if not found:
         return None
+    if not spec.package:
+        return [found, *spec.args]
     path = Path(found)
     if path.suffix.lower() == ".exe":
-        return [found]
+        return [found, *spec.args]
     try:
         package_json = _npm_package_json(path, spec.package)
     except (OSError, ValueError, TypeError):
@@ -127,11 +202,27 @@ def resolve_command(spec: AgentSpec, *, which: Callable[[str], str | None] = shu
         node = which("node")
         if not js.is_file() or not node:
             return None
-        return [node, str(js)]
+        return [node, str(js), *spec.args]
     # Не npm-обёртка (обычный .exe или свой исполняемый файл) запускается как есть.
     if path.suffix.lower() in (".cmd", ".ps1", ".bat"):
         return None
-    return [found]
+    return [found, *spec.args]
+
+
+def _native_default(spec: AgentSpec) -> str | None:
+    """Запасной путь нативного агента на Windows (`%LOCALAPPDATA%\\agy\\bin\\agy.exe`).
+
+    Переменные окружения раскрываются (`os.path.expandvars`), учитывается только существующий файл.
+    """
+    if os.name != "nt":
+        return None
+    for item in spec.default_paths:
+        candidate = os.path.expandvars(item)
+        if "%" in candidate:  # ветка Windows: на других ОС os.path не раскрывает %VAR%
+            candidate = ntpath.expandvars(candidate)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
 
 
 def _npm_default(spec: AgentSpec) -> str | None:
@@ -529,7 +620,9 @@ class AcpSession:
         self.auth_methods: list[dict] = []
         self.session_id: str | None = None
         self.modes: dict = {}
+        self.config_options: list[dict] = []   # configOptions из session/new и config_option_update
         self.prompt_capabilities: dict = {}    # promptCapabilities агента: {"image", "audio", "embeddedContext"}
+        self._legacy_models: dict | None = None  # старый ответ models вместо configOptions
 
         # Состояние текущего хода.
         self._on_event: Callable[[dict], None] | None = None
@@ -551,6 +644,7 @@ class AcpSession:
     auth_methods: list[dict]  # authMethods из initialize
     session_id: str | None
     modes: dict               # {"currentModeId", "availableModes": [{"id","name","description"}]} или {}
+    config_options: list[dict]  # [{"id", "name", "category", "type": "select", "currentValue", "options"}]
 
     def start(self, open_session: bool = True) -> None:
         """Запустить процесс, `initialize` (protocolVersion 1, clientCapabilities: fs read/write false,
@@ -568,7 +662,9 @@ class AcpSession:
                 command = resolve_command(self.spec)
                 if command is None:
                     raise AcpError(
-                        f"Адаптер {self.spec.title} не установлен. Установите его командой: {self.spec.install}",
+                        f"Адаптер {self.spec.title} не установлен. Установите его командой: {self.spec.install}"
+                        if self.spec.package else
+                        f"{self.spec.title} не установлен. Установите его командой: {self.spec.install}",
                         kind="missing")
                 self._command = list(command)
             self._conn = self._connection_factory(
@@ -606,7 +702,7 @@ class AcpSession:
             self.new_session()
 
     def new_session(self) -> None:
-        """`session/new` заново (после входа). Ставит session_id и modes."""
+        """`session/new` заново (после входа). Ставит session_id, modes и config_options."""
         conn = self._require()
         try:
             result = conn.request("session/new", {"cwd": self.cwd, "mcpServers": self.mcp_servers},
@@ -619,6 +715,28 @@ class AcpSession:
         self.session_id = result.get("sessionId") if isinstance(result.get("sessionId"), str) else None
         modes = result.get("modes")
         self.modes = modes if isinstance(modes, dict) else {}
+        self._store_config_options(result.get("configOptions"), result.get("models"))
+
+    def _store_config_options(self, options: Any, models: Any = None) -> None:
+        """Запомнить configOptions; если их нет, а есть старый models, сделать синтетическую опцию."""
+        clean = [option for option in options if isinstance(option, dict)] if isinstance(options, list) else []
+        if clean:
+            self._legacy_models = None
+            self.config_options = clean
+            return
+        if isinstance(models, dict):
+            self._legacy_models = models
+            self.config_options = [_legacy_model_option(models)]
+            return
+        self._legacy_models = None
+        self.config_options = []
+
+    def model_option(self) -> dict | None:
+        """Настройка выбора модели (`category == "model"`) или None."""
+        for option in self.config_options:
+            if option.get("category") == "model":
+                return option
+        return None
 
     def authenticate(self, method_id: str) -> None:
         """`authenticate` {methodId} для способа входа, который выполняет сам агент."""
@@ -725,6 +843,35 @@ class AcpSession:
         if self.modes:
             self.modes["currentModeId"] = mode_id
 
+    def set_config_option(self, config_id: str, value: str) -> list[dict]:
+        """`session/set_config_option` {sessionId, configId, value}; запомнить полный configOptions из ответа.
+
+        Для старого режима `models` (синтетическая настройка id "model") шлёт `session/set_model`
+        {sessionId, modelId}; ответ со старыми `models` тоже запоминается. Возвращает текущий config_options.
+        """
+        conn = self._require()
+        if not self.session_id:
+            raise AcpError("Сессия агента не создана", kind="protocol")
+        if self._legacy_models is not None:
+            if config_id != "model":
+                raise AcpError(f"Агент не поддерживает настройку {config_id}", kind="protocol")
+            result = conn.request("session/set_model",
+                                  {"sessionId": self.session_id, "modelId": value},
+                                  timeout=self._timeout)
+            models = result.get("models") if isinstance(result, dict) else None
+            if not isinstance(models, dict):
+                models = dict(self._legacy_models)
+                models["currentModelId"] = value
+            self._legacy_models = models
+            self.config_options = [_legacy_model_option(models)]
+            return list(self.config_options)
+        result = conn.request("session/set_config_option",
+                              {"sessionId": self.session_id, "configId": config_id, "value": value},
+                              timeout=self._timeout)
+        if isinstance(result, dict) and "configOptions" in result:
+            self._store_config_options(result.get("configOptions"))
+        return list(self.config_options)
+
     @property
     def alive(self) -> bool:
         return self._conn is not None and self._conn.alive
@@ -812,6 +959,10 @@ class AcpSession:
                 if self.modes:
                     self.modes["currentModeId"] = mode_id
                 self._emit({"type": "mode", "id": mode_id})
+        elif kind == "config_option_update":
+            options = update.get("configOptions")
+            if isinstance(options, list):
+                self._store_config_options(options)
 
     def _tool_call(self, update: dict) -> None:
         tool_id = str(update.get("toolCallId") or "")
@@ -864,6 +1015,16 @@ class AcpSession:
             text = "ошибка" if is_error else "готово"
         message = {"role": "tool", "tool_call_id": tool_id, "name": name, "is_error": is_error,
                    "content": [{"type": "text", "text": text}]}
+        # A20: картинки из content инструмента кладём в сообщение (base64, потому что история это JSON).
+        # `_tool_done` выше не даёт добавить их повторно при повторном tool_call_update.
+        for image in acp_images.extract_images(
+                self._tool_contents.get(tool_id) or [], acp_images.allowed_image_dirs()):
+            message["content"].append({
+                "type": "image",
+                "mime": image["mime"],
+                "data": base64.b64encode(image["data"]).decode("ascii"),
+                "name": image["name"],
+            })
         self._turn_messages.append(message)
         self._emit({"type": "tool_result", "id": tool_id, "name": name,
                     "is_error": is_error, "message": message})
@@ -939,6 +1100,6 @@ class AcpSession:
 
 __all__ = [
     "AGENTS", "AUTH_REQUIRED", "AcpError", "AcpSession", "AgentSpec", "AskPermission", "CLIENT_INFO",
-    "Connection", "PROTOCOL_VERSION", "ToolInfo", "agent_spec", "history_preamble", "mkga_mcp_server",
-    "resolve_command",
+    "Connection", "PROTOCOL_VERSION", "ToolInfo", "agent_spec", "flatten_config_options",
+    "history_preamble", "mkga_mcp_server", "resolve_command",
 ]

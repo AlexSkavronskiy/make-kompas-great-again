@@ -32,10 +32,24 @@ _KIND_LABEL = {"create": "Создать", "modify": "Изменить", "delete
 
 class ModWindow(WindowBase):
     def __init__(self, ctx: ModContext, title: str, *, version: str = "", size: tuple[int, int] = (1040, 700),
-                 palette: Palette = LIGHT):
-        super().__init__(ctx, f"{title}: MKGA", size=size, min_size=(800, 540), palette=palette)
+                 palette: Palette = LIGHT, parent=None):
+        super().__init__(ctx, f"{title}: MKGA", size=size, min_size=(800, 540), palette=palette, parent=parent)
         self.register("changes", self._show_changes)
         self._build(title, version)
+
+    # --- контракт вкладки (TabMod) ------------------------------------------------------------
+    @property
+    def widget(self):
+        """Корневой виджет окна: во вкладке это страница внутри рамки хаба."""
+        return self.page
+
+    def state(self) -> dict:
+        """Состояние вкладки для восстановления. Базовое окно его не хранит."""
+        return {}
+
+    def restore(self, state: dict) -> None:
+        """Применить состояние вкладки. Базовому окну восстанавливать нечего."""
+        pass
 
     # --- построение ---------------------------------------------------------------------
     def _build(self, title: str, version: str) -> None:

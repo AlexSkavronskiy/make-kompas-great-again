@@ -1,4 +1,4 @@
-"""Разрешения агента, выход и «Убрать из MKGA» в окне агента (A14, A15). Логика без окна: `mkga.ai.accounts`.
+"""Разрешения агента, выход и «Убрать из MKGA» в окне агента (A14, A15, A22). Логика без окна: `mkga.ai.accounts`.
 
 Здесь только то, что связывает её с окном агента: пояснение над первой карточкой разрешения, сброс разрешений из
 меню (через `ctx.session`, с кнопкой «Вернуть как было»), набор «чтение КОМПАС всегда», скрытые из списка агенты и
@@ -14,7 +14,8 @@ from mkga.ai import accounts, acp
 from .acp_ui import label_of, work_dir
 
 __all__ = [
-    "PERMISSION_NOTE", "READ_ONLY_LABEL", "after_logout", "allow_read_only", "hidden_agents", "permissions_file",
+    "FIRST_RUN_LABEL", "PERMISSION_NOTE", "READ_ONLY_LABEL", "READ_ONLY_NOTE", "after_logout",
+    "allow_read_only", "first_run_offer", "hidden_agents", "needs_read_only_offer", "permissions_file",
     "permission_intro", "reset_permissions", "set_hidden",
 ]
 
@@ -22,9 +23,12 @@ __all__ = [
 PERMISSION_NOTE = ("Агент спрашивает перед каждым новым действием. «Разрешать всегда» запоминает ответ, со временем "
                    "вопросов станет меньше. Запись файлов MKGA всё равно подтверждает отдельным окном. Передумали: "
                    "меню ☰ → «Сбросить разрешения агента».")
-READ_ONLY_LABEL = "Всегда разрешать чтение КОМПАС"
-READ_ONLY_NOTE = ("Чтение КОМПАС, каталога, сохранённых деталей и истории версий без вопросов. Создание и запись "
-                  "деталей в этот набор не входят.")
+#: предложение при первом запуске (A22): безопасные чтения и инструменты MKGA без вопросов
+FIRST_RUN_LABEL = "Разрешать чтение и инструменты MKGA без вопросов"
+READ_ONLY_LABEL = FIRST_RUN_LABEL
+READ_ONLY_NOTE = ("Чтение КОМПАС, каталога, сохранённых деталей, истории версий и предпросмотры без вопросов. "
+                  "Если папка проекта известна, добавляется чтение её файлов и папки данных MKGA. "
+                  "Создание и запись деталей, коммиты и команды оболочки в набор не входят.")
 
 _HIDDEN_KEY = "acp_hidden"
 
@@ -62,38 +66,56 @@ def set_hidden(ctx, agent_id: str, hidden: bool) -> None:
 
 # ------------------------------------------------------------------ разрешения (A14)
 
-def allow_read_only(window, spec: acp.AgentSpec) -> tuple[bool, str]:
-    """Набор «чтение КОМПАС всегда» для агента. (успех, текст для человека)."""
+def allow_read_only(window, spec: acp.AgentSpec, project_dir=None) -> tuple[bool, str]:
+    """Набор «чтение и инструменты MKGA без вопросов» для агента. (успех, текст для человека).
+
+    `project_dir` (если окно его знает) добавляет чтение папки проекта и данных MKGA.
+    """
     path = permissions_file(spec)
     if path is None:
         return False, f"У {spec.title} MKGA не умеет сохранять разрешения заранее: отвечайте на вопросы агента."
+    if project_dir is None:
+        project_dir = getattr(window, "project_dir", None)
     try:
-        session = accounts.allow_read_only(path, _begin(window))
+        session = accounts.allow_read_only(path, _begin(window), project_dir=project_dir)
     except (accounts.PermissionsError, OSError) as exc:
         return False, str(exc)
     if session is None:
-        return True, "Чтение КОМПАС уже разрешено всегда."
-    return True, ("Чтение КОМПАС разрешено всегда (действует со следующего разговора). Отменить: «Сбросить "
-                  "разрешения агента» или «История изменений» в хабе.")
+        return True, "Чтение файлов, инструментов MKGA и предпросмотров уже разрешено всегда."
+    return True, ("Чтение файлов, инструментов MKGA и предпросмотров разрешено всегда (действует со следующего "
+                  "разговора). Отменить: «Сбросить разрешения агента» или «История изменений» в хабе.")
+
+
+def needs_read_only_offer(spec: acp.AgentSpec, project_dir=None) -> bool:
+    """Нужно ли предложить набор при первом запуске: агент хранит правила и набор ещё не применён."""
+    path = permissions_file(spec)
+    return path is not None and not accounts.has_read_only_preset(path, project_dir)
+
+
+def first_run_offer(window, spec: acp.AgentSpec, project_dir=None) -> bool:
+    """Показать предложение «Разрешать чтение и инструменты MKGA без вопросов», если набор ещё не применён.
+
+    Возвращает True, если предложение показано. Кнопка применяет `allow_read_only` через сессию отката.
+    """
+    if not needs_read_only_offer(spec, project_dir):
+        return False
+
+    def apply() -> None:
+        ok, text = allow_read_only(window, spec, project_dir)
+        if ok:
+            window.render.add_system(text)
+        else:
+            window.render.add_error(text, "other")
+
+    window.render.add_actions(PERMISSION_NOTE, [(READ_ONLY_LABEL, apply, False)], note=READ_ONLY_NOTE)
+    return True
 
 
 def permission_intro(window, spec: acp.AgentSpec) -> None:
-    """Карточка-пояснение над первой карточкой разрешения в разговоре (и кнопка набора «чтение КОМПАС»)."""
-    actions = []
-    path = permissions_file(spec)
-    if path is not None and not accounts.has_read_only_preset(path):
-        def apply() -> None:
-            ok, text = allow_read_only(window, spec)
-            if ok:
-                window.render.add_system(text)
-            else:
-                window.render.add_error(text, "other")
-
-        actions.append((READ_ONLY_LABEL, apply, False))
-    if actions:
-        window.render.add_actions(PERMISSION_NOTE, actions, note=READ_ONLY_NOTE)
-    else:
-        window.render.add_system(PERMISSION_NOTE)
+    """Пояснение над первой карточкой разрешения и предложение набора по умолчанию (A22)."""
+    if first_run_offer(window, spec):
+        return
+    window.render.add_system(PERMISSION_NOTE)
 
 
 def reset_permissions(window, confirm=None) -> str:

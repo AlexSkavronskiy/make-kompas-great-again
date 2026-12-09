@@ -52,6 +52,40 @@ _LENGTH_WORD = re.compile(r"длин|length|lenght", re.IGNORECASE)
 #: Каталог пишет длину профиля в наименование: «{full_name} {size}, длина {length} мм[, {variant}]».
 _CATALOG_TITLE_LENGTH = re.compile(r",\s*длина\s+(\d+(?:[.,]\d+)?)\s*мм\b")
 
+# C08: укороченная деталь несёт заготовку в «Наименовании» как «(из M8 x 45)», а в «Примечании» как
+# «Из M8 x 45, укоротить до 41». Для ведомости покупки нужна заготовка, а не фактическая длина.
+_CUT_SIZE = r"[^\s,;()]*\d[^\s,;()]*"
+_CUT_LABEL = rf"{_CUT_SIZE}\s*[xх]\s*\d+(?:[.,]\d+)?"
+_CUT_FROM_TITLE = re.compile(r"\(\s*из\s+(" + _CUT_LABEL + r")\s*\)", re.IGNORECASE)
+_CUT_FROM_NOTE = re.compile(r"\bиз\s+(" + _CUT_LABEL + r")", re.IGNORECASE)
+_CUT_NOTE_CLAUSE = re.compile(
+    r"\s*\bиз\s+" + _CUT_LABEL + r"(?:\s*,\s*укоротить\s+до\s+\d+(?:[.,]\d+)?)?", re.IGNORECASE)
+
+
+def parse_cut_from(text: Any) -> str | None:
+    """«... (из M8 x 45)» или «Из M8 x 45, укоротить до 41» -> «M8 x 45»; иначе None."""
+    value = str(text or "")
+    match = _CUT_FROM_TITLE.search(value) or _CUT_FROM_NOTE.search(value)
+    return " ".join(match.group(1).split()) if match else None
+
+
+def purchase_name(name: str | None, cut_from: str | None = None) -> str:
+    """Наименование для закупки: фактическая длина заменяется заготовкой, пометка «(из ...)» убирается."""
+    text = str(name or "")
+    cut = cut_from or parse_cut_from(text)
+    if not cut:
+        return text
+    base = _CUT_NOTE_CLAUSE.sub("", _CUT_FROM_TITLE.sub("", text)).strip()
+    match = re.match(r"^(.*?)\s*[xх]\s*(\d+(?:[.,]\d+)?)$", cut)
+    if match:
+        size, blank = match.group(1).strip(), match.group(2)
+        pattern = re.compile(r"(" + re.escape(size) + r")\s*[xх]\s*\d+(?:[.,]\d+)?", re.IGNORECASE)
+        found = list(pattern.finditer(base))
+        if found:
+            last = found[-1]
+            return base[:last.start()] + f"{size} x {blank}" + base[last.end():]
+    return f"{base} (заготовка {cut})" if base else f"заготовка {cut}"
+
 
 @dataclass(frozen=True)
 class BomRow:
@@ -65,6 +99,9 @@ class BomRow:
     quantity: int
     file: str
     kind: str
+    cut_from: str | None = None       # заготовка из «(из M8 x 45)» (C08), иначе None
+    purchase_name: str | None = None  # наименование для закупки (M8 x 45 вместо M8 x 41)
+    source_name: str | None = None    # исходное наименование детали, если оно заменено заготовкой
 
 
 @dataclass(frozen=True)
@@ -364,7 +401,8 @@ class _Collector:
         old = self.rows.get(key)
         self.rows[key] = row if old is None else BomRow(
             old.designation, old.name, old.section, old.material, old.mass_kg,
-            old.quantity + row.quantity, old.file, old.kind)
+            old.quantity + row.quantity, old.file, old.kind,
+            old.cut_from, old.purchase_name, old.source_name)
 
     def add_assembly_row(self, file: str, name: str | None, quantity: int) -> dict | None:
         try:
@@ -459,8 +497,26 @@ class _Collector:
             kind = "purchased"
         else:
             kind = "part"
-        self.add_row(BomRow(designation, name, section_name(spec), material, mass_kg,
-                            leaf.quantity, leaf.file, kind))
+        cut_from = parse_cut_from(name)
+        if cut_from is None:
+            for key in ("note", "comment", "description"):
+                cut_from = parse_cut_from(props.get(key))
+                if cut_from:
+                    break
+        if cut_from is None and isinstance(summary, Mapping):
+            cut_from = parse_cut_from(summary.get("properties_xml"))
+        if cut_from is None and spec_number == 25 and leaf.file and self.inspect_parts:
+            # Свойство «Примечание» лежит в XML хранилища свойств; для стандартных изделий его можно прочитать
+            # тем же скрытым открытием, что и длину профиля. Наименование с «(из ...)» остаётся основным форматом.
+            try:
+                cut_from = parse_cut_from(_properties_xml(self.kompas, Path(leaf.file)))
+            except Exception:  # noqa: BLE001 - примечание необязательно: без него остаётся наименование
+                cut_from = None
+        source_name = name if cut_from else None
+        buy_name = purchase_name(name, cut_from) if cut_from else None
+        row_name = buy_name if cut_from and not profile else name
+        self.add_row(BomRow(designation, row_name, section_name(spec), material, mass_kg,
+                            leaf.quantity, leaf.file, kind, cut_from, buy_name, source_name))
         if profile:
             length, source, needs_check = _profile_length(
                 self.kompas, leaf.file, summary or {}, auto, name) if self.inspect_parts else (None, "bbox", True)

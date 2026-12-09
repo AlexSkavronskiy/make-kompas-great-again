@@ -16,11 +16,15 @@ from mkga.ai import credentials
 from mkga.ai import history as ai_history
 from mkga.ai import messages as msg_mod
 from mkga.ai import providers
+from mkga.ai import result_card as result_card_mod
+from mkga.ai.notify_rules import NotifySettings, looks_like_question, message_for, should_notify
 from mkga.ui import dock
 from mkga.ui.base import WindowBase
+from mkga.ui.notify import Notifier
 from mkga.ui.theme import LIGHT, Palette, palette_by_name
 
 from . import account_ui
+from . import acp_ui
 from .acp_ui import AcpBridge, label_of
 from .attach_ui import AttachmentStrip
 from .clients_ui import ClientsDialog
@@ -115,8 +119,8 @@ WELCOME = ("Чем помочь?\n"
            "Например: «Найди в каталоге винт DIN 912 M6 и покажи длины», «Сделай втулку 20×6×20 и покажи превью», "
            "«Что изменилось в детали с прошлой версии?».\n"
            "Агент видит КОМПАС и каталог через инструменты MKGA; записать файл он может только после вашего «Разрешить».")
-WELCOME_NO_PROVIDER = ("Чтобы начать, подключите ИИ: подписка Claude или ChatGPT, ключ API или своя модель на "
-                       "компьютере. Это пара минут.")
+WELCOME_NO_PROVIDER = ("Чтобы начать, подключите ИИ: подписка Claude или ChatGPT, аккаунт Google, ключ API "
+                       "или своя модель на компьютере. Это пара минут.")
 CONNECT_LABEL = "＋ Подключить ИИ…"
 
 
@@ -155,8 +159,11 @@ class AgentWindow(WindowBase):
         self._model_map: dict[str, tuple] = {}
         self._provider = None
         self._model = ""
-        self._acp_spec: acp.AgentSpec | None = None     # Claude Code / Codex по ACP вместо провайдера
-        self.acp = AcpBridge(self)
+        self._acp_spec: acp.AgentSpec | None = None     # Claude Code / Codex / Antigravity по ACP
+        self._acp_config_options: list[dict] = []
+        self._acp_model_names: dict[str, str] = {}     # подпись в списке -> value настройки
+        self._acp_model_name = ""
+        self.acp = AcpBridge(self, model_getter=self._saved_acp_model)
         self._account_var = None
         self.conversation = None
         try:
@@ -166,8 +173,15 @@ class AgentWindow(WindowBase):
             self._acp_spec = None
 
         self._build()
+        self.notify_settings = NotifySettings.from_dict(self.ctx.settings.get("notify", {}))
+        self.notifier = Notifier(self.root, sound=self.notify_settings.sound)
+        self._turn_error = False
+        self._turn_cancelled = False
         self.render = TranscriptRenderer(self.text, t)
         self.render.attachment_loader = getattr(self.history, "read_attachment", None)
+        self.render.path_dirs = self._path_link_dirs
+        self.render.open_path_callback = self.open_created_path
+        self.render.copy_path_callback = self.copy_text
         self.register("agent", self._on_agent_event)
         self.register("agent_finished", self._on_agent_finished)
         self.register("account", self._on_account)
@@ -175,6 +189,7 @@ class AgentWindow(WindowBase):
         self.register("log", self._on_log)
         self.register("acp_permission", self.acp.show_permission)
         self.register("acp_problem", self.acp.show_problem)
+        self.register("acp_models", self._on_acp_models)
         self.register("acp_note", self.render_note)
         self._refresh_models()
         self._refresh_list()
@@ -268,6 +283,18 @@ class AgentWindow(WindowBase):
                                       state="readonly", width=30)
         self.model_box.grid(row=0, column=0, sticky="ew")
         self.model_box.bind("<<ComboboxSelected>>", self._on_model_selected)
+
+        # Модель агента ACP: у Claude Code, Codex и Antigravity она отдельная (configOptions, категория model).
+        self._acp_model_var = tk.StringVar()
+        self.acp_model_box = ttk.Combobox(self.model_frame, textvariable=self._acp_model_var,
+                                          state="readonly", width=16)
+        self.acp_model_box.grid(row=0, column=1, sticky="e", padx=(t.px(4), 0))
+        self.acp_model_box.bind("<<ComboboxSelected>>", self._on_acp_model_selected)
+        self.acp_model_note = ttk.Label(self.model_frame, text="модель выбирает агент",
+                                        style="Small.Muted.TLabel")
+        self.acp_model_note.grid(row=0, column=1, sticky="e", padx=(t.px(4), 0))
+        self.acp_model_box.grid_remove()
+        self.acp_model_note.grid_remove()
 
         self.transcript_card = ttk.Frame(self.center, style="Card.TFrame")
         self.transcript_card.grid(row=1, column=0, sticky="nsew", pady=(t.pad_small, 0))
@@ -460,6 +487,7 @@ class AgentWindow(WindowBase):
             else:
                 self.model_box.configure(width=30 if wide else 22)
                 self.model_frame.grid(row=0, column=2, columnspan=1, sticky="e", pady=0)
+            self.acp_model_box.configure(width=14 if selector_below else (16 if wide else 12))
         except tk.TclError:
             pass
 
@@ -504,12 +532,14 @@ class AgentWindow(WindowBase):
             self._provider = None
             self._model = ""
             self._model_var.set(label_of(self._acp_spec))
+            self._refresh_acp_model_box()
             return
         provider = self._provider if self._provider is not None else self.config.active_provider()
         if provider is None or self.config.get(provider.name) is None:
             self._provider = None
             self._model = ""
             self._model_var.set(CONNECT_LABEL)      # ничего не подключено: список сам предлагает подключить
+            self._refresh_acp_model_box()
             return
         model = self._model or provider.model
         label = f"{provider.name} · {model}" if model else provider.name
@@ -520,6 +550,7 @@ class AgentWindow(WindowBase):
         self._provider = provider
         self._model = model
         self._model_var.set(label)
+        self._refresh_acp_model_box()
 
     def _on_model_selected(self, _event=None) -> None:
         pair = self._model_map.get(self._model_var.get())
@@ -533,8 +564,12 @@ class AgentWindow(WindowBase):
         if provider == "acp":
             self._select_acp(model)
             return
+        if self._acp_spec is not None:
+            self.acp.session_allow.clear()
         self._acp_spec = None
         self._remember_acp("")
+        self._acp_config_options = []
+        self._acp_model_name = ""
         self._provider = provider
         self._model = model or provider.model
         if self.conversation is not None:
@@ -546,6 +581,8 @@ class AgentWindow(WindowBase):
                 self.config.save()
             except ai_config.ConfigError as exc:
                 self.log(f"Настройки не сохранены: {exc}", tag="error")
+        self._refresh_acp_model_box()
+        self._update_title()
         self._update_usage()
 
     def _current_label(self) -> str:
@@ -556,10 +593,97 @@ class AgentWindow(WindowBase):
             return f"{self._provider.name} · {model}" if model else self._provider.name
         return ""
 
+    def _saved_acp_model(self, spec: acp.AgentSpec) -> str:
+        return acp_ui.load_saved_model(self.ctx, spec.id)
+
+    def _acp_model_option(self) -> dict | None:
+        for option in self._acp_config_options:
+            if isinstance(option, dict) and option.get("category") == "model":
+                return option
+        return None
+
+    def _current_acp_model_name(self) -> str:
+        if self._acp_spec is None:
+            return ""
+        if self._acp_model_name:
+            return self._acp_model_name
+        return acp_ui.load_saved_model(self.ctx, self._acp_spec.id)
+
+    def _on_acp_models(self, payload: dict) -> None:
+        """Агент при запуске сообщил свои configOptions (в главном потоке)."""
+        spec = payload.get("spec") if isinstance(payload, dict) else None
+        if self._acp_spec is None or not isinstance(spec, acp.AgentSpec) \
+                or spec.id != self._acp_spec.id:
+            return
+        options = payload.get("options")
+        self._acp_config_options = [option for option in options if isinstance(option, dict)] \
+            if isinstance(options, list) else []
+        self._refresh_acp_model_box()
+
+    def _refresh_acp_model_box(self) -> None:
+        """Список моделей работающего агента: скрыт для провайдера, подпись, если моделей агент не дал."""
+        box = getattr(self, "acp_model_box", None)
+        if box is None:
+            return
+        if self._acp_spec is None:
+            box.grid_remove()
+            self.acp_model_note.grid_remove()
+            self._acp_model_name = ""
+            return
+        option = self._acp_model_option()
+        choices = acp_ui.model_values(option)
+        if not choices:
+            box.grid_remove()
+            self.acp_model_note.configure(text="модель выбирает агент")
+            self.acp_model_note.grid()
+            if not self._acp_model_name:
+                self._acp_model_name = acp_ui.load_saved_model(self.ctx, self._acp_spec.id)
+            self._update_title()
+            return
+        self.acp_model_note.grid_remove()
+        box.grid()
+        self._acp_model_names = {}
+        labels: list[str] = []
+        for value, name in choices:
+            label = name
+            if label in self._acp_model_names and self._acp_model_names[label] != value:
+                label = f"{name} ({value})"
+            self._acp_model_names[label] = value
+            labels.append(label)
+        box.configure(values=labels)
+        saved = acp_ui.load_saved_model(self.ctx, self._acp_spec.id)
+        values = {value for value, _name in choices}
+        current = saved if saved in values else str(option.get("currentValue") or "")
+        selected = next((label for label, value in self._acp_model_names.items() if value == current),
+                        labels[0])
+        self._acp_model_var.set(selected)
+        self._acp_model_name = selected
+        self._update_title()
+
+    def _on_acp_model_selected(self, _event=None) -> None:
+        """Выбор запоминается; агент получит его при следующем запуске (session/new)."""
+        if self._acp_spec is None:
+            return
+        label = self._acp_model_var.get()
+        value = self._acp_model_names.get(label)
+        if value is None:
+            return
+        self._acp_model_name = label
+        try:
+            acp_ui.save_model(self.ctx, self._acp_spec.id, value)
+        except Exception as exc:  # noqa: BLE001 - настройка не критична
+            self.log(f"Модель не сохранена: {exc}", tag="error")
+        self._update_title()
+        self.set_status(f"{self._acp_spec.title} · {label}: применится при следующем запуске агента")
+
     def _select_acp(self, spec: acp.AgentSpec) -> None:
-        """Выбран Claude Code или Codex по ACP: провайдер и расход токенов не нужны (подписка в самом агенте)."""
+        """Выбран Claude Code, Codex или Antigravity: провайдер и расход токенов не нужны (вход в самом агенте)."""
+        changed = self._acp_spec is None or self._acp_spec.id != spec.id
         if self._acp_spec is not None and self._acp_spec.id != spec.id:
             self.acp.close_session_only()
+        if changed:
+            self._acp_config_options = []
+            self._acp_model_name = ""
         self._acp_spec = spec
         self._provider = None
         self._model = ""
@@ -569,6 +693,7 @@ class AgentWindow(WindowBase):
         if self.conversation is not None:
             self.conversation.provider = "acp:" + spec.id
             self.conversation.model = ""
+        self._refresh_acp_model_box()
         self._apply_layout(self.root.winfo_width())
 
     def select_acp(self, spec: acp.AgentSpec) -> None:
@@ -577,6 +702,8 @@ class AgentWindow(WindowBase):
         self._select_acp(spec)
         self._refresh_models()
         self._model_var.set(label_of(spec))
+        self._refresh_acp_model_box()
+        self._update_title()
         self.set_status(f"{spec.title}: пишите в чат")
 
     def _remember_acp(self, agent_id: str) -> None:
@@ -780,6 +907,9 @@ class AgentWindow(WindowBase):
                 width = self.theme.px(400)
             chars = max(10, int((width - self.theme.px(160)) / max(1, self.theme.px(8))))
             title = _shorten(base, chars)
+        model = self._current_acp_model_name()
+        if model:
+            title = f"{title} · {model}"
         try:
             self.title_var.set(title)
         except tk.TclError:
@@ -944,6 +1074,7 @@ class AgentWindow(WindowBase):
         self._cancel = threading.Event()
         cancel = self._cancel
         self._set_running(True)
+        self._turn_error = self._turn_cancelled = False
 
         messages = list(self.conversation.messages)
         model = self.conversation.model
@@ -975,7 +1106,7 @@ class AgentWindow(WindowBase):
         threading.Thread(target=work, daemon=True, name="mkga-agent").start()
 
     def _send_acp(self, spec: acp.AgentSpec, text: str) -> None:
-        """Ход Claude Code / Codex по ACP: агент свой у человека, MKGA только показывает переписку."""
+        """Ход Claude Code / Codex / Antigravity по ACP: агент свой, MKGA только показывает переписку."""
         blocks = self._store_attachments()
         if blocks is None:
             return
@@ -992,8 +1123,10 @@ class AgentWindow(WindowBase):
         self._cancel = threading.Event()
         cancel = self._cancel
         self._set_running(True)
+        self._turn_error = self._turn_cancelled = False
         self.acp.problem_shown = False
-        self.set_status(f"{spec.title} работает…")
+        model = self._current_acp_model_name()
+        self.set_status(f"{spec.title}{' · ' + model if model else ''} работает…")
         bridge = self.acp
 
         def work() -> None:
@@ -1041,7 +1174,70 @@ class AgentWindow(WindowBase):
             pass
 
     def render_note(self, text: str) -> None:
+        # Системная строка не должна исчезнуть при следующем flush_stream (A22: авто-разрешение чтения).
+        if self._acp_spec is not None:
+            self.render.flush_stream()
         self.render.add_system(str(text or ""))
+
+    # ------------------------------------------------------------------ уведомления (A21)
+
+    def notify_event(self, kind, detail="") -> None:
+        """Уведомить о событии, если окно не активно и настройка это разрешает."""
+        if not should_notify(kind, self.notify_settings, self.notifier.is_active()):
+            return
+        title, text = message_for(kind, detail)
+        self.notifier.sound = self.notify_settings.sound
+        self.notifier.notify(title, text, self._reveal_from_notification)
+
+    def _reveal_from_notification(self) -> None:
+        """Щелчок по уведомлению: поднять окно и показать карточку разрешения или конец ответа."""
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
+        except tk.TclError:
+            return
+        for card in reversed(getattr(self.acp, "_cards", [])):
+            if not getattr(card, "done", True):
+                self.render.scroll_to_card(card)
+                return
+        self.render.scroll_to_end()
+
+    def _set_notify_option(self, field, value) -> None:
+        setattr(self.notify_settings, field, bool(value))
+        self.notifier.sound = self.notify_settings.sound
+        try:
+            self.ctx.settings.set("notify", self.notify_settings.to_dict())
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"Настройки уведомлений не сохранены: {exc}", tag="error")
+
+    # ------------------------------------------------------------------ открытие созданного (A23)
+
+    def _path_link_dirs(self) -> list:
+        """Папки, в которых путь к документу в ответе агента становится ссылкой."""
+        folders = []
+        project = getattr(self, "project_dir", None)
+        if project:
+            folders.append(project)
+        try:
+            from mkga.mcp.tools import default_output_dir
+            folders.append(default_output_dir())
+        except Exception:  # noqa: BLE001 - без MCP остаётся рабочая папка агента
+            pass
+        if self._acp_spec is not None:
+            folders.append(acp_ui.work_dir(self._acp_spec))
+        return folders
+
+    def open_created_path(self, path) -> None:
+        """Открыть созданный документ в КОМПАС: COM вызывается только в рабочем потоке окна."""
+        def work():
+            try:
+                message = result_card_mod.open_in_kompas(self.ctx.kompas(), path)
+            except Exception as exc:  # noqa: BLE001 - сообщение показывается в переписке
+                message = f"Не удалось открыть в КОМПАС: {exc}"
+            self.post("acp_note", message)
+
+        self._worker().submit(work)
 
     def _consent_ok(self, provider) -> bool:
         if not ai_config.needs_consent(provider):
@@ -1209,6 +1405,8 @@ class AgentWindow(WindowBase):
             self._steps = int(event.get("n") or 0)
             self._update_usage()
         elif kind == "error":
+            self._turn_error = True
+            self.notify_event("error", str(event.get("message") or "неизвестная ошибка"))
             self.render.add_error(str(event.get("message") or "неизвестная ошибка"),
                                   str(event.get("kind") or "other"))
         elif kind == "limit":
@@ -1218,6 +1416,7 @@ class AgentWindow(WindowBase):
             if self._acp_spec is not None:
                 self.render.add_system(str(event.get("message") or ""))
         elif kind == "cancelled":
+            self._turn_cancelled = True
             self.acp.finish_cards("Отменено")
             self.render.add_system("Остановлено")
         elif kind == "thought":
@@ -1244,10 +1443,20 @@ class AgentWindow(WindowBase):
                 self.conversation.title = title
         self._set_running(False)
         if self._acp_spec is not None and not self.acp.problem_shown:
-            self.set_status("Готово")
+            model = self._current_acp_model_name()
+            self.set_status(f"{self._acp_spec.title}{' · ' + model if model else ''}: готово")
         self._save_conversation()
         self._update_title()
         self._update_usage()
+        if self._turn_error or self._turn_cancelled or (
+                self._acp_spec is not None and self.acp.problem_shown):
+            return
+        last = ""
+        for message in reversed(self.conversation.messages if self.conversation else []):
+            if isinstance(message, dict) and message.get("role") == "assistant":
+                last = msg_mod.message_text(message)
+                break
+        self.notify_event("question" if looks_like_question(last) else "finished", last)
 
     def _save_conversation(self) -> None:
         if self.conversation is None:
@@ -1382,6 +1591,17 @@ class AgentWindow(WindowBase):
         menu.add_command(label="Сбросить разрешения агента…", command=self.reset_agent_permissions)
         menu.add_command(label=self._beside_text(), command=self.place_beside)
         menu.add_command(label="Проверить КОМПАС", command=self.check_kompas)
+        notify_menu = tk.Menu(menu, tearoff=0)
+        self._notify_vars = {}
+        for label, field in (("Разрешения", "permissions"), ("Вопросы", "questions"),
+                             ("Конец ответа", "finished"), ("Ошибки", "errors"),
+                             ("Звук", "sound")):
+            var = tk.BooleanVar(value=getattr(self.notify_settings, field))
+            self._notify_vars[field] = var
+            notify_menu.add_checkbutton(
+                label=label, variable=var,
+                command=lambda f=field, v=var: self._set_notify_option(f, v.get()))
+        menu.add_cascade(label="Уведомления", menu=notify_menu)
         try:
             x = self.hamburger.winfo_rootx()
             y = self.hamburger.winfo_rooty() + self.hamburger.winfo_height()
@@ -1397,7 +1617,7 @@ class AgentWindow(WindowBase):
         ConnectDialog(self, start)
 
     def open_clients(self) -> None:
-        """Подключить MKGA к Claude Desktop, Claude Code, Codex (работа по подписке, без ключа API)."""
+        """Подключить MKGA к Claude Desktop, Claude Code, Codex, Antigravity (без ключа API)."""
         ClientsDialog(self)
 
     def open_providers(self) -> None:
@@ -1461,6 +1681,10 @@ class AgentWindow(WindowBase):
         try:
             self.acp.close()
         except Exception:  # noqa: BLE001 - процесс агента мог уже завершиться
+            pass
+        try:
+            self.notifier.close()
+        except Exception:  # noqa: BLE001 - уведомления могли быть не созданы
             pass
         super().close()
 
