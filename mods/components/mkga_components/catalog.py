@@ -82,6 +82,11 @@ def size_display(label: str) -> str:
     return label.replace(".", ",")
 
 
+def size_length_label(size: str, length: float) -> str:
+    """«M8», 45 -> «M8 x 45»: размер заготовки в именах и примечании (C08)."""
+    return f"{size_display(size)} x {fmt_number(length)}"
+
+
 def safe_filename(text: str) -> str:
     """Имя файла: без символов, запрещённых в Windows, и без хвостовых точек и пробелов."""
     text = text.replace("/", "⁄")      # дробь G1/8 в имени файла: «⁄» (U+2044) выглядит как косая черта и разрешена в Windows
@@ -116,6 +121,7 @@ def render_template(template: str, **fields: str) -> str:
 class Names:
     file_stem: str   # «Винт DIN 912 - M8 x 25»
     title: str       # «Наименование»: полное имя
+    cut_from: str = ""   # «M8 x 45», если длина делается обрезкой стандартной (C08)
 
 
 @dataclass(frozen=True)
@@ -309,8 +315,50 @@ class Standard:
                 return v
         return None
 
+    def blank_length(self, size: str, length: float | None) -> float | None:
+        """Длина стандартной заготовки, из которой режется своя длина (C08).
+
+        Берётся наименьшая длина ряда ``L0 >= L``. Для стандартной длины, детали «в размер»
+        (`length_free`) и своего диаметра заготовки нет: возвращается None. Если в ряду нет
+        длины не меньше L, заготовки тоже нет (её не из чего сделать).
+        """
+        if length is None or not self.has_length or self.length_free is not None:
+            return None
+        if not isinstance(length, (int, float)) or isinstance(length, bool) or length <= 0:
+            return None
+        if self.is_custom_size(size):
+            return None
+        lengths = self.lengths_for(size)
+        if not lengths or length in lengths:
+            return None
+        return next((value for value in lengths if value >= length), None)
+
+    # Псевдонимы: длина заготовки числом и подпись «M8 x 45» (поле шаблона {cut_from}).
+    def cut_from_length(self, size: str, length: float | None) -> float | None:
+        return self.blank_length(size, length)
+
+    def cut_from(self, size: str, length: float | None) -> str:
+        """«M8 x 45», если своя длина делается обрезкой стандартной; иначе пустая строка."""
+        blank = self.blank_length(size, length)
+        return "" if blank is None else size_length_label(size, blank)
+
+    def cut_note(self, size: str, length: float | None) -> str:
+        """Строка для свойства «Примечание»: «Из M8 x 45, укоротить до 41»."""
+        cut_from = self.cut_from(size, length)
+        if not cut_from or length is None:
+            return ""
+        return f"Из {cut_from}, укоротить до {fmt_number(length)}"
+
+    def cut_hint(self, size: str, length: float | None) -> str:
+        """Подсказка под длиной в окне: «Нестандартная длина: делается из M8 x 45, обрезать до 41 мм»."""
+        cut_from = self.cut_from(size, length)
+        if not cut_from or length is None:
+            return ""
+        return f"Нестандартная длина: делается из {cut_from}, обрезать до {fmt_number(length)} мм"
+
     def names(self, size: str, length: float | None = None, strength: str | None = None,
               variant: str | None = None) -> Names:
+        cut_from = self.cut_from(size, length)
         if self.file_template or self.title_template:
             if self.hide_default_variant and variant and self.variants and variant == self.variants[0].name:
                 variant = None
@@ -318,10 +366,13 @@ class Standard:
             fields = dict(kind_name=self.kind_name, number=self.number, full_name=self.full_name,
                           size=size_text, size_a=size_text.split(" ", 1)[0],
                           size_b=size_text.split(" ", 1)[1] if " " in size_text else "",
-                          length=fmt_number(length) if length is not None else "", variant=variant or strength or "")
+                          length=fmt_number(length) if length is not None else "", variant=variant or strength or "",
+                          cut_from=cut_from)
             file_t = self.file_template or "{kind_name} {number} - {size}[ x {length}][ - {variant}]"
-            title_t = self.title_template or "{full_name} {number} - {size}[ x {length}][ - {variant}]"
-            return Names(safe_filename(render_template(file_t, **fields)), render_template(title_t, **fields))
+            title_t = self.title_template or ("{full_name} {number} - {size}[ x {length}][ - {variant}]"
+                                              "[ (из {cut_from})]")
+            return Names(safe_filename(render_template(file_t, **fields)), render_template(title_t, **fields),
+                         cut_from)
         if variant:
             strength = variant
         tail = f" - {size_display(size)}"
@@ -329,7 +380,10 @@ class Standard:
             tail += f" x {fmt_number(length)}"
         if strength:
             tail += f" - {strength}"
-        return Names(safe_filename(f"{self.kind_name} {self.number}{tail}"), f"{self.full_name} {self.number}{tail}")
+        title = f"{self.full_name} {self.number}{tail}"
+        if cut_from:
+            title += f" (из {cut_from})"
+        return Names(safe_filename(f"{self.kind_name} {self.number}{tail}"), title, cut_from)
 
     def volume(self, size: str, length: float | None = None) -> float:
         return self.shape_obj.volume(self.dims(size), length)

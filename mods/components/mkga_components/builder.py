@@ -14,11 +14,35 @@ from typing import Mapping
 from mkga.core.model3d import SPEC_OTHER, SPEC_STANDARD, Part
 
 from .catalog import Standard, fmt_number, safe_filename, size_display
-from .shapes import ShapeError
+from .shapes import ShapeError, shorten_thread_dims, thread_after_cut
 
 
 class BuildError(RuntimeError):
     """Деталь создать не удалось (текст понятен пользователю)."""
+
+
+class _NoZeroThread:
+    """Обёртка детали для построения: нулевая резьба (после обрезки не осталось) в КОМПАС не передаётся.
+
+    Нужна для форм из отдельных модулей, которые не знают про C08; остальные вызовы делегируются детали.
+    """
+
+    def __init__(self, part):
+        self._part = part
+
+    def __getattr__(self, name):
+        return getattr(self._part, name)
+
+    def __enter__(self):
+        return self._part.__enter__()
+
+    def __exit__(self, *exc):
+        return self._part.__exit__(*exc)
+
+    def thread(self, radius, length=None, **kwargs):
+        if length is not None and length <= 0:
+            return None
+        return self._part.thread(radius, length, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -37,6 +61,24 @@ class Request:
     overrides: Mapping[str, float] | None = None   # свои значения отдельных размеров формы поверх таблицы (C05)
     mark_nonstandard: bool = True  # с overrides: пометка «(нестандартный размер)» в рассчитанных имени файла и «Наименовании»
 
+    @property
+    def cut_from_length(self) -> float | None:
+        """Стандартная заготовка, из которой режется своя длина (None: длины по таблице или её не из чего сделать)."""
+        size = self.standard.accepts_size(self.size) or self.size
+        return self.standard.blank_length(size, self.length)
+
+    @property
+    def cut_from(self) -> str:
+        """Заготовка для поля шаблона и MCP: «M8 x 45», пусто, если обрезки нет."""
+        size = self.standard.accepts_size(self.size) or self.size
+        return self.standard.cut_from(size, self.length)
+
+    @property
+    def note(self) -> str:
+        """Строка для будущего свойства «Примечание»: «Из M8 x 45, укоротить до 41»."""
+        size = self.standard.accepts_size(self.size) or self.size
+        return self.standard.cut_note(size, self.length)
+
 
 @dataclass(frozen=True)
 class Plan:
@@ -50,6 +92,9 @@ class Plan:
     size: str = ""                       # метка типоразмера (из таблицы или своя)
     nonstandard: tuple[str, ...] = ()    # чем размер отличается от стандарта (пусто: всё по таблице)
     dims: Mapping[str, float] = field(default_factory=dict)   # размеры формы для построения (таблица и свои правки)
+    cut_from: str = ""                    # «M8 x 45», если деталь режется из стандартной заготовки (C08)
+    cut_from_length: float | None = None  # длина заготовки L0 (None: обрезки нет)
+    note: str = ""                        # «Из M8 x 45, укоротить до 41» для свойства «Примечание»
 
 
 @dataclass(frozen=True)
@@ -59,6 +104,9 @@ class Result:
     volume_mm3: float
     expected_mm3: float
     opened: bool
+    cut_from: str = ""                    # «M8 x 45», если деталь режется из стандартной заготовки
+    cut_from_length: float | None = None  # длина заготовки L0
+    note: str = ""                        # строка для свойства «Примечание»
 
 
 NONSTANDARD_MARK = " (нестандартный размер)"
@@ -120,6 +168,10 @@ def plan(req: Request) -> Plan:
             rng = std.length_range(size)
             if rng is None and req.allow_custom and 0 < length <= std.custom_length_cap():
                 nonstandard.append(f"длины {fmt_number(length)} мм нет в ряду {std.number} для {size_display(size)}")
+                lengths = std.lengths_for(size)
+                if std.blank_length(size, length) is None and lengths and length > lengths[-1]:
+                    longest = size_display(size) + " x " + fmt_number(lengths[-1])
+                    nonstandard.append(f"из стандартного винта не сделать, длиннее {longest}")
             else:
                 hint = (f"допустимо от {rng[0]:g} до {rng[1]:g} мм" if rng else
                         f"её нет в ряду стандарта (своя длина до {std.custom_length_cap():g} мм)")
@@ -144,9 +196,16 @@ def plan(req: Request) -> Plan:
             raise BuildError(f"{std.variant_label.lower()}: выберите из списка ({', '.join(std.variant_names)})")
     elif variant:
         raise BuildError(f"у {std.number} нет вариантов исполнения")
+    cut_from_length = std.blank_length(size, length)
+    cut_from = std.cut_from(size, length)
+    if cut_from_length is not None:
+        left = thread_after_cut(dims, length, cut_from_length)
+        if left == 0.0:
+            nonstandard.append("после обрезки резьбы не останется")
     names = std.names(size, length, req.strength, variant)
     file_stem, title = names.file_stem, names.title
-    if changes and req.mark_nonstandard:
+    cut_shown = bool(cut_from) and cut_from in title
+    if changes and req.mark_nonstandard and not cut_shown:
         file_stem, title = safe_filename(file_stem + NONSTANDARD_MARK), title + NONSTANDARD_MARK
     if req.file_stem is not None:
         file_stem = safe_filename(req.file_stem.removesuffix(".m3d"))
@@ -157,7 +216,8 @@ def plan(req: Request) -> Plan:
         if not title:
             raise BuildError("«Наименование» пустое")
     path = req.folder / f"{file_stem}.m3d"
-    return Plan(file_stem, title, path, path.exists(), std.section_name, size, tuple(nonstandard), dims)
+    return Plan(file_stem, title, path, path.exists(), std.section_name, size, tuple(nonstandard), dims,
+                cut_from, cut_from_length, std.cut_note(size, length))
 
 
 def create_part(ctx, req: Request) -> Result:
@@ -167,12 +227,13 @@ def create_part(ctx, req: Request) -> Result:
         raise BuildError(f"файл уже есть: {p.path.name}. Подтвердите замену (старый вариант сохранится в истории).")
     std = req.standard
     length = req.length if std.has_length else None
-    dims = dict(p.dims)
+    dims = (shorten_thread_dims(dict(p.dims), length, p.cut_from_length)
+            if p.cut_from_length is not None else dict(p.dims))
     shape = std.shape_obj
     expected = shape.volume(dims, length)
     kompas = ctx.kompas()
     with Part.new(kompas) as part:
-        shape.build(part, dims, length)
+        shape.build(_NoZeroThread(part) if p.cut_from_length is not None else part, dims, length)
         variant = std.variant(req.variant or (std.variant_names[0] if std.variants else None))
         material = variant.material if variant is not None and variant.material is not None else std.material
         if material is not None:
@@ -194,4 +255,4 @@ def create_part(ctx, req: Request) -> Result:
     if req.open_after:
         kompas.open_document(p.path, visible=True)
         opened = True
-    return Result(p.path, p.title, got, expected, opened)
+    return Result(p.path, p.title, got, expected, opened, p.cut_from, p.cut_from_length, p.note)

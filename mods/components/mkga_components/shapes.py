@@ -97,6 +97,60 @@ def _revolve_profile(part, points: Sequence[Point], *, cut: bool = False) -> Non
     part.revolve(sk, axis="OY", cut=cut)
 
 
+def external_thread_length(value: float | None, length: float) -> float | None:
+    """Аргумент для `part.thread`: None это резьба на всю длину, 0 это резьбы нет, иначе длина от конца."""
+    if value is None:
+        return None
+    if value <= 0:
+        return 0.0
+    return None if value >= length else float(value)
+
+
+def thread_after_cut(dims: Mapping[str, float], length: float, cut_from: float | None) -> float | None:
+    """Сколько резьбы останется у укороченной детали: None на всю длину, 0.0 резьбы нет, иначе длина (C08).
+
+    У заготовки `cut_from` берётся её резьба `b` (для болтов b/b2/b3 по длине заготовки) и
+    уменьшается на `cut_from - length`. Если резьба заготовки была полной, она остаётся полной.
+    """
+    if dims.get("b") is None or length is None:
+        return None
+    ranged = "b2" in dims or "b3" in dims
+    if cut_from is not None and cut_from > length:
+        key = ("b" if cut_from <= 125 else "b2" if cut_from <= 200 else "b3") if ranged else "b"
+        value = dims.get(key)
+        if value is None or value >= cut_from:
+            return None
+        value -= cut_from - length
+        if value <= 0:
+            return 0.0
+        return None if value >= length else float(value)
+    if ranged:
+        return hex_bolt_thread_length(dims, length)
+    return external_thread_length(dims.get("b"), length)
+
+
+def shorten_thread_dims(dims: Mapping[str, float], length: float, cut_from: float | None) -> dict[str, float]:
+    """Размеры для построения укороченной детали: резьба `b`/`b2`/`b3` заготовки минус отрезок (C08).
+
+    Геометрия и объём от b не зависят, поэтому меняется только условное изображение резьбы.
+    Для b/b2/b3 все три значения приводятся к одной остаточной длине: форма сама выберет ключ по длине.
+    """
+    out = dict(dims)
+    if length is None or cut_from is None or cut_from <= length or out.get("b") is None:
+        return out
+    delta = cut_from - length
+    if "b2" in out or "b3" in out:
+        key = "b" if cut_from <= 125 else "b2" if cut_from <= 200 else "b3"
+        value = out.get(key)
+        target = float(length) if value is None or value >= cut_from else max(0.0, value - delta)
+        for name in ("b", "b2", "b3"):
+            if name in out:
+                out[name] = target
+    else:
+        out["b"] = max(0.0, out["b"] - delta)
+    return out
+
+
 @dataclass(frozen=True)
 class Shape:
     """Описание формы: какие размеры нужны, нужна ли длина, как строить и как считать объём."""
@@ -147,10 +201,11 @@ def _cap_screw_build(part, dims, length):
     with part.sketch("XOZ") as sk:
         sk.regular_polygon(6, across_flats=dims["s"])
     part.cut_extrude(sk, dims["t"], direction="both")      # режет в тело, откуда бы ни смотрела нормаль
-    thread_len = dims.get("b")
+    thread_len = external_thread_length(dims.get("b"), length)
     tip = (dims["d"] / 2, -(dims["k"] + length - dims["P"]), 0.0)    # кромка стержня со стороны конца
     # Длина резьбы b отсчитывается от самого конца винта (с фаской); если b >= l, резьба на всю длину.
-    part.thread(dims["d"] / 2, None if thread_len is None or thread_len >= length else thread_len, start_near=tip)
+    if thread_len != 0.0:
+        part.thread(dims["d"] / 2, thread_len, start_near=tip)
 
 
 # --- шайба плоская (DIN 125, ISO 7089) -----------------------------------------------------------------------
@@ -277,9 +332,10 @@ def _csk_build(part, dims, length):
     with part.sketch("XOZ") as sk:
         sk.regular_polygon(6, across_flats=dims["s"])
     part.cut_extrude(sk, dims["t"], direction="both")
-    b = dims.get("b")
+    b = external_thread_length(dims.get("b"), length)
     tip = (dims["d"] / 2, -(length - dims["P"]), 0.0)
-    part.thread(dims["d"] / 2, None if b is None or b >= length else b, start_near=tip)
+    if b != 0.0:
+        part.thread(dims["d"] / 2, b, start_near=tip)
 
 
 # --- винт с полукруглой головкой и шестигранным углублением (ISO 7380-1) -------------------------------------------
@@ -365,9 +421,10 @@ def _button_build(part, dims, length):
     with part.sketch("XOZ") as pocket:
         pocket.regular_polygon(6, across_flats=dims["s"])
     part.cut_extrude(pocket, dims["t"], direction="both")
-    b = dims.get("b")
+    b = external_thread_length(dims.get("b"), length)
     tip = (d / 2, -(k + length - p), 0.0)
-    part.thread(d / 2, None if b is None or b >= length else b, start_near=tip)
+    if b != 0.0:
+        part.thread(d / 2, b, start_near=tip)
 
 
 # --- винт с полукруглой головкой и фланцем (ISO 7380-2) -----------------------------------------------------------------
@@ -442,9 +499,10 @@ def _flange_build(part, dims, length):
     with part.sketch("XOZ") as pocket:
         pocket.regular_polygon(6, across_flats=dims["s"])
     part.cut_extrude(pocket, dims["t"], direction="both")
-    b = dims.get("b")
+    b = external_thread_length(dims.get("b"), length)
     tip = (d / 2, -(k + length - p), 0.0)
-    part.thread(d / 2, None if b is None or b >= length else b, start_near=tip)
+    if b != 0.0:
+        part.thread(d / 2, b, start_near=tip)
 
 
 # --- шайба пружинная (DIN 127 B): кольцо с разрывом ---------------------------------------------------------------------
@@ -500,12 +558,14 @@ def _spring_build(part, dims, length):
 # --- болт с шестигранной головкой (DIN 933 / DIN 931, ISO 4017 / ISO 4014) --------------------------------------------
 # Деталь строится симметрично относительно плоскости XOZ: головка занимает y от -k/2 до +k/2, стержень идёт вниз.
 def hex_bolt_thread_length(dims: Mapping[str, float], length: float) -> float | None:
-    """Длина резьбы от конца: b (l <= 125), b2 (125 < l <= 200), b3 (l > 200); None, если резьба на всю длину (DIN 933)."""
+    """Длина резьбы от конца: b (l <= 125), b2 (125 < l <= 200), b3 (l > 200); None, если резьба на всю длину (DIN 933).
+
+    Для укороченной детали размеры b/b2/b3 заранее приводятся к остаточной длине (`shorten_thread_dims`).
+    """
     if dims.get("b") is None:
         return None
     key = "b" if length <= 125 else "b2" if length <= 200 else "b3"
-    value = dims.get(key)
-    return None if value is None or value >= length else float(value)
+    return external_thread_length(dims.get(key), length)
 
 
 def _bolt_shank(dims: Mapping[str, float], length: float) -> list[Point]:
@@ -554,7 +614,8 @@ def _bolt_build(part, dims, length):
     _revolve_profile(part, [(rc, top), (big, top), (big, top - depth)], cut=True)     # фаска 30° верха головки
     b = hex_bolt_thread_length(dims, length)
     tip = (d / 2, -k / 2.0 - (length - p), 0.0)
-    part.thread(d / 2, b, start_near=tip)
+    if b != 0.0:
+        part.thread(d / 2, b, start_near=tip)
 
 
 # --- самоконтрящаяся гайка с нейлоновым кольцом (DIN 985, ISO 10511) ------------------------------------------------------
@@ -716,8 +777,9 @@ def _flat_build(part, dims, length):
     _revolve_profile(part, _flat_head_profile(dims, length))
     _recess_cut(part, dims)
     tip = (dims["d"] / 2, -(dims["k"] + length - dims["P"]), 0.0)
-    b = dims.get("b")
-    part.thread(dims["d"] / 2, None if b is None or b >= length else b, start_near=tip)
+    b = external_thread_length(dims.get("b"), length)
+    if b != 0.0:
+        part.thread(dims["d"] / 2, b, start_near=tip)
 
 
 def _csk_slot_check(dims, length):
@@ -740,9 +802,10 @@ def _csk_slot_volume(dims, length):
 def _csk_slot_build(part, dims, length):
     _revolve_profile(part, _csk_profile(dims, length))
     _recess_cut(part, dims)
-    b = dims.get("b")
+    b = external_thread_length(dims.get("b"), length)
     tip = (dims["d"] / 2, -(length - dims["P"]), 0.0)
-    part.thread(dims["d"] / 2, None if b is None or b >= length else b, start_near=tip)
+    if b != 0.0:
+        part.thread(dims["d"] / 2, b, start_near=tip)
 
 
 # --- гайка квадратная (DIN 557) ------------------------------------------------------------------------------------------

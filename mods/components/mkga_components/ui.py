@@ -20,7 +20,7 @@ from mkga.ui.theme import LIGHT, Palette, screen_size
 from . import drawing
 from .builder import NONSTANDARD_MARK, BuildError, Request, apply_overrides, create_part, editable_keys, plan
 from .catalog import Catalog, Standard, fmt_number, load_catalog, safe_filename, size_display
-from .shapes import ShapeError
+from .shapes import ShapeError, thread_after_cut
 
 NO_CLASS = "не указывать"
 
@@ -567,7 +567,19 @@ class ComponentsWindow(WindowBase):
         if std.is_custom_size(size):
             warnings.append(f"диаметр {size_display(size)} не из таблицы, размеры условные")
         if std.has_length and value is not None and not std.length_ok(size, value):
+            cut_hint = std.cut_hint(size, value)
+            if cut_hint:
+                dims = self._effective_dims(std, size, value) if self._dims_for == (std.id, size) else std.dims(size)
+                left = thread_after_cut(dims, value, std.blank_length(size, value))
+                if left == 0.0:
+                    cut_hint += "; после обрезки резьбы не останется"
+                self.length_hint_var.set(cut_hint)
+                self.length_hint.configure(foreground=self.theme.palette.error)
+                return
             warnings.append(f"длины {fmt_number(value)} мм нет в ряду стандарта")
+            lengths = std.lengths_for(size)
+            if std.blank_length(size, value) is None and lengths and value > lengths[-1]:
+                warnings.append(f"из стандартного винта не сделать, длиннее {size_display(size)} x {fmt_number(lengths[-1])}")
         if warnings:
             self.length_hint_var.set("Возможно, не стандартный размер, проверьте: " + "; ".join(warnings))
             self.length_hint.configure(foreground=self.theme.palette.error)
@@ -612,7 +624,8 @@ class ComponentsWindow(WindowBase):
         except KeyError:
             return
         file_stem, title = names.file_stem, names.title
-        if self._dim_changes() and self.mark_var.get():
+        cut_from = std.cut_from(size, length)
+        if self._dim_changes() and self.mark_var.get() and not (cut_from and cut_from in title):
             file_stem, title = safe_filename(file_stem + NONSTANDARD_MARK), title + NONSTANDARD_MARK
         self._file_auto, self._title_auto = file_stem, title
         if not self._manual_file:
@@ -720,8 +733,12 @@ class ComponentsWindow(WindowBase):
         except BuildError as e:
             self.log(f"Ошибка: {e}", tag="error")
             return
-        if p.nonstandard:
-            text = ("Это возможно не стандартный размер, проверьте его:\n\n• " + "\n• ".join(p.nonstandard)
+        if p.nonstandard or p.cut_from:
+            warnings = list(p.nonstandard)
+            if p.cut_from:
+                warnings.append(f"нестандартная длина: делается из {p.cut_from}, "
+                                f"обрезать до {fmt_number(req.length)} мм")
+            text = ("Это возможно не стандартный размер, проверьте его:\n\n• " + "\n• ".join(warnings)
                     + "\n\nДеталь будет создана с этими размерами. Продолжить?")
             if not messagebox.askokcancel("Нестандартный размер", text, parent=self.root, icon="warning"):
                 return

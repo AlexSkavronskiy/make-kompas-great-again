@@ -497,6 +497,8 @@ class CreateToolsTests(unittest.TestCase):
         data = data_of(result)
         self.assertEqual(data["files"], [str(path)])
         self.assertEqual(data["standard"], "din-912")
+        self.assertIn("cut_from", data)                 # C08: для длины из ряда заготовки нет
+        self.assertIsNone(data["cut_from"])
         self.assertAlmostEqual(data["volume_mm3"], data["expected_mm3"], places=6)
         self.assertGreater(data["volume_mm3"], 0)
         self.assertGreater(data["mass_g"], 0)
@@ -525,6 +527,23 @@ class CreateToolsTests(unittest.TestCase):
         import base64
         self.assertEqual(base64.b64decode(proposal["image_png_base64"])[:8], b"\x89PNG\r\n\x1a\n")
         self.assertIn("DIN 912", proposal["note"])
+
+    def test_part_custom_length_reports_cut_from_in_text_and_data(self):
+        self.out.mkdir()
+
+        def custom_request(builder, std, arguments, folder, overwrite):
+            # MCP обычно принимает только длины из ряда; C08 проверяем на том же запросе мода.
+            return builder.Request(std, "M8", 41, folder, open_after=False,
+                                   overwrite=overwrite, allow_custom=True)
+
+        with mock.patch.object(create_tools, "_part_request", custom_request):
+            result = self.call_standard(length=41)
+        self.assertFalse(result.is_error, result.text())
+        data = data_of(result)
+        self.assertEqual(data["cut_from"], "M8 x 45")
+        self.assertEqual(data["cut_from_length"], 45)
+        self.assertEqual(data["note"], "Из M8 x 45, укоротить до 41")
+        self.assertIn("Заготовка: M8 x 45, обрезать до 41 мм", result.text())
 
     def test_part_refusal_leaves_the_folder_byte_identical(self):
         self.out.mkdir()

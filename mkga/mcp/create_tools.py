@@ -649,6 +649,9 @@ def part_create_from_standard(env: ToolEnv, arguments: dict) -> ToolResult:
         lines.append(f"Масса по сводке: {_num(mass)} г")
     if preview.bbox_mm is not None:
         lines.append(f"Габарит (x1, y1, z1, x2, y2, z2): {_bbox(preview.bbox_mm)} мм")
+    cut_from = getattr(p, "cut_from", "") or ""
+    if cut_from:
+        lines.append(f"Заготовка: {cut_from}, обрезать до {_num(req.length)} мм")
     lines.append(f"Построение: {preview.seconds:.1f} с")
     if open_note:
         lines.append(open_note)
@@ -665,6 +668,9 @@ def part_create_from_standard(env: ToolEnv, arguments: dict) -> ToolResult:
         "mass_g": mass,
         "bbox_mm": list(preview.bbox_mm) if preview.bbox_mm is not None else None,
         "summary": preview.summary,
+        "cut_from": cut_from or None,
+        "cut_from_length": getattr(p, "cut_from_length", None),
+        "note": getattr(p, "note", ""),
     }
     result = image_result("\n".join(lines), preview.image, data=data)
     result.log.update(decision="allowed",
