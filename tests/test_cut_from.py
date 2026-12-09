@@ -190,12 +190,19 @@ class CutFromBuilderTests(unittest.TestCase):
             seen["threads"] = [s for s in self_.top.created if s.kind == "thread"]
             original_close(self_)
 
-        with mock.patch.object(Part, "close", spy):
+        original_note = Part.set_note
+
+        def note_spy(self_, text):
+            original_note(self_, text)
+            seen["props"] = dict(self_.doc.properties)
+
+        with mock.patch.object(Part, "close", spy), mock.patch.object(Part, "set_note", note_spy):
             result = create_part(self.ctx, self.req())
         (thread,) = seen["threads"]
         self.assertFalse(thread.AutoLenght)
         self.assertEqual(thread.Lenght, 24)
         self.assertEqual((result.cut_from, result.note), ("M8 x 45", "Из M8 x 45, укоротить до 41"))
+        self.assertEqual(seen["props"].get(1000), "Из M8 x 45, укоротить до 41")   # «Примечание» в фейке № 1000
         self.assertAlmostEqual(result.expected_mm3,
                                self.catalog.standards["din-912"].volume("M8", 41), places=6)
 

@@ -241,6 +241,13 @@ def create_part(ctx, req: Request) -> Result:
         if variant is not None and variant.color is not None:
             part.set_color(variant.color, specularity=variant.specularity, shininess=variant.shininess)
         part.set_title(p.title)
+        if p.note:
+            try:
+                part.set_note(p.note)
+            except Exception as e:  # noqa: BLE001 - «Примечание» не главное: имя уже несёт «(из ...)»
+                log = getattr(ctx, "log", None)
+                if callable(log):
+                    log(f"«Примечание» не записано ({e}); заготовка указана в «Наименовании».")
         if std.section == "standard":
             part.set_object_type("Стандартное изделие")
             part.set_spec_section(SPEC_STANDARD)      # раздел 25: так деталь попадает в «Стандартные изделия» сборки
