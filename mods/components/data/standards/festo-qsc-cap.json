@@ -1,0 +1,58 @@
+{
+  "id": "festo-qsc-cap",
+  "category": "pneumatics",
+  "subcategory": "caps",
+  "number": "Festo QSC",
+  "aliases": [],
+  "kind_name": "Колпачок",
+  "full_name": "Колпачок цанговый",
+  "section": "other",
+  "shape": "fit_cap",
+  "classes": [],
+  "source": "Festo Quick Star, с. 5.4-46, чертёж и таблица QSC: https://ftp.festo.com/public/PNEUMATIC/SOFTWARE_SERVICE/Documentation/2006/EN/QS_EN.PDF . Глубина вставки по листам изделий (с. 1), в порядке возрастания диаметра: https://ftp.festo.com/public/PNEUMATIC/SOFTWARE_SERVICE/DataSheet/EN_GB/153262.pdf, https://ftp.festo.com/public/PNEUMATIC/SOFTWARE_SERVICE/DataSheet/EN_GB/153263.pdf, https://ftp.festo.com/Public/PNEUMATIC/SOFTWARE_SERVICE/Datasheet/EN_US/153264.pdf, https://ftp.festo.com/public/PNEUMATIC/SOFTWARE_SERVICE/DataSheet/EN_GB/153265.pdf, https://ftp.festo.com/public/PNEUMATIC/SOFTWARE_SERVICE/DataSheet/EN_GB/153266.pdf",
+  "verified": false,
+  "variants": {
+    "label": "Цвет",
+    "values": [
+      {
+        "name": "чёрный",
+        "color": "#2B2B2B",
+        "specularity": 0.3,
+        "shininess": 0.4
+      }
+    ]
+  },
+  "notes": "D1 — наружный диаметр трубки, D5 — корпуса, L1 — полная длина. Глубина гнезда взята из строки Tubing insertion depth для каждого артикула. Размеры кольца и фаски условные по общему правилу. Задняя ступень диаметром D6 и скругления опущены.",
+  "sizes": {
+    "4": {
+      "t": 4,
+      "D": 10,
+      "L": 16.5,
+      "ins": 14.9
+    },
+    "6": {
+      "t": 6,
+      "D": 13,
+      "L": 18.5,
+      "ins": 17
+    },
+    "8": {
+      "t": 8,
+      "D": 15,
+      "L": 20,
+      "ins": 18.1
+    },
+    "10": {
+      "t": 10,
+      "D": 18,
+      "L": 22.5,
+      "ins": 20.7
+    },
+    "12": {
+      "t": 12,
+      "D": 21.5,
+      "L": 23,
+      "ins": 22.9
+    }
+  }
+}

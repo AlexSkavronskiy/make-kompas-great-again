@@ -67,6 +67,16 @@ class LiveCouplingTests(unittest.TestCase):
         finally:
             doc.Close(0)
 
+    def test_c07_jaw_couplings(self):
+        for standard, size in (("ktr-rotex-gs-jaw", "24 (28-28)"), ("misumi-cpjc-jaw", "30 x 10-11")):
+            with self.subTest(standard=standard, size=size):
+                result = self.create(standard, size)
+                names = self.catalog.standards[standard].names(size, None)
+                self.assertEqual(result.path.name, names.file_stem + ".m3d")
+                self.assertEqual(result.title, names.title)
+                self.assertAlmostEqual(result.volume_mm3, result.expected_mm3, delta=result.expected_mm3 * 1e-6)
+                self.assertTrue(result.path.is_file())
+
     def test_gn2264_rigid_couplings_build_with_the_exact_volume(self):
         std = self.catalog.standards["elesa-gn2264-coupling-rigid"]
         results = []

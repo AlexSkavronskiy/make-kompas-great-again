@@ -1,0 +1,64 @@
+{
+  "id": "pisco-ppf-cap",
+  "category": "pneumatics",
+  "subcategory": "caps",
+  "number": "PISCO PPF",
+  "aliases": [],
+  "kind_name": "Колпачок",
+  "full_name": "Колпачок цанговый",
+  "section": "other",
+  "shape": "fit_cap",
+  "classes": [],
+  "source": "Каталог PISCO Standard Series, с. 90 (лист 53 PDF), таблица PPF Cap. https://cdn.shopify.com/s/files/1/2609/9222/files/Pisco_Standard_Series_Push_In_Fittings.pdf",
+  "verified": false,
+  "variants": {
+    "label": "Цвет",
+    "values": [
+      {
+        "name": "чёрный",
+        "color": "#2B2B2B",
+        "specularity": 0.3,
+        "shininess": 0.4
+      }
+    ]
+  },
+  "notes": "По чертежу t = øD, D = øP, ins = C, L = B. Размеры кольца и фаски условные по общему правилу фитингов. Закрытый торец плоский, задняя ступень и скругления упрощены.",
+  "sizes": {
+    "4": {
+      "t": 4,
+      "D": 10,
+      "ins": 14.9,
+      "L": 16.4
+    },
+    "6": {
+      "t": 6,
+      "D": 12.5,
+      "ins": 17,
+      "L": 18.5
+    },
+    "8": {
+      "t": 8,
+      "D": 14.5,
+      "ins": 18.4,
+      "L": 19.9
+    },
+    "10": {
+      "t": 10,
+      "D": 17.5,
+      "ins": 20.7,
+      "L": 22.3
+    },
+    "12": {
+      "t": 12,
+      "D": 21,
+      "ins": 22.9,
+      "L": 24.9
+    },
+    "16": {
+      "t": 16,
+      "D": 25,
+      "ins": 24.1,
+      "L": 27.6
+    }
+  }
+}
