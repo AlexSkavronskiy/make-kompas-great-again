@@ -1,4 +1,5 @@
-"""Подключение и отключение MKGA в приложениях ИИ одной кнопкой: Claude Desktop, Claude Code, Codex.
+"""Подключение и отключение MKGA в приложениях ИИ одной кнопкой: Claude Desktop, Claude Code, Codex,
+Antigravity.
 
 Человек работает в приложении провайдера по своей подписке, а приложение запускает MCP-сервер MKGA
 (`mkga-cli.exe mcp`) и получает его инструменты. Здесь только запись настройки «сервер mkga» в файл
@@ -7,7 +8,9 @@
 - Claude Desktop: `%APPDATA%\\Claude\\claude_desktop_config.json`, ключ `mcpServers.mkga`;
 - Claude Code (терминал, VS Code и вкладка Code в Claude Desktop): `~/.claude.json`, ключ `mcpServers.mkga`
   (область «user», как `claude mcp add --scope user`);
-- Codex: `~/.codex/config.toml` (или `%CODEX_HOME%`), таблица `[mcp_servers.mkga]`.
+- Codex: `~/.codex/config.toml` (или `%CODEX_HOME%`), таблица `[mcp_servers.mkga]`;
+- Antigravity (CLI и IDE): `~/.gemini/config/mcp_config.json`, ключ `mcpServers.mkga` (старые сборки IDE
+  читают `~/.gemini/antigravity/mcp_config.json`, их MKGA не меняет).
 
 Это файлы пользователя: запись только через сессию отката (`BackupStore().begin`), откат `mkga undo <id>`.
 Остальные серверы, ключи и настройки в файлах не трогаются. Повреждённый файл не перезаписывается.
@@ -45,7 +48,12 @@ def codex_config_path() -> Path:
     return Path(base) / "config.toml" if base else _home() / ".codex" / "config.toml"
 
 
-# --------------------------------------------------------------------------- JSON (Claude)
+def antigravity_config_path() -> Path:
+    """Общие настройки MCP Antigravity (CLI и IDE): `~/.gemini/config/mcp_config.json`."""
+    return _home() / ".gemini" / "config" / "mcp_config.json"
+
+
+# ------------------------------------------------------------- JSON (Claude, Antigravity)
 
 
 def _read_json(path: Path) -> tuple[str | None, dict]:
@@ -182,6 +190,10 @@ def _detect_codex() -> bool:
     return codex_config_path().parent.is_dir() or bool(shutil.which("codex"))
 
 
+def _detect_antigravity() -> bool:
+    return (_home() / ".gemini").is_dir() or bool(shutil.which("agy"))
+
+
 CLIENTS: tuple[Client, ...] = (
     Client("claude-desktop", "Claude Desktop",
            "Перезапустите Claude Desktop (закройте и в трее тоже). Инструменты MKGA появятся в чате.",
@@ -192,6 +204,9 @@ CLIENTS: tuple[Client, ...] = (
     Client("codex", "Codex",
            "Начните новый сеанс Codex (терминал или расширение VS Code).",
            codex_config_path, _detect_codex, ("code.exe", "windowsterminal.exe", "codex.exe")),
+    Client("antigravity", "Antigravity",
+           "Перезапустите Antigravity или нажмите Refresh в Manage MCP Servers.",
+           antigravity_config_path, _detect_antigravity),
 )
 
 

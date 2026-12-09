@@ -119,8 +119,8 @@ WELCOME = ("Чем помочь?\n"
            "Например: «Найди в каталоге винт DIN 912 M6 и покажи длины», «Сделай втулку 20×6×20 и покажи превью», "
            "«Что изменилось в детали с прошлой версии?».\n"
            "Агент видит КОМПАС и каталог через инструменты MKGA; записать файл он может только после вашего «Разрешить».")
-WELCOME_NO_PROVIDER = ("Чтобы начать, подключите ИИ: подписка Claude или ChatGPT, ключ API или своя модель на "
-                       "компьютере. Это пара минут.")
+WELCOME_NO_PROVIDER = ("Чтобы начать, подключите ИИ: подписка Claude или ChatGPT, аккаунт Google, ключ API "
+                       "или своя модель на компьютере. Это пара минут.")
 CONNECT_LABEL = "＋ Подключить ИИ…"
 
 
@@ -159,7 +159,7 @@ class AgentWindow(WindowBase):
         self._model_map: dict[str, tuple] = {}
         self._provider = None
         self._model = ""
-        self._acp_spec: acp.AgentSpec | None = None     # Claude Code / Codex по ACP вместо провайдера
+        self._acp_spec: acp.AgentSpec | None = None     # Claude Code / Codex / Antigravity по ACP
         self._acp_config_options: list[dict] = []
         self._acp_model_names: dict[str, str] = {}     # подпись в списке -> value настройки
         self._acp_model_name = ""
@@ -284,7 +284,7 @@ class AgentWindow(WindowBase):
         self.model_box.grid(row=0, column=0, sticky="ew")
         self.model_box.bind("<<ComboboxSelected>>", self._on_model_selected)
 
-        # Модель агента ACP: у Claude Code и Codex она отдельная (ACP configOptions, категория model).
+        # Модель агента ACP: у Claude Code, Codex и Antigravity она отдельная (configOptions, категория model).
         self._acp_model_var = tk.StringVar()
         self.acp_model_box = ttk.Combobox(self.model_frame, textvariable=self._acp_model_var,
                                           state="readonly", width=16)
@@ -677,7 +677,7 @@ class AgentWindow(WindowBase):
         self.set_status(f"{self._acp_spec.title} · {label}: применится при следующем запуске агента")
 
     def _select_acp(self, spec: acp.AgentSpec) -> None:
-        """Выбран Claude Code или Codex по ACP: провайдер и расход токенов не нужны (подписка в самом агенте)."""
+        """Выбран Claude Code, Codex или Antigravity: провайдер и расход токенов не нужны (вход в самом агенте)."""
         changed = self._acp_spec is None or self._acp_spec.id != spec.id
         if self._acp_spec is not None and self._acp_spec.id != spec.id:
             self.acp.close_session_only()
@@ -1106,7 +1106,7 @@ class AgentWindow(WindowBase):
         threading.Thread(target=work, daemon=True, name="mkga-agent").start()
 
     def _send_acp(self, spec: acp.AgentSpec, text: str) -> None:
-        """Ход Claude Code / Codex по ACP: агент свой у человека, MKGA только показывает переписку."""
+        """Ход Claude Code / Codex / Antigravity по ACP: агент свой, MKGA только показывает переписку."""
         blocks = self._store_attachments()
         if blocks is None:
             return
@@ -1617,7 +1617,7 @@ class AgentWindow(WindowBase):
         ConnectDialog(self, start)
 
     def open_clients(self) -> None:
-        """Подключить MKGA к Claude Desktop, Claude Code, Codex (работа по подписке, без ключа API)."""
+        """Подключить MKGA к Claude Desktop, Claude Code, Codex, Antigravity (без ключа API)."""
         ClientsDialog(self)
 
     def open_providers(self) -> None:

@@ -63,6 +63,7 @@ class DefaultRulesTests(unittest.TestCase):
         rules = permission_policy.default_rules("claude-code", None)
         self.assertIn(permission_policy.read_rule(self.home / "data"), rules)
         self.assertEqual(permission_policy.default_rules("codex", self.project), [])
+        self.assertEqual(permission_policy.default_rules("antigravity", self.project), [])
 
     def test_read_rule_format(self):
         self.assertEqual(permission_policy.read_rule(Path("/tmp/project")), "Read(/tmp/project/**)")
@@ -173,6 +174,8 @@ class PickDefaultModeTests(unittest.TestCase):
 
     def test_only_bypass_or_unknown_gives_none(self):
         self.assertIsNone(permission_policy.pick_default_mode([{"id": "bypassPermissions"}]))
+        self.assertIsNone(permission_policy.pick_default_mode([{"id": "yolo"}]))
+        self.assertIsNone(permission_policy.pick_default_mode([{"id": "default-yolo"}, {"id": "Yolo mode"}]))
         self.assertIsNone(permission_policy.pick_default_mode([{"id": "auto"}, {"id": "read-only"}]))
         self.assertIsNone(permission_policy.pick_default_mode([]))
         self.assertIsNone(permission_policy.pick_default_mode(None))

@@ -1,8 +1,9 @@
-"""Claude Code и Codex прямо в окне агента (ACP, `mkga.ai.acp`).
+"""Claude Code, Codex и Antigravity прямо в окне агента (ACP, `mkga.ai.acp`).
 
-Человек выбирает в списке моделей «Claude Code · подписка» или «Codex · подписка». Окно запускает его собственный
-адаптер ACP (установлен командой npm, MKGA ничего не скачивает), вход выполняется в самом агенте, MKGA токенов не
-видит. Инструменты MKGA агент получает MCP-сервером, запись файлов идёт через то же окно подтверждения.
+Человек выбирает в списке моделей «Claude Code · подписка», «Codex · подписка» или «Antigravity · подписка».
+Окно запускает его собственный адаптер ACP (Claude Code и Codex ставят его командой npm) или нативный Antigravity
+CLI (`agy acp`): MKGA ничего не скачивает. Вход выполняется в самом агенте, MKGA токенов не видит. Инструменты MKGA
+агент получает MCP-сервером, запись файлов идёт через то же окно подтверждения.
 
 Здесь только связка с окном: процесс агента живёт, пока открыт разговор (контекст хранит агент); ход идёт в фоновом
 потоке, события приходят в окно через `window.post("agent", ...)`, а запрос разрешения превращается в карточку с
@@ -81,8 +82,8 @@ def model_values(option: dict | None) -> list[tuple[str, str]]:
 def work_dir(spec: acp.AgentSpec) -> Path:
     """Рабочая папка агента: своя папка в данных MKGA, а не папка с проектами человека.
 
-    Агенты (Claude Code, Codex) умеют сами править файлы в рабочей папке; детали КОМПАС они создают только
-    инструментами MKGA (папка `Документы\\MKGA-AI` или та, что назовёт человек), с окном подтверждения.
+    Агенты (Claude Code, Codex, Antigravity) умеют сами править файлы в рабочей папке; детали КОМПАС они создают
+    только инструментами MKGA (папка `Документы\\MKGA-AI` или та, что назовёт человек), с окном подтверждения.
     """
     return ai_paths.data_dir().parent / "acp" / spec.id
 
@@ -326,11 +327,18 @@ class AcpBridge:
         if callable(notify):
             notify("error", str(payload.get("message") or f"{spec.title}: {kind}"))
         if kind == "missing":
-            text = (f"{spec.title} в окне MKGA работает через адаптер ACP. Установите его один раз (нужен Node.js), "
-                    f"команда в терминале:\n{spec.install}\n"
-                    f"Вход в {spec.title} нужен свой: {spec.account}. Потом отправьте сообщение снова.")
+            if spec.package:
+                text = (f"{spec.title} в окне MKGA работает через адаптер ACP. Установите его один раз "
+                        f"(нужен Node.js), команда в терминале:\n{spec.install}\n"
+                        f"Вход в {spec.title} нужен свой: {spec.account}. Потом отправьте сообщение снова.")
+                status = f"{spec.title}: адаптер не установлен"
+            else:
+                text = (f"{spec.title} в окне MKGA работает через Antigravity CLI, без Node.js и адаптера. "
+                        f"Установите его один раз, команда в терминале:\n{spec.install}\n"
+                        f"Вход в {spec.title} нужен свой: {spec.account}. Потом отправьте сообщение снова.")
+                status = f"{spec.title}: не установлен"
             render.add_actions(text, [("Копировать команду", lambda: self.window.copy_text(spec.install), True)])
-            self.window.set_status(f"{spec.title}: адаптер не установлен")
+            self.window.set_status(status)
             return
         if kind == "auth":
             actions = []
