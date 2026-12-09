@@ -344,6 +344,7 @@ class CreateToolsTests(unittest.TestCase):
 
         data = data_of(result)
         self.assertEqual(data["files"], [str(m3d), str(recipe_json)])
+        self.assertEqual(data["path"], str(m3d))
         self.assertEqual([round(v, 9) for v in data["bbox_mm"]], BBOX)
         self.assertAlmostEqual(data["volume_mm3"], VOLUME, places=6)
         self.assertIn(str(m3d), result.text())
@@ -478,6 +479,23 @@ class CreateToolsTests(unittest.TestCase):
         self.assertFalse(data_of(result)["opened"])
         self.assert_no_trace()
 
+    def test_person_checkbox_overrides_open_argument(self):
+        from mkga.mcp.confirm import Decision
+
+        self.out.mkdir()
+        env = self.make_env(confirm=lambda proposal: Decision(True, False))
+        result = self.call("recipe_create", {"recipe": SAMPLE_TEXT, "file_name": "Втулка", "open": True}, env=env)
+        self.assertFalse(result.is_error, result.text())
+        self.assertFalse(data_of(result)["opened"])
+        self.assertEqual(self.documents(), 0)
+
+        self.out.mkdir(exist_ok=True)
+        env = self.make_env(confirm=lambda proposal: Decision(True, True))
+        result = self.call("recipe_create", {"recipe": SAMPLE_TEXT, "file_name": "Другая", "open": False}, env=env)
+        self.assertFalse(result.is_error, result.text())
+        self.assertTrue(data_of(result)["opened"])
+        self.assertEqual(self.documents(), 1)
+
     def test_handlers_work_when_called_directly(self):
         preview = recipe_preview(self.env, {"recipe": SAMPLE_TEXT})
         self.assertFalse(preview.is_error, preview.text())
@@ -496,6 +514,7 @@ class CreateToolsTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), FakeDocument.CONTENT)
         data = data_of(result)
         self.assertEqual(data["files"], [str(path)])
+        self.assertEqual(data["path"], str(path))
         self.assertEqual(data["standard"], "din-912")
         self.assertIn("cut_from", data)                 # C08: для длины из ряда заготовки нет
         self.assertIsNone(data["cut_from"])

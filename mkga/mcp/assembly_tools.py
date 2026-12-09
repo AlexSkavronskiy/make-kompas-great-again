@@ -36,8 +36,9 @@ from ..core.recipe import RecipeError
 from ..core.safe_io import BackupStore, SafeIOError
 from ..installer import default_mods_dir
 from .components import ComponentsUnavailable, load_components
-from .create_tools import (_check_dir, _check_targets, _cleanup_dirs, _ensure_dir, _num, _open_in_kompas,
-                           _part_request, _snapshot_note, _stem, _target_dir, _temp_dir, _ToolError)
+from .create_tools import (_check_dir, _check_targets, _cleanup_dirs, _confirm_answer, _ensure_dir, _num,
+                           _open_in_kompas, _part_request, _snapshot_note, _stem, _target_dir, _temp_dir,
+                           _ToolError)
 from .read_tools import _readable, _unknown_standard
 from .tools import Tool, ToolEnv, ToolResult, error_result, image_result, text_result
 
@@ -274,13 +275,16 @@ def assembly_create(env: ToolEnv, arguments: dict) -> ToolResult:
     }
     if preview.image is not None:
         proposal["image_png_base64"] = base64.b64encode(preview.image).decode("ascii")
+    proposal["open"] = open_after
     try:
-        allowed = bool(env.confirm(proposal))
+        allowed, open_override = _confirm_answer(env.confirm(proposal))
     except Exception as e:  # noqa: BLE001 - сломанное окно это отказ
         _cleanup_dirs(created)
         result = error_result(f"Окно подтверждения не ответило: {e}. Ничего не записано")
         result.log.update(decision="refused", files=[])
         return result
+    if open_override is not None:
+        open_after = open_override
     if not allowed:
         _cleanup_dirs(created)
         result = text_result(f"Пользователь отклонил создание сборки «{stem}» ({len(files)} файлов). "
@@ -314,8 +318,9 @@ def assembly_create(env: ToolEnv, arguments: dict) -> ToolResult:
     if snapshot_note:
         lines.append(snapshot_note)
     lines.append(f"Откат: хаб MKGA → «История изменений» или команда `mkga undo {session_id}`.")
-    data_out = {"files": [str(p) for p in built.files], "session": session_id, "opened": opened,
-                "components": built.components, "mass_g": built.mass_g, "expected_mass_g": built.expected_mass_g,
+    data_out = {"files": [str(p) for p in built.files], "path": str(built.path), "session": session_id,
+                "opened": opened, "components": built.components, "mass_g": built.mass_g,
+                "expected_mass_g": built.expected_mass_g,
                 "bbox_mm": list(built.bbox_mm) if built.bbox_mm else None, "parts": _parts_data(built),
                 "warnings": built.warnings}
     result = (image_result("\n".join(lines), preview.image, data=data_out) if preview.image is not None

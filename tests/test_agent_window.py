@@ -512,7 +512,8 @@ class AgentWindowTests(unittest.TestCase):
         preset[0].invoke()
         path = account_ui.permissions_file(window._acp_spec)
         data = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(data["permissions"]["allow"], accounts.read_only_rules())
+        self.assertEqual(data["permissions"]["allow"],
+                             accounts.read_only_rules(account_ui.work_dir(window._acp_spec)))
         self.assertTrue(any("Разрешить ИИ-агенту чтение" in info.title for info in window.ctx.store().sessions()))
         window.acp._cards[0].buttons[0].invoke()
         self.assertTrue(self._pump(10, lambda: not window._running), "ход агента не завершился")

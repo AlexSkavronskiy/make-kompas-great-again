@@ -18,15 +18,48 @@ import os
 import subprocess
 import sys
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..core.settings import Settings
 from .tools import local_dir
 
 SCHEMA = 1
 DEFAULT_TIMEOUT = 180.0
 PROPOSALS_DIR = "proposals"
 KINDS = ("create", "replace")
+OPEN_AFTER_KEY = "open_after"
+
+
+@dataclass(frozen=True)
+class Decision:
+    """Решение человека: разрешена ли запись и надо ли открыть результат в КОМПАС.
+
+    `open_after=None` значит «особого выбора нет»: инструмент использует свой аргумент `open`.
+    Отказ, таймаут и отсутствие дисплея это `Decision(False)`.
+    """
+
+    allowed: bool
+    open_after: bool | None = None
+
+    def __bool__(self) -> bool:
+        return bool(self.allowed)
+
+    def __eq__(self, other: object) -> bool:
+        # Совместимость со старыми проверками `result == True/False`.
+        if isinstance(other, bool):
+            return self.allowed is other
+        if isinstance(other, Decision):
+            return (self.allowed, self.open_after) == (other.allowed, other.open_after)
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        return hash(self.allowed)
+
+
+# Короткое имя для тех, кто импортирует решение окна по имени.
+ConfirmDecision = Decision
 
 
 class ProposalError(ValueError):
@@ -146,15 +179,62 @@ def confirm_command(proposal_path: Path) -> list[str]:
     return [sys.executable, "-m", "mkga", "confirm", path]
 
 
-def request_confirmation(proposal: dict, work_dir: Path | None = None, timeout: float = DEFAULT_TIMEOUT) -> bool:
-    """Показать предложение человеку. True только если окно вернуло код 0 («Разрешить»).
+def settings_path() -> Path:
+    """Файл настроек окна подтверждения (собственные данные MKGA, не файлы пользователя)."""
+    return local_dir().parent / "settings.json"
+
+
+def read_open_after() -> bool | None:
+    """Запомненный флажок «Открыть в КОМПАС после создания»; None: человек ещё не выбирал."""
+    try:
+        value = Settings(settings_path()).get(OPEN_AFTER_KEY)
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, bool) else None
+
+
+def load_open_after() -> bool:
+    """Значение флажка по умолчанию: включён, пока человек не выключил его в прошлый раз."""
+    value = read_open_after()
+    return True if value is None else value
+
+
+def save_open_after(value: bool) -> None:
+    """Запомнить выбор человека (файл настроек MKGA пишется через штатный помощник)."""
+    try:
+        Settings(settings_path()).set(OPEN_AFTER_KEY, bool(value))
+    except OSError:
+        pass  # настройка не сохранилась: окно всё равно работает
+
+
+def _decision_from_file(path: Path) -> Decision | None:
+    """Прочитать решение, которое дочерний процесс дописал в файл предложения."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    decision = data.get("decision") if isinstance(data, dict) else None
+    if not isinstance(decision, dict):
+        return None
+    open_after = decision.get(OPEN_AFTER_KEY)
+    if open_after is not None and not isinstance(open_after, bool):
+        open_after = None
+    if decision.get("allowed") is False:
+        return Decision(False)
+    return Decision(True, open_after)
+
+
+def request_confirmation(proposal: dict, work_dir: Path | None = None,
+                         timeout: float = DEFAULT_TIMEOUT) -> Decision:
+    """Показать предложение человеку. `Decision.allowed` истинно только после «Разрешить».
 
     Окно это отдельный процесс: stdout/stderr сервера MCP не должны попасть в протокол. Любая ошибка
     (нет дисплея, не удалось запустить окно, таймаут) считается отказом: безопаснее не записать файл.
+    Выбор «Открыть в КОМПАС после создания» возвращается в `decision.open_after` (None: без выбора).
     """
     if not gui_available():
         print("Окно подтверждения недоступно: нет графического дисплея. Запись отменена.", file=sys.stderr)
-        return False
+        return Decision(False)
 
     path: Path | None = None
     try:
@@ -179,11 +259,14 @@ def request_confirmation(proposal: dict, work_dir: Path | None = None, timeout: 
             except Exception:  # noqa: BLE001 - процесс мог завершиться сам
                 pass
             print("Окно подтверждения не ответило вовремя (таймаут). Запись отменена.", file=sys.stderr)
-            return False
-        return code == 0
+            return Decision(False)
+        if code != 0:
+            return Decision(False)
+        decision = _decision_from_file(path)
+        return Decision(True) if decision is None else decision
     except Exception as e:  # noqa: BLE001 - отказ безопаснее записи без подтверждения
         print(f"Окно подтверждения не открылось: {type(e).__name__}: {e}", file=sys.stderr)
-        return False
+        return Decision(False)
     finally:
         if path is not None:
             try:
@@ -194,16 +277,44 @@ def request_confirmation(proposal: dict, work_dir: Path | None = None, timeout: 
 
 # --- команда `mkga confirm <файл>` ----------------------------------------------------------------
 
-def _ask(proposal: dict, timeout: float) -> bool:
+def _ask(proposal: dict, timeout: float) -> Decision:
     """Открыть окно (импорт Tk ленивый: сервер MCP должен работать и без графической библиотеки)."""
     from ..ui.confirm_window import ask
-    return bool(ask(proposal, timeout=timeout))
+    return ask(proposal, timeout=timeout)
+
+
+def _coerce_decision(answer: Any) -> Decision:
+    """Старое окно/тест может вернуть bool: для него особого выбора открытия нет."""
+    if isinstance(answer, Decision):
+        return answer
+    if isinstance(answer, dict):
+        open_after = answer.get(OPEN_AFTER_KEY)
+        allowed = answer.get("allowed", answer.get("allow", False))
+        return Decision(bool(allowed), open_after if isinstance(open_after, bool) else None)
+    if hasattr(answer, "allowed") or hasattr(answer, "allow"):
+        allowed = getattr(answer, "allowed", getattr(answer, "allow", False))
+        open_after = getattr(answer, "open_after", None)
+        return Decision(bool(allowed), open_after if isinstance(open_after, bool) else None)
+    return Decision(bool(answer))
+
+
+def _store_decision(path: Path, decision: Decision) -> None:
+    """Дописать выбор окна в файл предложения: его прочитает родительский процесс."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict):
+            return
+        data["decision"] = {"allowed": True, OPEN_AFTER_KEY: decision.open_after}
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    except (OSError, ValueError):
+        pass  # код выхода 0 уже разрешает запись, а open_after останется None
 
 
 def run(args) -> int:
     """Показать окно подтверждения. 0 разрешено, 1 отклонено, закрыто, таймаут или ошибка."""
+    path = Path(args.proposal)
     try:
-        proposal = load_proposal(Path(args.proposal))
+        proposal = load_proposal(path)
     except (ProposalError, TypeError, ValueError) as e:
         print(f"Ошибка: {e}", file=sys.stderr)
         return 1
@@ -213,11 +324,14 @@ def run(args) -> int:
         print(f"Ошибка: неверный таймаут: {e}", file=sys.stderr)
         return 1
     try:
-        allowed = _ask(proposal, timeout)
+        decision = _coerce_decision(_ask(proposal, timeout))
     except Exception as e:  # noqa: BLE001 - ошибка окна значит отказ, а не запись без подтверждения
         print(f"Ошибка окна подтверждения: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
-    return 0 if allowed else 1
+    if not decision:
+        return 1
+    _store_decision(path, decision)
+    return 0
 
 
 def register(subparsers) -> argparse.ArgumentParser:

@@ -240,7 +240,7 @@ class ConnectDialog(tk.Toplevel):
         self.permission_note.grid(row=0, column=0, sticky="w")
         self.read_only_btn = None
         path = account_ui.permissions_file(spec)
-        if path is not None and not accounts.has_read_only_preset(path):
+        if path is not None and not accounts.has_read_only_preset(path, work_dir(spec)):
             self.read_only_btn = ttk.Button(perms, text=account_ui.READ_ONLY_LABEL + "…", style="Ghost.TButton",
                                             command=self.allow_read_only)
             self.read_only_btn.grid(row=1, column=0, sticky="w")
@@ -457,7 +457,7 @@ class ConnectDialog(tk.Toplevel):
                 return messagebox.askyesno(account_ui.READ_ONLY_LABEL, text, parent=self)
         if not confirm(question):
             return
-        ok, text = account_ui.allow_read_only(self.window, spec)
+        ok, text = account_ui.allow_read_only(self.window, spec, project_dir=work_dir(spec))
         self.say(text, error=not ok)
         if ok and self.read_only_btn is not None:
             self.read_only_btn.grid_remove()

@@ -17,12 +17,14 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
+from ..mcp.confirm import Decision, read_open_after, save_open_after
 from . import mod_icon
 from .theme import apply_theme, enable_dpi_awareness, screen_size, system_palette
 
 HEADER = "ИИ просит создать файлы"
 REPLACE_WARNING = "Заменить существующий файл (прежний уйдёт в корзину)"
 REPLACE_CONFIRM = "Да, заменить"
+OPEN_AFTER_TEXT = "Открыть в КОМПАС после создания"
 WINDOW_TITLE = "MKGA: подтверждение записи"
 IMAGE_MAX = 360          # «логические» пиксели: картинка не больше theme.px(IMAGE_MAX)
 COUNTDOWN_STEP_MS = 250
@@ -111,6 +113,12 @@ class ConfirmWindow:
         self._closed = False
         self._timer: str | None = None
         self._deadline = time.monotonic() + self.timeout
+        # Флажок по умолчанию включён, но помнит прошлый выбор человека (настройки MKGA).
+        requested = proposal.get("open")
+        self._open_requested = requested if isinstance(requested, bool) else True
+        saved_open = read_open_after()
+        self._open_initial = self._open_requested if saved_open is None else saved_open
+        self.open_changed = False
 
         enable_dpi_awareness()
         self.root = tk.Tk()
@@ -118,6 +126,8 @@ class ConfirmWindow:
         self.root.title(WINDOW_TITLE)
         self.window_icon = mod_icon.WindowIcon(self.root, mod_icon.IconChoice(mod_icon.MKGA, "mcp"))
         self.window_icon.install()                  # значок MKGA вместо пера Tk (T09)
+        self.open_var = tk.BooleanVar(master=self.root, value=self._open_initial)
+        self.open_var.trace_add("write", lambda *_args: setattr(self, "open_changed", True))
         self._build()
         self._fit()
         self.root.protocol("WM_DELETE_WINDOW", self._refuse)
@@ -251,14 +261,21 @@ class ConfirmWindow:
         footer = ttk.Frame(parent)
         footer.grid(row=2, column=0, sticky="ew", pady=(t.pad, 0))
         footer.columnconfigure(0, weight=1)
+        self.open_check = ttk.Checkbutton(
+            footer, text=OPEN_AFTER_TEXT, variable=self.open_var, style="TCheckbutton",
+            command=self._on_open_changed)
+        self.open_check.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, t.pad_small))
         self.countdown_var = tk.StringVar(master=self.root, value=countdown_text(self.timeout))
         ttk.Label(footer, textvariable=self.countdown_var, style="Muted.TLabel").grid(
-            row=0, column=0, sticky="w")
+            row=1, column=0, sticky="w")
         self.decline_button = ttk.Button(footer, text="Отклонить", style="TButton", command=self._refuse)
-        self.decline_button.grid(row=0, column=1, padx=(t.pad_small, 0))
+        self.decline_button.grid(row=1, column=1, padx=(t.pad_small, 0))
         self.allow_button = ttk.Button(footer, text="Разрешить", style="Primary.TButton", command=self._allow)
-        self.allow_button.grid(row=0, column=2, padx=(t.pad_small, 0))
+        self.allow_button.grid(row=1, column=2, padx=(t.pad_small, 0))
         self._update_allow()
+
+    def _on_open_changed(self) -> None:
+        self.open_changed = True
 
     def _fit(self) -> None:
         """Окно по содержимому, но не больше 90% ширины и 82% высоты экрана (как остальные окна MKGA)."""
@@ -298,10 +315,22 @@ class ConfirmWindow:
         self.result = False
         self.close()
 
+    @property
+    def decision(self) -> Decision:
+        """Решение человека. `open_after=None`: флажок совпадает с аргументом `open`, выбора нет."""
+        if not self.result:
+            return Decision(False)
+        current = bool(self.open_var.get())
+        if self.open_changed or current != self._open_requested:
+            return Decision(True, current)
+        return Decision(True)
+
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
+        if self.open_changed or bool(self.open_var.get()) != self._open_initial:
+            save_open_after(bool(self.open_var.get()))
         if self._timer is not None:
             try:
                 self.root.after_cancel(self._timer)
@@ -318,16 +347,21 @@ class ConfirmWindow:
         self.root.mainloop()
 
 
-def ask(proposal: dict, timeout: float = 180.0) -> bool:
-    """Показать окно и дождаться решения. True только «Разрешить»; ошибка окна значит отказ."""
+def ask_decision(proposal: dict, timeout: float = 180.0) -> Decision:
+    """Показать окно и дождаться решения вместе с выбором «Открыть в КОМПАС после создания»."""
     window: ConfirmWindow | None = None
     try:
         window = ConfirmWindow(proposal, timeout=timeout)
         window.mainloop()
-        return window.result
+        return window.decision
     except Exception as e:  # noqa: BLE001 - окно не открылось: безопасный отказ
         print(f"Окно подтверждения не открылось: {type(e).__name__}: {e}", file=sys.stderr)
-        return False
+        return Decision(False)
     finally:
         if window is not None:
             window.close()
+
+
+def ask(proposal: dict, timeout: float = 180.0) -> Decision:
+    """Показать окно и дождаться решения; истинность Decision это «Разрешить»."""
+    return ask_decision(proposal, timeout=timeout)
