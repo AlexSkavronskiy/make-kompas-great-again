@@ -15,12 +15,16 @@ import os
 import subprocess
 import threading
 from pathlib import Path
+from typing import Callable
 
 from mkga.ai import acp
 from mkga.ai import attachments as ai_attachments
 from mkga.ai import paths as ai_paths
 
-__all__ = ["AcpBridge", "LABEL_SUFFIX", "label_of", "work_dir"]
+__all__ = [
+    "AcpBridge", "LABEL_SUFFIX", "MODEL_KEY_PREFIX", "label_of", "load_saved_model",
+    "model_setting_key", "model_values", "save_model", "work_dir",
+]
 
 LABEL_SUFFIX = " · подписка"
 
@@ -35,6 +39,42 @@ _KIND_LABEL = {
 
 def label_of(spec: acp.AgentSpec) -> str:
     return spec.title + LABEL_SUFFIX
+
+
+MODEL_KEY_PREFIX = "acp_model."
+
+
+def model_setting_key(agent_id: str) -> str:
+    """Ключ настройки выбранной модели агента ACP."""
+    return MODEL_KEY_PREFIX + str(agent_id)
+
+
+def load_saved_model(ctx, agent_id: str) -> str:
+    """Сохранённая модель агента ("" если настройки нет или она не строка)."""
+    try:
+        value = ctx.settings.get(model_setting_key(agent_id), "")
+    except Exception:  # noqa: BLE001 - настройка не критична
+        return ""
+    return str(value or "")
+
+
+def save_model(ctx, agent_id: str, value: str) -> None:
+    """Запомнить модель агента в настройках мода (применится при следующем запуске агента)."""
+    ctx.settings.set(model_setting_key(agent_id), str(value or ""))
+
+
+def model_values(option: dict | None) -> list[tuple[str, str]]:
+    """Варианты настройки модели: [(value, name)], включая варианты в группах."""
+    if not isinstance(option, dict):
+        return []
+    values: list[tuple[str, str]] = []
+    for item in acp.flatten_config_options(option.get("options")):
+        value = item.get("value")
+        if not isinstance(value, str) or not value:
+            continue
+        name = item.get("name")
+        values.append((value, name if isinstance(name, str) and name else value))
+    return values
 
 
 def work_dir(spec: acp.AgentSpec) -> Path:
@@ -76,11 +116,12 @@ class AcpBridge:
     """Процесс агента ACP для окна и ход разговора в фоновом потоке."""
 
     def __init__(self, window, *, session_factory=acp.AcpSession, mcp_server=None,
-                 launcher=subprocess.Popen):
+                 launcher=subprocess.Popen, model_getter: Callable[[acp.AgentSpec], str] | None = None):
         self.window = window
         self.session_factory = session_factory
         self.mcp_server = mcp_server          # None -> acp.mkga_mcp_server()
         self.launcher = launcher
+        self.model_getter = model_getter      # сохранённая модель агента: применится после session/new
         self._session: acp.AcpSession | None = None
         self._key: tuple[str, str] | None = None     # (id разговора, id агента)
         self._lock = threading.Lock()
@@ -111,7 +152,32 @@ class AcpBridge:
             self._session, self._key = session, key
         session.start()                              # AcpError уходит наверх (missing / auth / ...)
         prefer_manual(session)
+        self._apply_saved_model(session)
+        try:
+            self.window.post("acp_models", {"spec": spec, "options": list(session.config_options)})
+        except Exception:  # noqa: BLE001 - окно могли закрыть
+            pass
         return session, True
+
+    def _apply_saved_model(self, session: acp.AcpSession) -> None:
+        """Поставить модель, выбранную человеком, в новой сессии (выбор хранится в настройках окна)."""
+        if self.model_getter is None:
+            return
+        try:
+            value = str(self.model_getter(session.spec) or "")
+        except Exception:  # noqa: BLE001 - настройка не критична
+            return
+        if not value:
+            return
+        option = session.model_option()
+        if option is None or value not in {item[0] for item in model_values(option)}:
+            return
+        if str(option.get("currentValue") or "") == value:
+            return
+        try:
+            session.set_config_option(str(option.get("id") or "model"), value)
+        except acp.AcpError as exc:
+            self.window.post("acp_note", f"Не удалось выбрать модель: {exc}")
 
     def close(self) -> None:
         with self._lock:

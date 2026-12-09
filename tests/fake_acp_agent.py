@@ -1,13 +1,18 @@
 """Подставной ACP-агент для тестов `mkga/ai/acp.py` (только стандартная библиотека).
 
-    python tests/fake_acp_agent.py [basic|permission|auth|slow|crash|limit|v2|logout|slash_logout|no_logout|media]
+    python tests/fake_acp_agent.py [basic|permission|auth|slow|crash|limit|v2|logout|slash_logout|no_logout|
+                                 media|config|legacy]
 
 logout: агент объявляет `agentCapabilities.auth.logout` и выходит по методу `logout`; slash_logout: метода нет,
 выход командой `/logout` в разговоре (как codex-acp); no_logout: выйти нельзя никак.
 media: как basic, но агент объявляет promptCapabilities (image, embeddedContext) и отвечает списком видов блоков
 задания («блоки: text,image,resource»), чтобы тест видел, как ушли вложения.
-
-Читает по одному JSON-сообщению на строку, отвечает так же. Ничего не скачивает и окон не открывает.
+config: в session/new отдаёт configOptions с двумя моделями (Opus, Sonnet), принимает session/set_config_option и
+повторяет в ответе текущую модель. legacy: старый ответ models и session/set_model. В остальных сценариях
+configOptions тоже есть (кроме ответа с моделью до выбора): старые тесты не должны меняться. После
+session/set_config_option или session/set_model ответ всегда называет текущую модель.
+Переменные окружения: MKGA_FAKE_ACP_LEGACY_MODELS=1 включает старый режим models, MKGA_FAKE_ACP_MODEL_REPLY=1
+добавляет текущую модель в текст ответа.
 """
 
 from __future__ import annotations
@@ -25,10 +30,18 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
 
 SCENARIO = sys.argv[1] if len(sys.argv) > 1 else "basic"
 PROTOCOL = 2 if SCENARIO == "v2" else 1
+LEGACY_MODELS = SCENARIO in ("legacy", "legacy_models", "models_legacy", "models") \
+    or os.environ.get("MKGA_FAKE_ACP_LEGACY_MODELS") == "1"
+MENTION_MODEL = SCENARIO in ("config", "config_options", "legacy", "legacy_models", "models_legacy", "models") \
+    or os.environ.get("MKGA_FAKE_ACP_MODEL_REPLY") == "1"
 MODES = {
     "currentModeId": "default",
     "availableModes": [{"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}],
 }
+MODEL_VALUES = [
+    {"value": "opus", "name": "Opus"},
+    {"value": "sonnet", "name": "Sonnet"},
+]
 
 AUTH_METHODS = [{"id": "login", "name": "Войти"}]
 if SCENARIO == "auth":
@@ -37,8 +50,37 @@ if SCENARIO == "auth":
 
 EOF = False
 GARBAGE_SENT = False
-STATE = {"auth": SCENARIO != "auth", "cwd": None, "servers": [], "prompt_id": None}
+STATE = {"auth": SCENARIO != "auth", "cwd": None, "servers": [], "prompt_id": None, "model": "sonnet",
+         "model_set": False}
 LOGOUT_CAPS = {"auth": {"logout": {}}} if SCENARIO == "logout" else {}
+
+
+def config_options() -> list[dict]:
+    """Две модели в формате ACP Session Config Options."""
+    return [{
+        "id": "model",
+        "name": "Модель",
+        "category": "model",
+        "type": "select",
+        "currentValue": STATE["model"],
+        "options": [dict(value) for value in MODEL_VALUES],
+    }]
+
+
+def legacy_models() -> dict:
+    """Старый нестабильный формат models."""
+    available = []
+    for value in MODEL_VALUES:
+        item = {"modelId": value["value"], "name": value["name"]}
+        available.append(item)
+    return {"currentModelId": STATE["model"], "availableModels": available}
+
+
+def model_name() -> str:
+    for value in MODEL_VALUES:
+        if value["value"] == STATE["model"]:
+            return str(value["name"])
+    return str(STATE["model"])
 
 _LINES: queue.Queue = queue.Queue()
 
@@ -119,7 +161,8 @@ def _basic_turn(request_id, session_id: str, text: str) -> None:
         echo = json.dumps({"mcpServers": STATE["servers"], "cwd": STATE["cwd"]}, ensure_ascii=False)
         _chunk(session_id, "agent_message_chunk", "вет: " + echo)
     else:
-        _chunk(session_id, "agent_message_chunk", "вет: " + text)
+        suffix = f" [модель: {model_name()}]" if MENTION_MODEL or STATE["model_set"] else ""
+        _chunk(session_id, "agent_message_chunk", "вет: " + text + suffix)
     update(session_id, {"sessionUpdate": "plan",
                         "entries": [{"content": "Шаг 1", "priority": "high", "status": "pending"}]})
     update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Чтение",
@@ -238,7 +281,12 @@ def handle_request(message: dict) -> None:
             return
         STATE["cwd"] = params.get("cwd")
         STATE["servers"] = params.get("mcpServers") or []
-        send_result(request_id, {"sessionId": "s1", "modes": MODES})
+        result = {"sessionId": "s1", "modes": MODES}
+        if LEGACY_MODELS:
+            result["models"] = legacy_models()
+        else:
+            result["configOptions"] = config_options()
+        send_result(request_id, result)
     elif method == "authenticate":
         if params.get("methodId") == "login":
             STATE["auth"] = True
@@ -256,6 +304,28 @@ def handle_request(message: dict) -> None:
             update(str(params.get("sessionId") or "s1"),
                    {"sessionUpdate": "current_mode_update", "currentModeId": mode_id})
         send_result(request_id, {})
+    elif method == "session/set_config_option" and not LEGACY_MODELS:
+        config_id = params.get("configId")
+        value = params.get("value")
+        values = {item["value"] for item in MODEL_VALUES}
+        if config_id != "model" or value not in values:
+            send_error(request_id, -32602, f"Неизвестная настройка: {config_id}={value}")
+            return
+        STATE["model"] = value
+        STATE["model_set"] = True
+        options = config_options()
+        update(str(params.get("sessionId") or "s1"),
+               {"sessionUpdate": "config_option_update", "configOptions": options})
+        send_result(request_id, {"configOptions": options})
+    elif method == "session/set_model" and LEGACY_MODELS:
+        model_id = params.get("modelId")
+        values = {item["value"] for item in MODEL_VALUES}
+        if model_id not in values:
+            send_error(request_id, -32602, f"Неизвестная модель: {model_id}")
+            return
+        STATE["model"] = model_id
+        STATE["model_set"] = True
+        send_result(request_id, {"models": legacy_models()})
     else:
         send_error(request_id, -32601, f"Method not found: {method}")
 

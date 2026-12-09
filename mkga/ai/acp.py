@@ -87,6 +87,52 @@ def agent_spec(agent_id: str) -> AgentSpec:
     raise KeyError(agent_id)
 
 
+def flatten_config_options(options: Any) -> list[dict]:
+    """Плоский список значений настройки ACP `configOptions[..].options`.
+
+    Обычный вариант: `[{"value", "name", "description"?}]`. Группы:
+    `[{"group", "name", "options": [{"value", "name", ...}]}]`. Для групп возвращаются сами
+    значения (без обёртки), остальное пропускается.
+    """
+    if not isinstance(options, list):
+        return []
+    flat: list[dict] = []
+    for item in options:
+        if not isinstance(item, dict):
+            continue
+        nested = item.get("options")
+        if isinstance(nested, list) and "value" not in item:
+            flat.extend(value for value in nested if isinstance(value, dict))
+        else:
+            flat.append(item)
+    return flat
+
+
+def _legacy_model_option(models: dict) -> dict:
+    """Синтетическая настройка модели для старого ответа `models` (нестабильный ACP)."""
+    values: list[dict] = []
+    available = models.get("availableModels")
+    for item in available if isinstance(available, list) else []:
+        if not isinstance(item, dict):
+            continue
+        model_id = item.get("modelId")
+        if not isinstance(model_id, str) or not model_id:
+            continue
+        value = {"value": model_id, "name": str(item.get("name") or model_id)}
+        if isinstance(item.get("description"), str):
+            value["description"] = item["description"]
+        values.append(value)
+    current = models.get("currentModelId")
+    return {
+        "id": "model",
+        "name": "Модель",
+        "category": "model",
+        "type": "select",
+        "currentValue": current if isinstance(current, str) else "",
+        "options": values,
+    }
+
+
 def resolve_command(spec: AgentSpec, *, which: Callable[[str], str | None] = shutil.which) -> list[str] | None:
     """Команда запуска установленного адаптера или None, если не установлен. Ничего не скачивает.
 
@@ -529,7 +575,9 @@ class AcpSession:
         self.auth_methods: list[dict] = []
         self.session_id: str | None = None
         self.modes: dict = {}
+        self.config_options: list[dict] = []   # configOptions из session/new и config_option_update
         self.prompt_capabilities: dict = {}    # promptCapabilities агента: {"image", "audio", "embeddedContext"}
+        self._legacy_models: dict | None = None  # старый ответ models вместо configOptions
 
         # Состояние текущего хода.
         self._on_event: Callable[[dict], None] | None = None
@@ -551,6 +599,7 @@ class AcpSession:
     auth_methods: list[dict]  # authMethods из initialize
     session_id: str | None
     modes: dict               # {"currentModeId", "availableModes": [{"id","name","description"}]} или {}
+    config_options: list[dict]  # [{"id", "name", "category", "type": "select", "currentValue", "options"}]
 
     def start(self, open_session: bool = True) -> None:
         """Запустить процесс, `initialize` (protocolVersion 1, clientCapabilities: fs read/write false,
@@ -606,7 +655,7 @@ class AcpSession:
             self.new_session()
 
     def new_session(self) -> None:
-        """`session/new` заново (после входа). Ставит session_id и modes."""
+        """`session/new` заново (после входа). Ставит session_id, modes и config_options."""
         conn = self._require()
         try:
             result = conn.request("session/new", {"cwd": self.cwd, "mcpServers": self.mcp_servers},
@@ -619,6 +668,28 @@ class AcpSession:
         self.session_id = result.get("sessionId") if isinstance(result.get("sessionId"), str) else None
         modes = result.get("modes")
         self.modes = modes if isinstance(modes, dict) else {}
+        self._store_config_options(result.get("configOptions"), result.get("models"))
+
+    def _store_config_options(self, options: Any, models: Any = None) -> None:
+        """Запомнить configOptions; если их нет, а есть старый models, сделать синтетическую опцию."""
+        clean = [option for option in options if isinstance(option, dict)] if isinstance(options, list) else []
+        if clean:
+            self._legacy_models = None
+            self.config_options = clean
+            return
+        if isinstance(models, dict):
+            self._legacy_models = models
+            self.config_options = [_legacy_model_option(models)]
+            return
+        self._legacy_models = None
+        self.config_options = []
+
+    def model_option(self) -> dict | None:
+        """Настройка выбора модели (`category == "model"`) или None."""
+        for option in self.config_options:
+            if option.get("category") == "model":
+                return option
+        return None
 
     def authenticate(self, method_id: str) -> None:
         """`authenticate` {methodId} для способа входа, который выполняет сам агент."""
@@ -725,6 +796,35 @@ class AcpSession:
         if self.modes:
             self.modes["currentModeId"] = mode_id
 
+    def set_config_option(self, config_id: str, value: str) -> list[dict]:
+        """`session/set_config_option` {sessionId, configId, value}; запомнить полный configOptions из ответа.
+
+        Для старого режима `models` (синтетическая настройка id "model") шлёт `session/set_model`
+        {sessionId, modelId}; ответ со старыми `models` тоже запоминается. Возвращает текущий config_options.
+        """
+        conn = self._require()
+        if not self.session_id:
+            raise AcpError("Сессия агента не создана", kind="protocol")
+        if self._legacy_models is not None:
+            if config_id != "model":
+                raise AcpError(f"Агент не поддерживает настройку {config_id}", kind="protocol")
+            result = conn.request("session/set_model",
+                                  {"sessionId": self.session_id, "modelId": value},
+                                  timeout=self._timeout)
+            models = result.get("models") if isinstance(result, dict) else None
+            if not isinstance(models, dict):
+                models = dict(self._legacy_models)
+                models["currentModelId"] = value
+            self._legacy_models = models
+            self.config_options = [_legacy_model_option(models)]
+            return list(self.config_options)
+        result = conn.request("session/set_config_option",
+                              {"sessionId": self.session_id, "configId": config_id, "value": value},
+                              timeout=self._timeout)
+        if isinstance(result, dict) and "configOptions" in result:
+            self._store_config_options(result.get("configOptions"))
+        return list(self.config_options)
+
     @property
     def alive(self) -> bool:
         return self._conn is not None and self._conn.alive
@@ -812,6 +912,10 @@ class AcpSession:
                 if self.modes:
                     self.modes["currentModeId"] = mode_id
                 self._emit({"type": "mode", "id": mode_id})
+        elif kind == "config_option_update":
+            options = update.get("configOptions")
+            if isinstance(options, list):
+                self._store_config_options(options)
 
     def _tool_call(self, update: dict) -> None:
         tool_id = str(update.get("toolCallId") or "")
@@ -939,6 +1043,6 @@ class AcpSession:
 
 __all__ = [
     "AGENTS", "AUTH_REQUIRED", "AcpError", "AcpSession", "AgentSpec", "AskPermission", "CLIENT_INFO",
-    "Connection", "PROTOCOL_VERSION", "ToolInfo", "agent_spec", "history_preamble", "mkga_mcp_server",
-    "resolve_command",
+    "Connection", "PROTOCOL_VERSION", "ToolInfo", "agent_spec", "flatten_config_options",
+    "history_preamble", "mkga_mcp_server", "resolve_command",
 ]
