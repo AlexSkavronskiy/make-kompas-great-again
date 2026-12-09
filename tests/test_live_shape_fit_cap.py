@@ -12,7 +12,7 @@ from tests.test_shape_fit_cap import make_catalog
 LIVE = os.environ.get("MKGA_LIVE_KOMPAS") == "1"
 MOD_DIR = Path(__file__).resolve().parent.parent / "mods" / "components"
 
-LIVE_CASES = (("pisco-ppf-cap", "4"), ("pisco-ppf-cap", "16"))
+LIVE_CASES = (("pisco-ppf-cap", "4"), ("pisco-ppf-cap", "16"), ("festo-qsc-cap", "12"))
 
 
 @unittest.skipUnless(LIVE, "живая проверка: задайте MKGA_LIVE_KOMPAS=1 и запустите КОМПАС")
