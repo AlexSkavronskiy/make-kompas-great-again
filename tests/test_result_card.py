@@ -71,7 +71,7 @@ class FindCreatedTests(unittest.TestCase):
 class FindPathsTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self.tmp = Path(self._tmp.name)
+        self.tmp = Path(self._tmp.name).resolve()   # CI Windows: TEMP в форме 8.3 (RUNNER~1)
         self.part = self.tmp / "Деталь 1.m3d"
         self.part.write_bytes(b"part")
         self.assembly = self.tmp / "Сборка.A3D"

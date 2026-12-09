@@ -217,7 +217,7 @@ class Win32StructuresTest(unittest.TestCase):
     def test_sizes_match_abi(self):
         bits = ctypes.sizeof(ctypes.c_void_p) * 8
         expected_nid = 976 if bits == 64 else 956
-        expected_flash = 28 if bits == 64 else 20
+        expected_flash = 32 if bits == 64 else 20   # 4 + 8 (HWND) + 4 + 4 + 4, выравнивание по 8
         expected_msg = 48 if bits == 64 else 28
         self.assertEqual(ctypes.sizeof(notify.NOTIFYICONDATAW), expected_nid)
         self.assertEqual(ctypes.sizeof(notify.FLASHWINFO), expected_flash)

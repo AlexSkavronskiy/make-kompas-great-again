@@ -75,6 +75,8 @@ class InstanceServerTests(unittest.TestCase):
         env["LOCALAPPDATA"] = str(self.home / "local")
         with mock.patch.dict(os.environ, env, clear=True):
             self.assertEqual(si.app_data_dir().parts[-1], "MKGA")
+        if os.name == "nt":
+            return                      # на Windows XDG_DATA_HOME не используется
         env.pop("LOCALAPPDATA", None)
         env["XDG_DATA_HOME"] = str(self.home / "xdg")
         with mock.patch.dict(os.environ, env, clear=True):

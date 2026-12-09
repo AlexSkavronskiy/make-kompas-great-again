@@ -215,7 +215,10 @@ class TabStrip(ttk.Frame):
             ("<Control-t>", new),
             ("<Control-T>", new),
         ):
-            toplevel.bind(sequence, handler, add="+")
+            try:
+                toplevel.bind(sequence, handler, add="+")
+            except tk.TclError:
+                pass    # ISO_Left_Tab есть только в X11 (Linux), в Windows Tk такого имени клавиши не знает
 
     def drop_target_at(self, x_root: int, y_root: int) -> bool:
         """True, если точка экрана находится над полосой: сюда можно вернуть перетаскиваемую вкладку."""
