@@ -90,6 +90,7 @@ class HomePage(ttk.Frame):
         self.columns = 0
 
         t = self.theme
+        self.configure(padding=(t.pad, t.pad, t.pad, t.pad_small))
         self.columnconfigure(0, weight=1)
         self.rowconfigure(2, weight=1)
 

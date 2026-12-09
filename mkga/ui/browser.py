@@ -627,7 +627,8 @@ class BrowserWindow(HubPagesMixin, WindowBase):
         self.strip.grid(row=0, column=0, sticky="ew")
         self.content = ttk.Frame(self.page)
         self.content.grid(row=1, column=0, sticky="nsew")
-        self.build_footer(self.page).grid(row=2, column=0, sticky="ew")
+        self.footer = self.build_footer(self.page)
+        self.footer.grid(row=2, column=0, sticky="ew")
         self.strip.bind_shortcuts(self.root)
 
     def _pump(self) -> None:
@@ -845,6 +846,22 @@ class BrowserWindow(HubPagesMixin, WindowBase):
                 frame.pack(fill="both", expand=True)
             else:
                 frame.pack_forget()
+        self._shown_tab = tab_id
+        self._update_footer()
+
+    def _update_footer(self) -> None:
+        """У мода во вкладке своя строка состояния: нижняя строка хаба там была бы второй «Готово»."""
+        footer = getattr(self, "footer", None)
+        if footer is None:
+            return
+        if getattr(self, "_shown_tab", None) in self._mounted_mods():
+            footer.grid_remove()
+        else:
+            footer.grid()
+
+    def _mounted_mods(self) -> set:
+        """Вкладки, в которых построен мод (а не страница ошибки)."""
+        return set(getattr(self, "_tab_mods", {}) or {})
     def _on_strip_select(self, key) -> None:
         tab = self.model_tab(str(key))
         if tab is None:
@@ -1078,6 +1095,7 @@ class BrowserWindow(HubPagesMixin, WindowBase):
             return False
         mod = self._normalize_tab_mod(result)
         self._tab_mods[tab.id] = mod
+        self._update_footer()
         widget = getattr(mod, "widget", None)
         self._place_widget(frame, widget)
         state = restore_state if restore_state is not None else tab.state
