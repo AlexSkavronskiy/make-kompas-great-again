@@ -1103,7 +1103,7 @@ class FakeApp7:
     def _iface_(self, iface: str, kind: str, member: str, args: tuple):
         if (iface, member) == ("IPropertyMng", "GetProperties"):
             return tuple(type("FakeProperty", (), {"Id": float(pid), "Name": name})()
-                         for pid, name in ((5, "Наименование"), (14, "Тип объекта"), (1000, "Примечание")))
+                         for pid, name in ((5, "Наименование"), (14, "Тип объекта"), (7, "Примечание")))
         raise NotImplementedError(f"фейк: {iface}.{member}")
 
     def ApplicationName(self, full_name: bool = True) -> str:

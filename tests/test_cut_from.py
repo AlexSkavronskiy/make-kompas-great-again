@@ -202,7 +202,7 @@ class CutFromBuilderTests(unittest.TestCase):
         self.assertFalse(thread.AutoLenght)
         self.assertEqual(thread.Lenght, 24)
         self.assertEqual((result.cut_from, result.note), ("M8 x 45", "Из M8 x 45, укоротить до 41"))
-        self.assertEqual(seen["props"].get(1000), "Из M8 x 45, укоротить до 41")   # «Примечание» в фейке № 1000
+        self.assertEqual(seen["props"].get(7), "Из M8 x 45, укоротить до 41")   # «Примечание» № 7, как на живом v25
         self.assertAlmostEqual(result.expected_mm3,
                                self.catalog.standards["din-912"].volume("M8", 41), places=6)
 
@@ -332,7 +332,7 @@ class BomCutFromTests(unittest.TestCase):
 @unittest.skipUnless(os.environ.get("MKGA_LIVE_KOMPAS") == "1",
                      "живая проверка: задайте MKGA_LIVE_KOMPAS=1 и запустите КОМПАС")
 class LiveCutFromTests(unittest.TestCase):
-    """Живая проверка C08: деталь строится, имя и объём читаются; свойство «Примечание» добавит COM-часть."""
+    """Живая проверка C08: деталь строится, имя, объём и свойство «Примечание» читаются из файла."""
 
     @classmethod
     def setUpClass(cls):
@@ -370,6 +370,23 @@ class LiveCutFromTests(unittest.TestCase):
         self.assertAlmostEqual(result.volume_mm3, result.expected_mm3, delta=result.expected_mm3 * 1e-6)
         summary = inspect3d.summarize(self.k, result.path)
         self.assertEqual(summary["props"]["title"], result.title)
+        self.assertEqual(self.read_note(result.path), "Из M8 x 45, укоротить до 41")
+
+    def read_note(self, path):
+        """«Примечание» сохранённого файла (открыть скрытым, прочитать по имени свойства, закрыть)."""
+        import pythoncom
+        from win32com.client import VARIANT
+        from mkga.core import com_iface
+        doc = self.k.app7.Documents.Open(str(path), False, False)
+        try:
+            props = com_iface.get(self.k.app7, "IPropertyMng", "GetProperties", doc)
+            prop = next(p for p in props if str(p.Name).strip().lower() == "примечание")
+            value = VARIANT(pythoncom.VT_BYREF | pythoncom.VT_VARIANT, None)
+            from_source = VARIANT(pythoncom.VT_BYREF | pythoncom.VT_BOOL, False)
+            com_iface.call(doc, "IPropertyKeeper", "GetPropertyValue", prop, value, True, from_source)
+            return value.value
+        finally:
+            doc.Close(0)
 
 
 if __name__ == "__main__":
