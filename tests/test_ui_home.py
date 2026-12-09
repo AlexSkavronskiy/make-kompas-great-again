@@ -39,7 +39,8 @@ class HomePageTests(unittest.TestCase):
 
     def tearDown(self):
         self.root.destroy()
-        del self.page
+        for name in ("page", "theme", "root", "tiles"):   # отпустить объекты Tk в главном потоке
+            self.__dict__.pop(name, None)
         gc.collect()
 
     def update(self):

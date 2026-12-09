@@ -34,7 +34,10 @@ class TabStripTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.root.destroy()
-        del self.strip
+        # картинки темы и виджеты держит сам тест: отпустить их здесь, иначе сборщик мусора удалит их
+        # позже в чужом потоке (Tcl_AsyncDelete роняет процесс)
+        for name in ("strip", "theme", "root", "events"):
+            self.__dict__.pop(name, None)
         gc.collect()  # объекты Tk удаляются в главном потоке
 
     # --- помощники -------------------------------------------------------------------

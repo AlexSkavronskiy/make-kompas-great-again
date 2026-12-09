@@ -349,6 +349,8 @@ class ResultUiTests(unittest.TestCase):
         from mkga.ui.theme import LIGHT, apply_theme
         from mkga_agent.result_ui import ResultCard
 
+        import gc
+        self.addCleanup(gc.collect)          # последним: картинки Tk удаляются в главном потоке, не в чужом
         root = tk.Tk()
         self.addCleanup(root.destroy)
         theme = apply_theme(root, LIGHT)
