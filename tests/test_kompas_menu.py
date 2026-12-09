@@ -93,6 +93,46 @@ class TextEditing(unittest.TestCase):
             self.assertEqual(os.path.normpath(p).lower(), os.path.normpath(exe).lower(), p)   # но файл один и тот же
         self.assertEqual(paths[1], os.path.join(folder, os.pardir, "MKGA", "MKGA.exe"))
 
+    def test_menu_from_a_menu_launched_exe_does_not_grow(self):
+        # Регресс 09.12.2026: MKGA.exe, запущенный пунктом мода (`MKGA\\..\\MKGA\\MKGA.exe`), брал этот путь за основу,
+        # и при каждом обновлении меню к пути добавлялся ещё один заход `..\\MKGA`.
+        import os
+        import tempfile
+        folder = os.path.join(tempfile.gettempdir(), "Soft", "MKGA")
+        exe = os.path.join(folder, "MKGA.exe")
+        mods = [("a", "A"), ("b", "B"), ("c", "C")]
+        first = km.default_entries(exe, mods)
+        for entry in first:                                     # меню обновили из любого уже записанного пункта
+            again = km.default_entries(entry.path, mods)
+            self.assertEqual([x.path for x in again], [x.path for x in first])
+        self.assertEqual(first[3].path, os.path.join(folder, *[os.pardir, "MKGA"] * 3, "MKGA.exe"))
+        self.assertEqual(km.distinct_path(first[2].path, 1), first[1].path)
+
+    def test_find_exe_drops_dot_dot_of_menu_launch(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve() / "MKGA"
+            folder.mkdir()
+            (folder / "MKGA.exe").write_bytes(b"")
+            launched = os.path.join(str(folder), os.pardir, "MKGA", os.pardir, "MKGA", "MKGA.exe")
+            with mock.patch("sys.frozen", True, create=True), mock.patch("sys.executable", launched):
+                self.assertEqual(km.find_exe(), folder / "MKGA.exe")
+            self.assertEqual(km.find_exe(launched), folder / "MKGA.exe")
+
+    def test_frozen_executable_is_normalized_at_start(self):
+        import sys
+        from unittest import mock
+        from mkga import __main__ as cli
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve() / "MKGA"
+            launched = os.path.join(str(folder), os.pardir, "MKGA", "mkga-cli.exe")
+            with mock.patch("sys.frozen", True, create=True), mock.patch("sys.executable", launched):
+                cli.normalize_executable()
+                self.assertEqual(sys.executable, str(folder / "mkga-cli.exe"))
+            with mock.patch("sys.executable", launched):          # из исходников python не трогаем
+                cli.normalize_executable()
+                self.assertEqual(sys.executable, launched)
+
     def test_relative_paths_become_absolute(self):
         # Регресс 30.11.2026: `--exe build/dist/MKGA/MKGA.exe` записался в конфиг относительным путём, КОМПАС его не нашёл.
         import os
