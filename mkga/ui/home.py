@@ -94,7 +94,7 @@ class HomePage(ttk.Frame):
         self.columnconfigure(0, weight=1)
         self.rowconfigure(2, weight=1)
 
-        head = ttk.Frame(self)
+        head = self.head = ttk.Frame(self)      # хаб добавляет сюда плашку КОМПАС (колонки 3 и 4)
         head.grid(row=0, column=0, sticky="ew", pady=(0, t.pad_small))
         head.columnconfigure(0, weight=1)
         ttk.Label(head, text="Главная", style="Title.TLabel").grid(row=0, column=0, sticky="w")

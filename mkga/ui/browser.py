@@ -949,6 +949,11 @@ class BrowserWindow(HubPagesMixin, WindowBase):
             mods_dir=self.mods_dir,
         )
         page.pack(fill="both", expand=True)
+        # КОМПАС проверяется только здесь, на главной (во вкладках модов плашки нет)
+        pill, check = self.build_kompas_pill(page.head)
+        pill.grid(row=0, column=3, sticky="e", padx=(self.theme.pad, self.theme.pad_small))
+        if check is not None:
+            check.grid(row=0, column=4, sticky="e")
         self._home_pages[tab.id] = page
         self._refresh_home(page)
 

@@ -165,7 +165,13 @@ class WindowBase:
         return f"{glyph}  {text}" if glyph else text
 
     def build_kompas_pill(self, parent: tk.Misc, *, with_button: bool = True) -> tuple[ttk.Label, ttk.Button | None]:
-        """Плашка статуса КОМПАСа и кнопка «Проверить»."""
+        """Плашка статуса КОМПАСа и кнопка «Проверить».
+
+        Во вкладке хаба плашки нет (решение владельца 09.12.2026: КОМПАС проверяется только на главной странице хаба):
+        виджеты создаются в рамке, которую никто не показывает, поэтому код мода, раскладывающий их, менять не нужно.
+        """
+        if self.embedded:
+            parent = ttk.Frame(parent)          # никогда не размещается: плашка и кнопка не видны
         self._kompas_var = tk.StringVar(value="КОМПАС не проверялся")
         self._kompas_label = ttk.Label(parent, textvariable=self._kompas_var, style=_PILL["muted"])
         button = None

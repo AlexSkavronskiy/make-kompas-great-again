@@ -95,6 +95,7 @@ class TabStrip(ttk.Frame):
         self._photos: dict[tuple, tk.PhotoImage] = {}
         self._photo_used: set[tuple] = set()
         self._shortcut_toplevels: set[int] = set()
+        self.shortcuts: dict[str, Callable] = {}   # сочетание -> обработчик (для тестов и меню)
 
         self._canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0, relief="flat")
         self.canvas = self._canvas
@@ -215,6 +216,7 @@ class TabStrip(ttk.Frame):
             ("<Control-t>", new),
             ("<Control-T>", new),
         ):
+            self.shortcuts[sequence] = handler
             try:
                 toplevel.bind(sequence, handler, add="+")
             except tk.TclError:
