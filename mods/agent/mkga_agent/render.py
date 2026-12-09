@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 import math
 import re
@@ -254,6 +255,7 @@ class TranscriptRenderer:
         self._content = theme.px(self.MAX_CONTENT)
         self._base = 0
         self._images: list = []
+        self._image_viewers: list = []       # окна просмотра: держим ссылки, пока их не закрыли
         self._tool: dict[str, dict] = {}
         self._tag_calls: dict[str, str] = {}
         self._counter = 0
@@ -460,6 +462,8 @@ class TranscriptRenderer:
         with _Writable(self.text):
             self.text.delete("1.0", "end")
         self._images.clear()
+        self._image_viewers = [viewer for viewer in self._image_viewers
+                               if self._alive(viewer)]
         self._tool.clear()
         self._tag_calls.clear()
         self._stream_mark = None
@@ -528,6 +532,17 @@ class TranscriptRenderer:
         ranges = self.text.tag_ranges("welcome")
         if ranges:
             self.text.delete(ranges[0], ranges[-1])
+
+    def add_images(self, images) -> None:
+        """Добавить картинки в конец переписки: список `{"mime", "data", "name"}` из `extract_images`.
+
+        Размер ограничен так же, как у картинок в ответах; щелчок открывает картинку в окне мода.
+        """
+        at = self._at_bottom()
+        with _Writable(self.text):
+            for image in images or []:
+                self._insert_image(image)
+        self._follow(at)
 
     def add_user(self, text: str, images=None, attachments=None) -> None:
         """Сообщение пользователя: подпись «Вы» и мягкий «пузырь»; вложения строкой «Вложение: …» и картинкой PNG."""
@@ -669,17 +684,8 @@ class TranscriptRenderer:
             self.text.tag_configure(details_tag, elide=True)
             pos = self.text.index(f"{mark} lineend + 1 char")
             self.text.insert(pos, details + "\n", ("details", details_tag))
-            after = self.text.index(f"{pos} + {len(details) + 1} chars")
-
-            for block in images:
-                photo = self._photo(block)
-                if photo is None:
-                    continue
-                self.text.image_create(after, image=photo, padx=self.theme.px(4),
-                                       pady=self.theme.px(4))
-                after = self.text.index(f"{after} + 1 char")
-                self.text.insert(after, "\n")
-                after = self.text.index(f"{after} + 1 char")
+        if images:
+            self.add_images(images)
         self._follow(at)
 
     def render_conversation(self, messages) -> None:
@@ -847,24 +853,89 @@ class TranscriptRenderer:
             data = loader(str(block.get("file") or ""))
         except Exception:  # noqa: BLE001 - копию могли удалить: остаётся подпись
             return
-        self._insert_image({"data": base64.b64encode(data).decode("ascii")})
+        self._insert_image({"mime": block.get("mime") or "image/png", "data": data,
+                            "name": block.get("name") or "вложение"})
 
     def _insert_image(self, block) -> None:
+        """Картинка в переписке; щелчок по ней открывает `image_view.ImageViewer`."""
+        if not isinstance(block, dict) or not self._image_data(block):
+            return
+        self._ensure_newline()
+        start = self.text.index(self._end())
         photo = self._photo(block)
         if photo is None:
+            # JPEG и редкие форматы без Pillow: остаётся подпись, по ней открывается просмотр.
+            name = str(block.get("name") or "картинка")
+            mime = str(block.get("mime") or block.get("mimeType") or "")
+            label = f"Картинка: {name}" + (f" ({mime})" if mime else "")
+            tag = self._image_link(block)
+            self.text.insert(self._end(), label, ("hint", tag))
+            self.text.insert(self._end(), "\n")
+            try:
+                self.text.tag_add(tag, start, f"{start} + {len(label)} chars")
+            except tk.TclError:
+                pass
             return
         self.text.image_create(self._end(), image=photo, padx=self.theme.px(4),
                                pady=self.theme.px(4))
         self.text.insert(self._end(), "\n")
+        tag = self._image_link(block)
+        try:
+            self.text.tag_add(tag, start, f"{start} + 1 char")
+        except tk.TclError:
+            pass
+
+    def _image_link(self, block) -> str:
+        """Тег картинки: открытие в окне мода, курсор-рука; внешний просмотрщик не запускается."""
+        self._counter += 1
+        tag = f"image_link_{self._counter}"
+        self.text.tag_configure(tag)
+        self.text.tag_bind(tag, "<Button-1>", lambda _e, b=block: self._open_image(b))
+        self.text.tag_bind(tag, "<Enter>", lambda _e: self.text.configure(cursor="hand2"))
+        self.text.tag_bind(tag, "<Leave>", lambda _e: self.text.configure(cursor=""))
+        return tag
+
+    def _open_image(self, block) -> None:
+        try:
+            from .image_view import show_image
+
+            viewer = show_image(self.text, block, self.theme)
+        except Exception:  # noqa: BLE001 - битая картинка не должна ронять переписку
+            return
+        self._image_viewers = [item for item in self._image_viewers if self._alive(item)]
+        self._image_viewers.append(viewer)
+
+    @staticmethod
+    def _alive(widget) -> bool:
+        try:
+            return bool(widget.winfo_exists())
+        except tk.TclError:
+            return False
+
+    @staticmethod
+    def _image_data(block) -> bytes:
+        """`data` картинки: байты (`extract_images`) или base64 (внутренние сообщения и data: URL)."""
+        data = block.get("data")
+        if isinstance(data, (bytes, bytearray, memoryview)):
+            return bytes(data)
+        if not isinstance(data, str) or not data:
+            return b""
+        if data.startswith("data:"):
+            _prefix, sep, data = data.partition(",")
+            if not sep:
+                return b""
+        try:
+            return base64.b64decode("".join(data.split()), validate=True)
+        except (binascii.Error, ValueError):
+            return b""
 
     def _photo(self, block):
-        data = str(block.get("data") or "")
+        data = self._image_data(block)
         if not data:
             return None
-        if data.startswith("data:"):
-            _prefix, _, data = data.partition(",")
         try:
-            photo = tk.PhotoImage(master=self.text, data=data)
+            photo = tk.PhotoImage(master=self.text,
+                                  data=base64.b64encode(data).decode("ascii"))
         except tk.TclError:
             return None
         max_w = self.theme.px(self.MAX_IMAGE_W)
