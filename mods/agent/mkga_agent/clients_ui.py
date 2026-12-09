@@ -1,11 +1,12 @@
-"""Окно «MKGA в окне вашего приложения»: подключить MKGA к Claude Desktop, Claude Code, Codex и поставить их окно
-рядом с КОМПАС.
+"""Окно «MKGA в окне вашего приложения»: подключить MKGA к Claude Desktop, Claude Code, Codex, Antigravity
+и поставить окно некоторых из них рядом с КОМПАС.
 
 Приложение запускает MCP-сервер MKGA и получает его инструменты, человек пишет в чате приложения. Путь «ИИ прямо в
-окне MKGA» (Claude Code или Codex через ACP) находится в окне «Подключить ИИ» (`connect_ui.py`), сюда ведёт его ссылка
-«Подключить к их окну…». Окно объясняет работу тремя шагами, даёт примеры запросов (щелчок копирует) и по каждому
-приложению показывает, что делать дальше. Кнопки «Подключить» / «Отключить» пишут настройку в файл приложения через
-сессию отката (`mkga.mcp.client_install`), «… рядом с КОМПАС» делит экран (`mkga.ui.dock`). Всё в главном потоке.
+окне MKGA» (Claude Code, Codex или Antigravity через ACP) находится в окне «Подключить ИИ» (`connect_ui.py`), сюда
+ведёт его ссылка «Подключить к их окну…». Окно объясняет работу тремя шагами, даёт примеры запросов (щелчок
+копирует) и по каждому приложению показывает, что делать дальше. Кнопки «Подключить» / «Отключить» пишут
+настройку в файл приложения через сессию отката (`mkga.mcp.client_install`), «… рядом с КОМПАС» делит экран
+(`mkga.ui.dock`). Всё в главном потоке.
 """
 
 from __future__ import annotations
@@ -23,13 +24,14 @@ from mkga.ui.theme import geometry_over
 
 __all__ = ["ClientsDialog", "EXAMPLES", "STEPS"]
 
-SUBTITLE = ("Для тех, кто работает в окне Claude Desktop, VS Code или Codex: MKGA добавляется туда как набор "
-            "инструментов, и вы пишете в их чате. Чтобы ИИ работал прямо в окне MKGA, закройте это окно и выберите "
-            "«Подключить ИИ» → «У меня подписка Claude» или «ChatGPT».")
+SUBTITLE = ("Для тех, кто работает в окне Claude Desktop, VS Code, Codex или Antigravity: MKGA добавляется туда как "
+            "набор инструментов, и вы пишете в их чате. Чтобы ИИ работал прямо в окне MKGA, закройте это окно и "
+            "выберите «Подключить ИИ» → «У меня подписка Claude», «ChatGPT» или «У меня аккаунт Google».")
 
 STEPS = (
     ("Подключите приложение", "Кнопка «Подключить» справа. Один раз, потом подключение остаётся."),
-    ("Откройте новый чат в нём", "Claude Desktop перезапустите. В Claude Code и Codex достаточно нового чата."),
+    ("Откройте новый чат в нём", "Claude Desktop перезапустите. В Claude Code и Codex достаточно нового чата, "
+                                  "в Antigravity нажмите Refresh в Manage MCP Servers."),
     ("Пишите, что нужно", "Обычными словами. КОМПАС должен быть запущен. Перед записью файла MKGA покажет "
                           "своё окно, файл создаётся только после «Разрешить»."),
 )
@@ -51,6 +53,7 @@ ABOUT = {
     "claude-desktop": "Чат Claude по подписке Pro или Max.",
     "claude-code": "Claude для работы с файлами: вкладка Code в Claude Desktop, VS Code или терминал.",
     "codex": "Агент OpenAI по подписке ChatGPT: терминал или расширение VS Code.",
+    "antigravity": "Antigravity от Google: агент Gemini в CLI или IDE по аккаунту Google.",
 }
 NEXT = {
     "claude-desktop": "Готово. Закройте Claude Desktop полностью (и значок в трее), откройте снова, начните новый чат и "
@@ -58,6 +61,7 @@ NEXT = {
     "claude-code": "Готово. Откройте новый чат Claude Code (вкладка Code в Claude Desktop, VS Code или терминал) и "
                    "пишите, что нужно.",
     "codex": "Готово. Начните новый сеанс Codex и пишите, что нужно.",
+    "antigravity": "Готово. Перезапустите Antigravity или нажмите Refresh в Manage MCP Servers.",
 }
 
 READ_ONLY_HELP = (
@@ -83,7 +87,7 @@ class ClientsDialog(tk.Toplevel):
         t = self.theme
         owner = parent if parent is not None else window.root
         super().__init__(owner)
-        self.title("MKGA в окне Claude Desktop, VS Code, Codex")
+        self.title("MKGA в окне Claude Desktop, VS Code, Codex, Antigravity")
         self.transient(owner)
         self.configure(background=t.palette.bg)
         height = min(t.px(700), max(t.px(560), self.winfo_screenheight() - t.px(80)))

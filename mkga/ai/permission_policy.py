@@ -40,8 +40,11 @@ WRITING_TOOL_NAMES = WRITING_TOOLS
 
 #: Порядок выбора режима ACP. `default` безопаснее: наши allow-правила убирают вопросы чтения и инструментов
 #: MKGA, а остальные действия агент спрашивает. `acceptEdits` и `plan` это запасные варианты, если `default`
-#: агент не предлагает. `bypassPermissions` не выбирается никогда: он отключает вопросы целиком.
+#: агент не предлагает. Режимы с «yolo» или «bypass» в id не выбираются никогда: они отключают вопросы.
 MODE_PREFERENCE = ("default", "acceptEdits", "plan")
+
+#: Части id режима, которые означают «не спрашивать разрешения» (без учёта регистра).
+NEVER_MODE_MARKERS = ("yolo", "bypass")
 
 
 def all_tool_names() -> frozenset[str]:
@@ -224,10 +227,12 @@ def _mode_ids(available_modes: Any) -> list[str]:
 def pick_default_mode(available_modes: Any) -> str | None:
     """Выбрать безопасный режим ACP, в котором чтение не спрашивается. None, если подходящего нет.
 
-    Предпочтение: `default` с нашими правилами (вопросы записи остаются), затем `acceptEdits`, затем `plan`.
-    `bypassPermissions` и неизвестные режимы не выбираются никогда.
+    Предпочтение: `default` с правилами (вопросы записи остаются), затем `acceptEdits`, затем `plan`.
+    Режимы, id которых содержит `yolo` или `bypass` (без учёта регистра), не выбираются никогда, даже если
+    агент назвал их `default`-подобно; неизвестные режимы тоже пропускаются.
     """
-    ids = _mode_ids(available_modes)
+    ids = [mode_id for mode_id in _mode_ids(available_modes)
+           if not any(marker in mode_id.lower() for marker in NEVER_MODE_MARKERS)]
     by_lower = {mode_id.lower(): mode_id for mode_id in ids}
     for wanted in MODE_PREFERENCE:
         found = by_lower.get(wanted.lower())
@@ -237,8 +242,8 @@ def pick_default_mode(available_modes: Any) -> str | None:
 
 
 __all__ = [
-    "MKGA_READ_GROUP", "MODE_PREFERENCE", "READ_ONLY_TOOLS", "READ_ONLY_TOOL_NAMES", "WRITING_TOOLS",
-    "WRITING_TOOL_NAMES", "all_tool_names", "auto_decision", "default_rules", "group_key",
+    "MKGA_READ_GROUP", "MODE_PREFERENCE", "NEVER_MODE_MARKERS", "READ_ONLY_TOOLS", "READ_ONLY_TOOL_NAMES",
+    "WRITING_TOOLS", "WRITING_TOOL_NAMES", "all_tool_names", "auto_decision", "default_rules", "group_key",
     "is_mkga_read_tool", "mkga_data_dir", "mkga_tool_name", "pick_default_mode", "read_only_tool_names",
     "read_only_tools", "read_rule", "tool_rule", "tool_rules", "writing_tool_names",
 ]

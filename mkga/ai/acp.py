@@ -1,10 +1,11 @@
-"""Клиент ACP (Agent Client Protocol): Claude Code, Codex и другие агенты прямо в окне мода «ИИ-агент».
+"""Клиент ACP (Agent Client Protocol): Claude Code, Codex, Antigravity и другие агенты в окне «ИИ-агент».
 
 Как в SolidCraft и Zed: MKGA не продаёт и не перепродаёт подписку и не видит её токенов. Агент — это программа
-пользователя (адаптер ACP к его Claude Code или Codex), вход выполняется в самом агенте (его вход по подписке или его
-ключ). MKGA запускает адаптер дочерним процессом и говорит с ним по ACP: JSON-RPC 2.0, одно сообщение на строку,
-stdin/stdout. Инструменты MKGA агент получает как обычный MCP-сервер (`mcp_servers` в `session/new`), значит
-запись файлов идёт тем же путём, что у внешнего клиента: окно подтверждения, сессия отката.
+пользователя (адаптер ACP к его Claude Code или Codex, нативный Antigravity CLI), вход выполняется в самом агенте
+(его вход по подписке или его ключ). MKGA запускает агента дочерним процессом и говорит с ним по ACP: JSON-RPC 2.0,
+одно сообщение на строку, stdin/stdout. Инструменты MKGA агент получает как обычный MCP-сервер
+(`mcp_servers` в `session/new`), значит запись файлов идёт тем же путём, что у внешнего клиента: окно подтверждения,
+сессия отката.
 
 Спецификация: https://agentclientprotocol.com (версия протокола 1). Клиент объявляет fs и terminal как
 неподдерживаемые: файлы и команды агент выполняет сам, но каждое действие спрашивает через
@@ -18,6 +19,7 @@ from __future__ import annotations
 import base64
 import collections
 import json
+import ntpath
 import os
 import shutil
 import subprocess
@@ -53,15 +55,23 @@ class AcpError(Exception):
 
 @dataclass(frozen=True)
 class AgentSpec:
-    """Известный агент ACP."""
+    """Известный агент ACP.
+
+    `package` пустой означает нативный исполняемый файл (например, `agy`), а не npm-адаптер: npm и Node.js
+    для него не нужны. `args` добавляются после исполняемого файла (у Antigravity это `acp`).
+    `default_paths` это запасные пути на Windows (`%LOCALAPPDATA%\\agy\\bin\\agy.exe`), переменные
+    окружения раскрываются, несуществующий файл пропускается.
+    """
 
     id: str              # "claude-code"
     title: str           # "Claude Code"
-    package: str         # пакет npm адаптера
-    bin: str             # имя исполняемого файла адаптера (из `bin` пакета)
-    install: str         # команда установки, которую человек выполняет сам (окно даёт «Копировать»)
-    account: str         # чем входить: подписка или ключ, для подсказки
-    login: str           # что сделать для входа, если агент сам не предлагает способов входа
+    package: str = ""    # пакет npm адаптера; "" для нативного исполняемого файла
+    bin: str = ""        # имя исполняемого файла адаптера (из `bin` пакета) или нативной программы
+    install: str = ""    # команда установки, которую человек выполняет сам (окно даёт «Копировать»)
+    account: str = ""    # чем входить: подписка или ключ, для подсказки
+    login: str = ""      # что сделать для входа, если агент сам не предлагает способов входа
+    args: tuple[str, ...] = ()            # аргументы после исполняемого файла
+    default_paths: tuple[str, ...] = ()   # запасные пути Windows, переменные окружения раскрываются
 
 
 AGENTS: tuple[AgentSpec, ...] = (
@@ -78,6 +88,14 @@ AGENTS: tuple[AgentSpec, ...] = (
         install="npm install -g @agentclientprotocol/codex-acp",
         account="подписка ChatGPT или ключ OpenAI",
         login="Войдите в Codex: в терминале выполните codex login.",
+    ),
+    AgentSpec(
+        id="antigravity", title="Antigravity",
+        package="", bin="agy", args=("acp",),
+        default_paths=("%LOCALAPPDATA%\\agy\\bin\\agy.exe",),
+        install='powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://antigravity.google/cli/install.ps1 | iex"',
+        account="аккаунт Google (бесплатно или Google AI Pro/Ultra)",
+        login="Войдите в Antigravity: в терминале выполните agy, откроется вход Google в браузере.",
     ),
 )
 
@@ -137,23 +155,31 @@ def _legacy_model_option(models: dict) -> dict:
 
 
 def resolve_command(spec: AgentSpec, *, which: Callable[[str], str | None] = shutil.which) -> list[str] | None:
-    """Команда запуска установленного адаптера или None, если не установлен. Ничего не скачивает.
+    """Команда запуска установленного агента или None, если не установлен. Ничего не скачивает.
 
-    - `which(spec.bin)` нашёл `.exe` (или файл без расширения не из npm) -> `[путь]`.
+    Нативный агент (`package` пустой): `which(spec.bin)` -> `[путь, *spec.args]`; на Windows ещё проверяются
+    `spec.default_paths` (переменные окружения раскрываются, нужен существующий файл). npm-логика не применяется.
+
+    npm-адаптер:
+    - `which(spec.bin)` нашёл `.exe` (или файл без расширения не из npm) -> `[путь, *spec.args]`.
     - Нашёл обёртку npm (`.cmd`, `.ps1` или файл без расширения рядом с ними в папке npm): берём
       `<папка>/node_modules/<package>/package.json`, из его поля `bin` (строка или словарь, ключ `spec.bin`)
-      путь к .js и возвращаем `[which("node"), <полный путь к .js>]`. Обёртку .cmd НЕ запускаем: через cmd.exe
-      процесс нельзя надёжно завершить и кавычки ломаются. Нет node или .js -> None.
+      путь к .js и возвращаем `[which("node"), <полный путь к .js>, *spec.args]`. Обёртку .cmd НЕ запускаем:
+      через cmd.exe процесс нельзя надёжно завершить и кавычки ломаются. Нет node или .js -> None.
     - Ничего не нашёл -> None.
     """
     found = which(spec.bin)
-    if not found and which is shutil.which:
+    if not found and not spec.package:
+        found = _native_default(spec)
+    if not found and spec.package and which is shutil.which:
         found = _npm_default(spec)
     if not found:
         return None
+    if not spec.package:
+        return [found, *spec.args]
     path = Path(found)
     if path.suffix.lower() == ".exe":
-        return [found]
+        return [found, *spec.args]
     try:
         package_json = _npm_package_json(path, spec.package)
     except (OSError, ValueError, TypeError):
@@ -176,11 +202,27 @@ def resolve_command(spec: AgentSpec, *, which: Callable[[str], str | None] = shu
         node = which("node")
         if not js.is_file() or not node:
             return None
-        return [node, str(js)]
+        return [node, str(js), *spec.args]
     # Не npm-обёртка (обычный .exe или свой исполняемый файл) запускается как есть.
     if path.suffix.lower() in (".cmd", ".ps1", ".bat"):
         return None
-    return [found]
+    return [found, *spec.args]
+
+
+def _native_default(spec: AgentSpec) -> str | None:
+    """Запасной путь нативного агента на Windows (`%LOCALAPPDATA%\\agy\\bin\\agy.exe`).
+
+    Переменные окружения раскрываются (`os.path.expandvars`), учитывается только существующий файл.
+    """
+    if os.name != "nt":
+        return None
+    for item in spec.default_paths:
+        candidate = os.path.expandvars(item)
+        if "%" in candidate:  # ветка Windows: на других ОС os.path не раскрывает %VAR%
+            candidate = ntpath.expandvars(candidate)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
 
 
 def _npm_default(spec: AgentSpec) -> str | None:
@@ -620,7 +662,9 @@ class AcpSession:
                 command = resolve_command(self.spec)
                 if command is None:
                     raise AcpError(
-                        f"Адаптер {self.spec.title} не установлен. Установите его командой: {self.spec.install}",
+                        f"Адаптер {self.spec.title} не установлен. Установите его командой: {self.spec.install}"
+                        if self.spec.package else
+                        f"{self.spec.title} не установлен. Установите его командой: {self.spec.install}",
                         kind="missing")
                 self._command = list(command)
             self._conn = self._connection_factory(

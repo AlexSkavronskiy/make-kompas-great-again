@@ -390,7 +390,7 @@ class AgentWindowTests(unittest.TestCase):
         dialog = ConnectDialog(window, which=lambda name: None)
         try:
             window.root.update()
-            self.assertEqual(set(dialog.tiles), {"claude-code", "codex", "keys"})
+            self.assertEqual(set(dialog.tiles), {"claude-code", "codex", "antigravity", "keys"})
             dialog.tiles["claude-code"].command()
             window.root.update()
             # нет Node.js: первый шаг предлагает скачать, остальное недоступно

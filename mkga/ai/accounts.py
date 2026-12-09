@@ -77,6 +77,12 @@ ACCOUNTS: tuple[AgentAccount, ...] = (
         logout_hint="В терминале выполните: codex logout.",
         uninstall="npm uninstall -g @agentclientprotocol/codex-acp",
     ),
+    AgentAccount(
+        agent_id="antigravity", settings_file=None, logout_prompt=None,
+        logout_hint="выйдите из аккаунта Google в Antigravity (настройки) или удалите вход командой agy "
+                    "и /logout, если она есть",
+        uninstall="удалите папку %LOCALAPPDATA%\\agy (MKGA сам ничего не удаляет)",
+    ),
 )
 
 
