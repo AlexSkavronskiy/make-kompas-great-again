@@ -1,4 +1,4 @@
-"""Разрешения агентов ACP, выход из подписки и удаление подключений (A14, A15). Без интерфейса.
+"""Разрешения агентов ACP, выход из подписки и удаление подключений (A14, A15, A22). Без интерфейса.
 
 Разрешения (A14). Claude Code в окне MKGA спрашивает перед каждым действием («Manual»). Вариант «Разрешать всегда»
 адаптер `claude-agent-acp` возвращает агенту как правило с `destination: "localSettings"`, а Claude Code пишет его в
@@ -25,12 +25,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import acp
+from . import acp, permission_policy
 
 __all__ = [
-    "AgentAccount", "ACCOUNTS", "LogoutResult", "PermissionsError", "READ_ONLY_TOOLS", "SETTINGS_FILE",
-    "account", "allow_read_only", "has_read_only_preset", "logout", "permissions_path", "read_only_rules",
-    "remove_provider", "reset_permissions", "saved_rules",
+    "AgentAccount", "ACCOUNTS", "LogoutResult", "PermissionsError", "READ_ONLY_TOOLS",
+    "READ_ONLY_TOOL_NAMES", "SETTINGS_FILE", "WRITING_TOOL_NAMES", "account", "allow_read_only",
+    "has_read_only_preset", "logout", "permissions_path", "read_only_rules", "remove_provider",
+    "reset_permissions", "saved_rules",
 ]
 
 #: файл правил Claude Code в рабочей папке агента (`localSettings`)
@@ -39,12 +40,16 @@ SETTINGS_FILE = Path(".claude") / "settings.local.json"
 #: имя MCP-сервера MKGA у агента (`acp.mkga_mcp_server()`), правила Claude Code: `mcp__<сервер>__<инструмент>`
 MCP_SERVER = "mkga"
 
-#: инструменты MKGA, которые только читают (КОМПАС, каталог, сохранённые детали, история версий). Сюда НЕ входят
-#: создание деталей и запись версий, а также `recipe_preview` (строит деталь в скрытом документе КОМПАС).
+#: исторический узкий набор A14 (оставлен для совместимости). Полный набор незаписывающих инструментов,
+#: включая предпросмотры и знания, считается из реестра: `permission_policy.read_only_tool_names()`.
 READ_ONLY_TOOLS = (
     "kompas_status", "catalog_search", "catalog_describe", "part_inspect", "part_image", "recipe_validate",
     "vcs_status", "vcs_log",
 )
+
+#: Полная классификация инструментов MKGA (A22): читающие и пишущие. Проверяется тестом на весь реестр.
+READ_ONLY_TOOL_NAMES = permission_policy.READ_ONLY_TOOLS
+WRITING_TOOL_NAMES = permission_policy.WRITING_TOOLS
 
 #: виды правил в `permissions` Claude Code
 RULE_KINDS = ("allow", "deny", "ask")
@@ -89,9 +94,16 @@ class PermissionsError(ValueError):
 
 # ---------------------------------------------------------------------------- разрешения (A14)
 
-def read_only_rules() -> list[str]:
-    """Правила Claude Code «разрешать всегда» для инструментов MKGA, которые только читают."""
-    return [f"mcp__{MCP_SERVER}__{name}" for name in READ_ONLY_TOOLS]
+def read_only_rules(project_dir: str | Path | None = None) -> list[str]:
+    """Правила Claude Code «разрешать всегда» для инструментов MKGA, которые не пишут (A22).
+
+    Без `project_dir` это исторический формат: только правила `mcp__mkga__*` (совместимо с A14). Если папка
+    проекта известна, добавляются правила чтения `Read(<папка проекта>/**)` и `Read(%APPDATA%\\MKGA\\data/**)`
+    из `permission_policy.default_rules`. Запись и команды оболочки в набор не входят.
+    """
+    if project_dir is None:
+        return permission_policy.tool_rules()
+    return permission_policy.default_rules("claude-code", project_dir)
 
 
 def permissions_path(agent_id: str, cwd: str | Path) -> Path | None:
@@ -145,10 +157,10 @@ def saved_rules(path: Path | None) -> dict[str, list[str]]:
     return result
 
 
-def has_read_only_preset(path: Path | None) -> bool:
-    """Набор «чтение КОМПАС всегда» уже разрешён целиком."""
+def has_read_only_preset(path: Path | None, project_dir: str | Path | None = None) -> bool:
+    """Набор «чтение КОМПАС всегда» уже разрешён целиком (с `project_dir`: вместе с чтением папок)."""
     allowed = set(saved_rules(path).get("allow", []))
-    return bool(path is not None and set(read_only_rules()) <= allowed)
+    return bool(path is not None and set(read_only_rules(project_dir)) <= allowed)
 
 
 def reset_permissions(path: Path, begin: Callable[[str], Any]):
@@ -165,15 +177,19 @@ def reset_permissions(path: Path, begin: Callable[[str], Any]):
     return session
 
 
-def allow_read_only(path: Path, begin: Callable[[str], Any]):
-    """Добавить в `permissions.allow` правила инструментов MKGA только для чтения (запись деталей не входит).
-    Через сессию отката; всё уже разрешено -> None. Повреждённый файл -> PermissionsError."""
+def allow_read_only(path: Path, begin: Callable[[str], Any], project_dir: str | Path | None = None):
+    """Добавить в `permissions.allow` незаписывающие инструменты MKGA (A22: без записи и команд).
+
+    `project_dir` добавляет чтение папки проекта и папки данных MKGA (`permission_policy.default_rules`).
+    Без него сохраняется совместимый набор A14: только правила `mcp__mkga__*`. Через сессию отката; всё уже
+    разрешено -> None. Повреждённый файл -> PermissionsError.
+    """
     data = _load(path)
     permissions = data.get("permissions")
     permissions = dict(permissions) if isinstance(permissions, dict) else {}
     allow = permissions.get("allow")
     allow = [rule for rule in allow if isinstance(rule, str)] if isinstance(allow, list) else []
-    missing = [rule for rule in read_only_rules() if rule not in allow]
+    missing = [rule for rule in read_only_rules(project_dir) if rule not in allow]
     if not missing:
         return None
     permissions["allow"] = allow + missing
