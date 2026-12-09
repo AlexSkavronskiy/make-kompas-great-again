@@ -13,6 +13,7 @@ MANIFEST_NAME = "mkga-mod.json"
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,38}[a-z0-9]$")
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 KINDS = ("app", "macro", "library")
+PROCESSES = ("tab", "separate")
 MIN_KOMPAS_VERSION = 17  # с v17 (в т.ч. Home) доступны API и SDK
 
 # Значок мода (поле `icon`, T09): квадратный PNG внутри папки мода.
@@ -44,6 +45,7 @@ class Manifest:
     tags: tuple[str, ...] = ()
     requires: tuple[str, ...] = ()  # pip-пакеты, например "pywin32"
     icon: str = ""                  # значок: относительный путь к PNG в папке мода ("" — значок по умолчанию)
+    process: str = "tab"            # "tab": вкладка хаба; "separate": отдельный процесс (запасной путь)
 
 
 def _check_entry(entry: str) -> None:
@@ -141,6 +143,9 @@ def parse_manifest(data: Any) -> Manifest:
         if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
             raise ManifestError(f"{key}: ожидается список строк")
     icon = _check_icon_field(data["icon"]) if "icon" in data else ""
+    process = data.get("process", "tab")
+    if not isinstance(process, str) or process not in PROCESSES:
+        raise ManifestError(f"process: одно из {', '.join(PROCESSES)} (по умолчанию \"tab\")")
 
     return Manifest(
         id=data["id"],
@@ -156,6 +161,7 @@ def parse_manifest(data: Any) -> Manifest:
         tags=tuple(data.get("tags", [])),
         requires=tuple(data.get("requires", [])),
         icon=icon,
+        process=process,
     )
 
 

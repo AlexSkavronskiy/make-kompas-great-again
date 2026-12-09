@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 import traceback
@@ -187,6 +188,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("run", help="запустить установленный мод")
     s.add_argument("id")
     _add_run_options(s)
+    s = sub.add_parser("open", help="открыть мод вкладкой в хабе (или отдельным окном)")
+    s.add_argument("id")
+    _add_run_options(s)
     s = sub.add_parser("run-dev", help="запустить мод прямо из папки, без установки (для разработки)")
     s.add_argument("path", type=Path)
     _add_run_options(s)
@@ -224,7 +228,9 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_client_config.register(sub)
     from .vcs import cli as vcs_cli
     vcs_cli.register(sub)
-    sub.add_parser("gui", help="окно хаба")
+    s = sub.add_parser("gui", help="окно хаба")
+    s.add_argument("--tabs", action="store_true",
+                   help="хаб с вкладками модов: MKGA_HUB_TABS=1 (T10)")
     return p
 
 
@@ -257,6 +263,19 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "run":
             return _run_guarded(lambda: run_mod(
                 mods_dir, args.id, connect=_connector(args), confirm=_cli_confirm(args.yes)))
+        elif args.cmd == "open":
+            from .single_instance import send_command
+            if send_command({"cmd": "open_mod", "mod": args.id}):
+                return 0
+            try:
+                from .ui.browser import run_browser
+            except ImportError:
+                run_browser = None
+            if run_browser is None:
+                return _run_guarded(lambda: run_mod(
+                    mods_dir, args.id, connect=_connector(args), confirm=_cli_confirm(args.yes)))
+            run_browser(registry_source(args.registry), mods_dir,
+                        initial={"cmd": "open_mod", "mod": args.id})
         elif args.cmd == "run-dev":
             return _run_guarded(lambda: run_mod_dir(
                 args.path, connect=_connector(args), confirm=_cli_confirm(args.yes)))
@@ -299,6 +318,8 @@ def main(argv: list[str] | None = None) -> int:
             from .ui.demo import run_demo
             run_demo(fake_kompas=args.fake_kompas, dark=args.dark)
         elif args.cmd == "gui":
+            if args.tabs:
+                os.environ["MKGA_HUB_TABS"] = "1"
             from .gui import launch
             launch(registry_source(args.registry), mods_dir)
     except (ManifestError, RegistryError, InstallError, SafeIOError) as e:

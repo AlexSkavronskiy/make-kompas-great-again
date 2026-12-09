@@ -1,18 +1,29 @@
-"""Запуск мода: контекст и вызов run(ctx) из entry-файла."""
+"""Запуск мода: контекст, вызов run(ctx) и открытие вкладки хаба (T10).
+
+Для вкладки entry-модуль загружается один раз на путь к файлу: несколько вкладок
+одного мода используют один и тот же код, но каждая получает свой ModContext.
+Изменения кода мода видны после перезапуска процесса хаба.
+"""
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import sys
+import threading
+import traceback
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Callable, Sequence
 
 from .core.kompas import KompasVersionError
 from .core.safe_io import BackupStore, Session
 from .core.settings import Settings
 from .core.versions import REFUSE, WARN, check_version
-from .manifest import load_manifest
+from .manifest import Manifest, load_manifest
+from .tab_api import TabHandle, TabMod
 
 
 @dataclass
@@ -33,6 +44,8 @@ class ModContext:
     tested_versions: Sequence[int] | None = None
     # Спросить пользователя «продолжить?» (для предупреждений о версии). None: отказ без вопроса.
     confirm: Callable[[str], bool] | None = None
+    # Вкладка хаба (T10); у мода, запущенного отдельным окном, None.
+    tab: TabHandle | None = None
     _kompas: Any = field(default=None, init=False, repr=False)
     _settings: Settings | None = field(default=None, init=False, repr=False)
 
@@ -94,6 +107,27 @@ class ModContext:
             raise KompasVersionError(verdict.message + " Подтверждения не получено, запуск отменён.")
 
 
+def _make_context(
+    mod_dir: Path,
+    manifest: Manifest,
+    *,
+    data_dir: Path,
+    connect: Callable[[], Any] | None = None,
+    confirm: Callable[[str], bool] | None = None,
+    log: Callable[[str], None] | None = None,
+    backups: BackupStore | None = None,
+    tab: TabHandle | None = None,
+) -> ModContext:
+    """Собрать контекст запуска: данные мода, версии КОМПАСа, подключение и вкладку."""
+    ctx = ModContext(
+        mod_dir=Path(mod_dir), data_dir=Path(data_dir), connect=connect, confirm=confirm,
+        mod_id=manifest.id, backups=backups, tested_versions=manifest.kompas_versions,
+        tab=tab, log=print if log is None else log,
+    )
+    ctx.data_dir.mkdir(parents=True, exist_ok=True)
+    return ctx
+
+
 def run_mod(
     mods_dir: str | Path, mod_id: str, ctx: ModContext | None = None, *,
     connect: Callable[[], Any] | None = None, confirm: Callable[[str], bool] | None = None,
@@ -105,8 +139,10 @@ def run_mod(
     """
     mod_dir = Path(mods_dir) / mod_id
     if ctx is None:
-        ctx = ModContext(mod_dir=mod_dir, data_dir=mod_dir.parent.parent / "data" / mod_id,
-                         connect=connect, confirm=confirm)
+        manifest = load_manifest(mod_dir)
+        ctx = _make_context(mod_dir, manifest,
+                            data_dir=mod_dir.parent.parent / "data" / mod_id,
+                            connect=connect, confirm=confirm)
     return run_mod_dir(mod_dir, ctx)
 
 
@@ -123,8 +159,9 @@ def run_mod_dir(
     manifest = load_manifest(mod_dir)
     if ctx is None:
         from .installer import default_mods_dir
-        ctx = ModContext(mod_dir=mod_dir, data_dir=default_mods_dir().parent / "data" / manifest.id,
-                         connect=connect, confirm=confirm)
+        ctx = _make_context(mod_dir, manifest,
+                            data_dir=default_mods_dir().parent / "data" / manifest.id,
+                            connect=connect, confirm=confirm)
     if not ctx.mod_id:
         ctx.mod_id = manifest.id
     if ctx.tested_versions is None:
@@ -150,3 +187,160 @@ def run_mod_dir(
         except ValueError:
             pass
         sys.modules.pop(module_name, None)
+
+
+class ModTabError(Exception):
+    """Мод не удалось открыть вкладкой: понятный текст для вкладки и журнала."""
+
+
+# Код entry-файла загружается один раз на путь: вкладки одного мода делят код,
+# но получают разные ModContext. Ключ: абсолютный путь к entry-файлу.
+_TAB_MODULES: dict[str, ModuleType] = {}
+_TAB_MODULES_LOCK = threading.RLock()
+
+
+def _log_exception(log: Callable[[str], None]) -> None:
+    """Полный traceback в журнал; ошибка журнала не должна ронять вкладку."""
+    try:
+        log(traceback.format_exc())
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _load_tab_module(mod_dir: Path, manifest: Manifest) -> ModuleType:
+    """Загрузить entry-модуль для вкладки, кэшируя по пути (один раз на мод)."""
+    entry = (mod_dir / manifest.entry).resolve()
+    key = str(entry)
+    with _TAB_MODULES_LOCK:
+        module = _TAB_MODULES.get(key)
+        if module is not None:
+            return module
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+        module_name = f"mkga_tab_mod_{digest}"
+        spec = importlib.util.spec_from_file_location(module_name, entry)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"не удалось загрузить {entry}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
+        sys.path.insert(0, str(mod_dir))
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(module_name, None)
+            raise
+        finally:
+            try:
+                sys.path.remove(str(mod_dir))
+            except ValueError:
+                pass
+        _TAB_MODULES[key] = module
+        return module
+
+
+class _WidgetTab:
+    """Адаптер голого виджета из build_tab к контракту TabMod."""
+
+    def __init__(self, widget: Any) -> None:
+        self.widget = widget
+
+    def state(self) -> dict:
+        return {}
+
+    def restore(self, state: dict) -> None:
+        pass
+
+    def close(self) -> bool:
+        return True
+
+
+def _is_widget(value: Any) -> bool:
+    """Проверка Tk-виджета без создания окна (и без падения, если tkinter не установлен)."""
+    if value is None:
+        return False
+    try:
+        import tkinter as tk
+    except ImportError:
+        return hasattr(value, "tk") and hasattr(value, "winfo_exists")
+    return isinstance(value, tk.Misc)
+
+
+def _tab_mod(result: Any, manifest: Manifest) -> TabMod:
+    """build_tab вернул TabMod или голый виджет: привести к TabMod."""
+    if isinstance(result, TabMod):
+        return result
+    if _is_widget(result):
+        return _WidgetTab(result)
+    raise ModTabError(
+        f"Мод «{manifest.name}»: build_tab(ctx, parent) должна вернуть TabMod или виджет Tk, "
+        f"а вернула {type(result).__name__}."
+    )
+
+
+def open_in_tab(
+    mod_dir: str | Path,
+    parent: Any,
+    *,
+    tab: TabHandle,
+    data_root: str | Path | None = None,
+    fake_kompas: bool = False,
+    log: Callable[[str], None] | None = None,
+) -> TabMod | None:
+    """Построить мод внутри рамки вкладки хаба (контракт: mkga/tab_api.py).
+
+    None: мод должен открыться отдельным процессом, потому что в манифесте
+    `"process": "separate"` или в entry-файле нет `build_tab`.
+
+    Entry-модуль загружается один раз на путь (кэш `_TAB_MODULES`), поэтому
+    несколько вкладок одного мода используют общий код и модульное состояние,
+    но каждая получает свой ModContext, data_dir, подключение и `ctx.tab`.
+    """
+    mod_dir = Path(mod_dir)
+    log_fn = log if log is not None else print
+    try:
+        manifest = load_manifest(mod_dir)
+    except Exception as e:
+        _log_exception(log_fn)
+        raise ModTabError(f"Не удалось прочитать манифест мода в {mod_dir}: {e}") from e
+
+    if getattr(manifest, "process", "tab") == "separate":
+        return None
+    try:
+        module = _load_tab_module(mod_dir, manifest)
+    except Exception as e:
+        _log_exception(log_fn)
+        raise ModTabError(f"Мод «{manifest.name}»: не удалось загрузить код: {e}") from e
+    build_tab = getattr(module, "build_tab", None)
+    if not callable(build_tab):
+        return None
+
+    owner = f"{manifest.id}:{uuid.uuid4().hex[:12]}"
+    if fake_kompas:
+        from .core.fake import FakeDocument, make_fake_kompas
+
+        def connect() -> Any:
+            return make_fake_kompas(documents=[FakeDocument("Фейковый документ.m3d")])
+    else:
+        from .com_thread import ComProxy, get_com_thread
+
+        def connect() -> Any:
+            return ComProxy(get_com_thread().kompas, owner=owner)
+
+    root = Path(data_root) if data_root is not None else mod_dir.parent.parent / "data"
+    try:
+        ctx = _make_context(mod_dir, manifest, data_dir=root / manifest.id,
+                            connect=connect, confirm=None, log=log_fn,
+                            backups=BackupStore(), tab=tab)
+        sys.path.insert(0, str(mod_dir))
+        try:
+            result = build_tab(ctx, parent)
+        finally:
+            try:
+                sys.path.remove(str(mod_dir))
+            except ValueError:
+                pass
+    except ModTabError:
+        raise
+    except Exception as e:
+        _log_exception(log_fn)
+        raise ModTabError(f"Мод «{manifest.name}» не смог открыться во вкладке: {e}") from e
+    return _tab_mod(result, manifest)

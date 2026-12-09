@@ -21,7 +21,7 @@ from ..core.kompas import KompasError, com_thread
 from ..core.safe_io import SafeIOError
 from ..runner import ModContext
 from . import mod_icon
-from .theme import ICONS, LIGHT, Palette, apply_theme, enable_dpi_awareness, screen_size
+from .theme import ICONS, LIGHT, Palette, Theme, apply_theme, enable_dpi_awareness, screen_size
 
 _PILL = {"ok": "PillOk.TLabel", "error": "PillError.TLabel", "muted": "PillMuted.TLabel"}
 
@@ -49,41 +49,71 @@ def app_user_model_id(mod_id: str) -> str:
     return f"MKGA.{mod_id or 'app'}"
 
 
+def _inherited_theme(parent: tk.Misc, palette: Palette) -> Theme:
+    """Тема корневого окна, в которое встроена вкладка. Новую тему не создаём: картинки и стили общие."""
+    widget: tk.Misc | None = parent
+    while widget is not None:
+        theme = getattr(widget, "_mkga_theme", None)
+        if theme is not None:
+            return theme
+        widget = getattr(widget, "master", None)
+    root = parent.winfo_toplevel()
+    return getattr(root, "_mkga_theme", None) or apply_theme(root, palette)
+
+
 class WindowBase:
     def __init__(self, ctx: ModContext, title: str, *, size: tuple[int, int], min_size: tuple[int, int],
-                 palette: Palette = LIGHT):
-        enable_dpi_awareness()
+                 palette: Palette = LIGHT, parent: tk.Misc | None = None):
+        # parent: построить окно внутри рамки вкладки хаба. Своего Tk, заголовка,
+        # геометрии и mainloop тогда нет: тема и цикл событий принадлежат хабу.
+        self.embedded = parent is not None
+        self.parent = parent
+        self._owned_images: list[tk.PhotoImage] = []
+        self._pump_after_id: str | None = None
+        self._closing = False
+        if not self.embedded:
+            enable_dpi_awareness()
         self.app_id = app_user_model_id(getattr(ctx, "mod_id", "") or "")
-        aumid_problem = _set_app_user_model_id(self.app_id)
+        aumid_problem = "" if self.embedded else _set_app_user_model_id(self.app_id)
         self.ctx = ctx
         self._queue: "queue.Queue[tuple]" = queue.Queue()   # до значка: его ошибки уже идут в журнал окна
-        self.root = tk.Tk()
-        self.theme = apply_theme(self.root, palette)
+        if self.embedded:
+            self.root = parent.winfo_toplevel()
+            self.theme = _inherited_theme(parent, palette)
+        else:
+            self.root = tk.Tk()
+            self.theme = apply_theme(self.root, palette)
         t = self.theme
-        self.root.title(title)
         self._icon_photos: dict[tuple[str, int], tk.PhotoImage] = {}
-        self.window_icon = self._set_window_icon()
-        # Размер задаётся «как при 96 DPI», но не больше 90% ширины и 82% высоты экрана: внизу остаётся место
-        # под панель задач и рамку окна, иначе нижняя полоса уходит за экран.
-        screen_w, screen_h = screen_size(self.root)
-        width = min(t.px(size[0]), int(screen_w * 0.9))
-        height = min(t.px(size[1]), int(screen_h * 0.82))
-        # по центру экрана, чуть выше середины: окно не должно уходить за нижний край
-        x = max(0, (screen_w - width) // 2)
-        y = max(0, (screen_h - height) // 2 - t.px(24))
-        self.root.geometry(f"{width}x{height}+{x}+{y}")
-        self.root.minsize(min(t.px(min_size[0]), width), min(t.px(min_size[1]), height))
-        # Всё содержимое окна строится в self.page (не прямо в root): если оно не помещается в экран, страница
-        # кладётся в прокручиваемую область (см. fit_min_size), а не обрезается молча.
-        self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(0, weight=1)
-        self.page = ttk.Frame(self.root)
-        self.page.grid(row=0, column=0, sticky="nsew")
+        if self.embedded:
+            self.window_icon = None
+            parent.columnconfigure(0, weight=1)
+            parent.rowconfigure(0, weight=1)
+            self.page = ttk.Frame(parent)
+            self.page.grid(row=0, column=0, sticky="nsew")
+        else:
+            self.root.title(title)
+            self.window_icon = self._set_window_icon()
+            # Размер задаётся «как при 96 DPI», но не больше 90% ширины и 82% высоты экрана: внизу остаётся место
+            # под панель задач и рамку окна, иначе нижняя полоса уходит за экран.
+            screen_w, screen_h = screen_size(self.root)
+            width = min(t.px(size[0]), int(screen_w * 0.9))
+            height = min(t.px(size[1]), int(screen_h * 0.82))
+            # по центру экрана, чуть выше середины: окно не должно уходить за нижний край
+            x = max(0, (screen_w - width) // 2)
+            y = max(0, (screen_h - height) // 2 - t.px(24))
+            self.root.geometry(f"{width}x{height}+{x}+{y}")
+            self.root.minsize(min(t.px(min_size[0]), width), min(t.px(min_size[1]), height))
+            # Всё содержимое окна строится в self.page (не прямо в root): если оно не помещается в экран, страница
+            # кладётся в прокручиваемую область (см. fit_min_size), а не обрезается молча.
+            self.root.columnconfigure(0, weight=1)
+            self.root.rowconfigure(0, weight=1)
+            self.page = ttk.Frame(self.root)
+            self.page.grid(row=0, column=0, sticky="nsew")
         self._scroll: dict | None = None
 
         self._busy = 0
         self._buttons: list[ttk.Button] = []
-        self._closing = False
         self._handlers: dict[str, Callable[..., None]] = {}
         self._status_var: tk.StringVar | None = None
         self._kompas_var: tk.StringVar | None = None
@@ -96,8 +126,9 @@ class WindowBase:
         # диалогом в главном потоке (консольный вопрос из CLI в оконном режиме не подходит).
         ctx.confirm = self.ask
 
-        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.root.after(40, self._pump)
+        if not self.embedded:
+            self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._arm_pump()
         if aumid_problem:
             self.log(f"Панель задач: {aumid_problem}", tag="muted")
 
@@ -121,7 +152,10 @@ class WindowBase:
                 self.log(f"Значок мода {choice.mod_id}: {e}", tag="muted")
                 return None
             self._icon_photos[key] = photo
-            self.theme.images.append(photo)
+            if self.embedded:
+                self._owned_images.append(photo)
+            else:
+                self.theme.images.append(photo)
         return photo
 
     # --- строительные блоки интерфейса ---------------------------------------------------------
@@ -251,7 +285,11 @@ class WindowBase:
         туда-сюда. Не больше 95% ширины и 92% высоты экрана. Если окно уже меньше нужного, оно увеличивается.
         Если содержимому не хватает даже всего экрана (1024x768, 1280x720), страница кладётся в прокручиваемую
         область: ничего не обрезается молча, лишнее достаётся прокруткой.
+
+        Во вкладке размером управляет хаб: его окно не меняем.
         """
+        if self.embedded:
+            return
         root = self.root
         root.update_idletasks()
         screen_w, screen_h = screen_size(root)
@@ -274,6 +312,8 @@ class WindowBase:
         return self._scroll is not None
 
     def _set_scrolling(self, on: bool) -> None:
+        if self.embedded:
+            return
         if on == self.scrolling:
             return
         root, page = self.root, self.page
@@ -316,12 +356,19 @@ class WindowBase:
             page.grid(row=0, column=0, sticky="nsew")
 
     def mainloop(self) -> None:
+        """Главный цикл окна. Во вкладке цикл уже идёт у хаба, поэтому вызов ничего не делает."""
+        if self.embedded:
+            return
         from . import bench
         self.fit_min_size()
         if bench.enabled():                      # служебный режим: замер перерисовки (tools/bench_resize.py)
             bench.run_instead_of_mainloop(self)
             return
         self.root.mainloop()
+
+    def run(self) -> None:
+        """Запустить окно мода (вкладке это не нужно: она уже показана в хабе)."""
+        self.mainloop()
 
     def wait_idle(self, timeout: float = 5.0) -> None:
         """Обработать события, пока действия не закончатся (для тестов и демо-скриптов)."""
@@ -352,7 +399,21 @@ class WindowBase:
     def on_busy_changed(self, busy: bool) -> None:
         """Переопределяется в окнах: например, отключить свои элементы на время действия."""
 
+    def _arm_pump(self) -> None:
+        """Поставить следующий разбор очереди сообщений окна."""
+        if not self._closing:
+            self._pump_after_id = self.root.after(40, self._pump)
+
     def _pump(self) -> None:
+        self._pump_after_id = None
+        if self.embedded:
+            try:
+                if not self.page.winfo_exists():
+                    self._closing = True
+                    return
+            except tk.TclError:
+                self._closing = True
+                return
         while True:
             try:
                 item = self._queue.get_nowait()
@@ -365,8 +426,7 @@ class WindowBase:
                     self._handle(("log", traceback.format_exc(), "error"))
                 except Exception:
                     pass
-        if not self._closing:
-            self.root.after(40, self._pump)
+        self._arm_pump()
 
     def _handle(self, item: tuple) -> None:
         kind = item[0]
@@ -409,34 +469,54 @@ class WindowBase:
             return
         self.close()
 
-    def close(self) -> None:
-        """Закрыть окно: отменить отложенные вызовы и уничтожить его."""
+    def close(self) -> bool:
+        """Закрыть окно: отменить отложенные вызовы и уничтожить его.
+
+        Во вкладке уничтожается только страница мода, окно хаба остаётся. Возвращает True:
+        контракт TabMod разрешает закрытие.
+        """
+        if self._closing:
+            return True
         self._closing = True
+        if self._pump_after_id is not None:
+            try:
+                self.root.after_cancel(self._pump_after_id)
+            except tk.TclError:
+                pass
+            self._pump_after_id = None
         try:
-            for after_id in self.root.tk.splitlist(self.root.tk.call("after", "info")):
-                # только средствами Tcl: root.after_cancel удаляет и команду таймера, а если таймер ставил другой
-                # виджет (self.text.after), то его destroy потом падал на «can't delete Tcl command» и окно
-                # не закрывалось. Команды удалит destroy того виджета, который их создал.
-                try:
-                    self.root.tk.call("after", "cancel", after_id)
-                except tk.TclError:
-                    pass
-            self.root.destroy()
+            if self.embedded:
+                self.page.destroy()
+            else:
+                for after_id in self.root.tk.splitlist(self.root.tk.call("after", "info")):
+                    # только средствами Tcl: root.after_cancel удаляет и команду таймера, а если таймер ставил другой
+                    # виджет (self.text.after), то его destroy потом падал на «can't delete Tcl command» и окно
+                    # не закрывалось. Команды удалит destroy того виджета, который их создал.
+                    try:
+                        self.root.tk.call("after", "cancel", after_id)
+                    except tk.TclError:
+                        pass
+                self.root.destroy()
         except tk.TclError:  # окно уже закрыто
             pass
         self._release_tk_objects()
+        return True
 
     def _release_tk_objects(self) -> None:
         """Освободить картинки, шрифты и переменные Tk ЗДЕСЬ, в главном потоке.
 
         Иначе сборщик мусора мог бы удалить их позже из рабочего потока, и Tcl падает
         («main thread is not in main loop», «async handler deleted by the wrong thread»).
+        Во вкладке общие шрифты и картинки темы хаба не трогаем.
         """
         t = self.theme
-        t.images.clear()
+        if not self.embedded:
+            t.images.clear()
+            t.font_title = t.font_heading = t.font_small = t.font_mono = None  # type: ignore[assignment]
+        self._owned_images.clear()
         self._icon_photos.clear()
-        self.window_icon.photos = []
-        t.font_title = t.font_heading = t.font_small = t.font_mono = None  # type: ignore[assignment]
+        if self.window_icon is not None:
+            self.window_icon.photos = []
         self._status_var = self._kompas_var = None
         for name, value in list(vars(self).items()):  # переменные Tk, созданные окном и его потомками
             if isinstance(value, tk.Variable):
