@@ -565,6 +565,11 @@ class BrowserWindow(HubPagesMixin, WindowBase):
     def _init_toplevel(self, ctx: ModContext, title: str, root: tk.Misc, palette: Palette) -> None:
         """Поднять Toplevel-окно с теми же полями, что WindowBase создаёт для Tk."""
         enable_dpi_awareness()
+        # те же поля, что WindowBase.__init__ ставит до построения (окно не встроено во вкладку)
+        self.embedded = False
+        self.parent = None
+        self._owned_images = []
+        self._pump_after_id = None
         self.app_id = "MKGA.hub"
         self.ctx = ctx
         self._queue = queue.Queue()
