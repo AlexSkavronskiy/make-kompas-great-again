@@ -22,6 +22,12 @@ def mod_command(mods_dir: str | Path, mod_id: str) -> list[str]:
     return [*base, "--mods-dir", str(mods_dir), "run", mod_id]
 
 
+def open_command(mods_dir: str | Path, mod_id: str) -> list[str]:
+    """Команда «открыть мод вкладкой в хабе» (T10); хаб сам решает, вкладка или отдельный процесс."""
+    base = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "mkga"]
+    return [*base, "--mods-dir", str(mods_dir), "open", mod_id]
+
+
 def start_mod(
     mods_dir: str | Path,
     mod_id: str,
