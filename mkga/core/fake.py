@@ -271,6 +271,7 @@ class FakeDocument:
         self._hidden = False             # открыт скрыто через API5 (только для картинки)
         self.properties: dict[int, object] = {}     # свойства по номеру (5 наименование, 14 тип объекта)
         self.spec_sections: list[int] = []          # разделы созданных объектов спецификации
+        self.selection_manager = FakeSelectionManager()   # выделение (A27): Select/SelectedObjects
         self.properties_xml = '<?xml version="1.0"?>\n<infObject>\n\t<property id="author" value="fake" type="string" />\n</infObject>\n'
         self.SpecificationDescriptions = _FakeSpecDescriptions(self)
 
@@ -312,6 +313,8 @@ class FakeDocument:
                 return self.properties_xml
             self.properties_xml = args[0]
             return None
+        if (iface, member) == ("IKompasDocument3D", "SelectionManager"):
+            return self.selection_manager
         raise NotImplementedError(f"фейк: {iface}.{member}")
 
     def Close(self, close_options: int) -> bool:
@@ -319,6 +322,12 @@ class FakeDocument:
         if self._owner is not None and self in self._owner:
             self._owner.remove(self)
         return True
+
+    def select_objects(self, *objects) -> None:
+        """Поместить объекты в выделение документа (A27): для тестов чтения выделения без КОМПАСа."""
+        self.selection_manager.UnselectAll()
+        for obj in objects:
+            self.selection_manager.Select(obj)
 
 
 class FakeDocuments:
@@ -618,6 +627,123 @@ class FakeFace:
         self.Radius, self.IsCylinder, self.IsPlanar = radius, True, False
         points = edge_points or [(radius, 0.0, 0.0), (radius, -1000.0, 0.0)]
         self.LimitingEdges = tuple(FakeEdge(p) for p in points)
+
+
+# --- выделение (задача A27): фейковые выделяемые объекты и менеджер ----------------------------------
+class FakeMathSurface:
+    """Параметрические пределы грани, как их читает `mkga.core.selection._face`."""
+
+    def __init__(self, u_range=(0.0, 1.0), v_range=(0.0, 1.0)):
+        self.ParamUMin, self.ParamUMax = float(u_range[0]), float(u_range[1])
+        self.ParamVMin, self.ParamVMax = float(v_range[0]), float(v_range[1])
+
+
+class FakeSelectedFace:
+    """Выделяемая грань для `mkga.core.selection.read_selection`: плоская или цилиндрическая (отверстие).
+
+    `point` это точка на плоскости (или ось цилиндра для `center`), `normal` нормаль плоскости; у цилиндра
+    ось вдоль Z, центр `point`, радиус `radius`, `hole=True` даёт нормаль к оси (`NormalOrientation=False`).
+    """
+
+    ModelObjectType = C.o3d_face
+
+    def __init__(self, surface: str, *, point=(0.0, 0.0, 0.0), normal=(0.0, 0.0, 1.0),
+                 area: float = 1.0, radius: float | None = None, hole: bool = False, part=None):
+        self.surface = surface
+        self.IsPlanar = surface == "plane"
+        self.IsCylinder = surface == "cylinder"
+        self.Radius = float(radius or 0.0)
+        self.NormalOrientation = not hole
+        self._point = tuple(float(v) for v in point)
+        self._normal = tuple(float(v) for v in normal)
+        self._area = float(area)
+        self.Part = part
+        self.MathSurface = FakeMathSurface((0.0, 2.0 * math.pi) if self.IsCylinder else (0.0, 1.0),
+                                           (0.0, 1.0))
+
+    def GetArea(self, units=1) -> float:
+        return self._area
+
+    def _point_at(self, u: float, v: float) -> tuple[float, float, float]:
+        if self.IsCylinder:
+            return (self._point[0] + self.Radius * math.cos(u),
+                    self._point[1] + self.Radius * math.sin(u), self._point[2])
+        return self._point
+
+    def _normal_at(self, u: float, v: float) -> tuple[float, float, float]:
+        if self.IsCylinder:
+            sign = 1.0 if self.NormalOrientation else -1.0   # отверстие: нормаль к оси
+            return (sign * math.cos(u), sign * math.sin(u), 0.0)
+        return self._normal
+
+    def _call_with_outs_(self, name: str, *args):
+        if name not in ("GetPoint", "GetNormal"):
+            raise NotImplementedError(f"фейк: грань.{name}")
+        u, v = float(args[0]), float(args[1])
+        values = self._point_at(u, v) if name == "GetPoint" else self._normal_at(u, v)
+        for out, value in zip(args[2:], values):
+            out.value = value
+        return True
+
+
+class FakeSelectedEdge:
+    """Выделяемое ребро для `mkga.core.selection.read_selection`: отрезок или окружность/дуга."""
+
+    ModelObjectType = C.o3d_edge
+
+    def __init__(self, curve: str = "line", *, start=(0.0, 0.0, 0.0), end=(0.0, 0.0, 0.0),
+                 length: float = 0.0, radius: float | None = None, part=None):
+        self.IsCircle = curve == "circle"
+        self.IsStraight = curve == "line"
+        self.IsArc = curve == "arc"
+        self._start = tuple(float(v) for v in start)
+        self._end = tuple(float(v) for v in end)
+        self._length = float(length)
+        self.Part = part
+        self.MathCurve = type("MathCurve", (), {"Radius": radius})()
+
+    def GetLength(self, units=1) -> float:
+        return self._length
+
+    def _call_with_outs_(self, name: str, start: bool, *outs):
+        for out, value in zip(outs, self._start if start else self._end):
+            out.value = value
+        return True
+
+
+class FakeSelectionManager:
+    """ISelectionManager документа-заглушки: Select/Unselect/UnselectAll/IsSelected/SelectedObjects."""
+
+    def __init__(self):
+        self._selected: list = []
+
+    def Select(self, objects) -> bool:
+        items = list(objects) if isinstance(objects, (list, tuple)) else [objects]
+        for obj in items:
+            if obj is not None and obj not in self._selected:
+                self._selected.append(obj)
+        return True
+
+    def Unselect(self, obj) -> bool:
+        if obj in self._selected:
+            self._selected.remove(obj)
+        return True
+
+    def UnselectAll(self) -> bool:
+        self._selected.clear()
+        return True
+
+    def IsSelected(self, obj) -> bool:
+        return obj in self._selected
+
+    @property
+    def SelectedObjects(self):
+        """Как на живом v25: один объект, кортеж при нескольких или None, когда ничего не выделено."""
+        if not self._selected:
+            return None
+        if len(self._selected) == 1:
+            return self._selected[0]
+        return tuple(self._selected)
 
 
 class FakeThread(FakeShape):

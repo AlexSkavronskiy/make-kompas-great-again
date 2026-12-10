@@ -23,7 +23,8 @@ MKGA_READ_GROUP = "mkga_read"
 #: Инструменты MKGA, которые не пишут файлы человека. Список явный, чтобы новый инструмент нельзя было
 #: случайно оставить без классификации; фактический набор правил берётся из реестра (`writes=False`).
 READ_ONLY_TOOLS = frozenset({
-    "kompas_status", "catalog_search", "catalog_describe", "part_inspect", "part_image", "recipe_validate",
+    "kompas_status", "kompas_selection", "catalog_search", "catalog_describe", "part_inspect", "part_image",
+    "recipe_validate",
     "modeling_guide", "recipe_examples", "recipe_example", "recipe_preview", "assembly_preview",
     "vcs_status", "vcs_log",
 })

@@ -197,6 +197,7 @@ class AgentWindow(WindowBase):
         self.register("acp_models", self._on_acp_models)
         self.register("acp_note", self.render_note)
         self.register("kompas_link", self._on_kompas_link)
+        self.register("append_selection", self._on_append_selection)
         self._refresh_models()
         self._refresh_list()
         self.new_conversation()
@@ -346,10 +347,17 @@ class AgentWindow(WindowBase):
         self.input_card.columnconfigure(0, weight=0)
         self.input_card.columnconfigure(1, weight=1)
 
+        # строка «Выделено: …» над запросом (A27): обновляется вместе с проверкой КОМПАС.
+        self.selection_var = tk.StringVar(value="")
+        self.selection_label = ttk.Label(self.input_card, textvariable=self.selection_var,
+                                         style="Card.Small.Muted.TLabel", anchor="w")
+        self.selection_label.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, t.px(2)))
+        self.selection_label.grid_remove()   # видна только когда КОМПАС подключён и что-то выделено
+
         # «+» слева от поля: контекст вложения/знания/набросок (A38). Пока только то, что уже есть: «Прикрепить файл».
         self.plus_btn = ttk.Button(self.input_card, text="＋", style="Card.Ghost.TButton", width=3,
                                    padding=t.px(2), command=self._show_plus_menu)
-        self.plus_btn.grid(row=0, column=0, sticky="w", padx=(0, t.px(4)))
+        self.plus_btn.grid(row=1, column=0, sticky="w", padx=(0, t.px(4)))
 
         self.input = tk.Text(self.input_card, height=3, width=2, wrap="word", relief="flat",
                              borderwidth=0, background=p.surface, foreground=p.text,
@@ -357,7 +365,7 @@ class AgentWindow(WindowBase):
                              highlightbackground=p.border, highlightcolor=p.accent,
                              padx=t.px(8), pady=t.px(6),
                              font=tkfont.nametofont("TkTextFont"), undo=True)
-        self.input.grid(row=0, column=1, sticky="ew")
+        self.input.grid(row=1, column=1, sticky="ew")
         self.input.bind("<Return>", self._on_return)
         self.input.bind("<Shift-Return>", self._on_shift_return)
         self.input.bind("<KeyPress>", self._on_input_keypress, add="+")
@@ -368,11 +376,11 @@ class AgentWindow(WindowBase):
         # вложения (A17): миниатюры под полем ввода, Ctrl+V с картинкой, перетаскивание
         self.attachments = AttachmentStrip(self, self.input_card)
         self.attachments.on_change = self._update_send_state
-        self.attachments.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(t.pad_small, 0))
+        self.attachments.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(t.pad_small, 0))
         self.input.bind("<Control-KeyPress>", self.attachments.on_ctrl_key, add="+")
 
         input_buttons = ttk.Frame(self.input_card, style="CardInner.TFrame")
-        input_buttons.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(t.pad_small, 0))
+        input_buttons.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(t.pad_small, 0))
         input_buttons.columnconfigure(0, weight=1)
         self.hint = ttk.Label(input_buttons, text=HINT, style="Card.Small.Muted.TLabel",
                               wraplength=t.px(420))
@@ -496,13 +504,14 @@ class AgentWindow(WindowBase):
             pass
 
     def _show_plus_menu(self) -> None:
-        """Меню «+» у строки запроса (A38): только уже существующие способы добавить контекст.
+        """Меню «+» у строки запроса (A38, A27): способы добавить контекст к заданию.
 
-        Точка расширения: сюда добавятся «Знания» (A35), «Набросок» (A37), «Автоматизация» (A34) и
-        «Приложить выделенное» (A27), когда их инструменты будут построены — сейчас пунктов для них нет.
+        Точка расширения: сюда добавятся «Знания» (A35), «Набросок» (A37) и «Автоматизация» (A34), когда их
+        инструменты будут построены — сейчас пунктов для них нет.
         """
         menu = tk.Menu(self.root, tearoff=0)
         menu.add_command(label="Прикрепить файл", command=self.attachments.choose)
+        menu.add_command(label="Приложить выделенное", command=self._append_selection)
         try:
             x = self.plus_btn.winfo_rootx()
             y = self.plus_btn.winfo_rooty() + self.plus_btn.winfo_height()
@@ -512,6 +521,38 @@ class AgentWindow(WindowBase):
                 menu.grab_release()
             except tk.TclError:
                 pass
+
+    def _append_selection(self) -> None:
+        """«Приложить выделенное»: прочитать выделение в активном 3D-документе и добавить его описание в задание."""
+        def read(ctx) -> None:
+            try:
+                from mkga.core.selection import read_selection
+                k = ctx.kompas()
+                doc = k.active_document
+                if doc is None:
+                    self.post("acp_note", "Нет активного документа: откройте деталь или сборку.")
+                    return
+                items = read_selection(k, doc)
+            except Exception as exc:  # noqa: BLE001 - без КОМПАСа/не 3D: честное сообщение
+                self.post("acp_note", f"Выделение недоступно: {exc}")
+                return
+            if not items:
+                self.post("acp_note", "Ничего не выделено: выделите объект в активном документе.")
+                return
+            from mkga.mcp.read_tools import describe_selection
+            self.post("append_selection", describe_selection(items))
+
+        self.run_in_background(read, "Чтение выделения")
+
+    def _on_append_selection(self, text: str) -> None:
+        """Событие из рабочего потока: добавить описание выделения к тексту задания (A27)."""
+        existing = self._input_text().strip()
+        value = f"{existing}\n{text}" if existing else str(text)
+        self._fill_input(value)
+        try:
+            self.input.focus_set()
+        except tk.TclError:
+            pass
 
     def _beside_text(self) -> str:
         return "Рядом с КОМПАС" if os.name == "nt" else "Доступно только в Windows"
@@ -1694,9 +1735,18 @@ class AgentWindow(WindowBase):
             edition = "учебная" if k.is_study else "домашняя" if k.is_home else "полная"
             doc = k.active_document
             version = ".".join(map(str, k.version))
+            selection_text = ""
+            if doc is not None:
+                try:
+                    from mkga.core.selection import read_selection, summary
+                    items = read_selection(k, doc)
+                    if items:
+                        selection_text = summary(items)
+                except Exception:  # noqa: BLE001 - не 3D/нет выделения: строки нет
+                    selection_text = ""
             self.post("kompas", f"●  КОМПАС-3D v{version} ({edition})", "ok", k.version)
             self.post("kompas_link", {"connected": True, "version": version, "edition": edition,
-                                      "document": doc.Name if doc else ""})
+                                      "document": doc.Name if doc else "", "selection": selection_text})
             ctx.log(f"Активный документ: {doc.Name}" if doc else "Активного документа нет", tag="muted")
 
         def failed(ctx) -> None:
@@ -1726,6 +1776,16 @@ class AgentWindow(WindowBase):
         doc = str(payload.get("document") or "")
         try:
             self.doc_var.set(doc if doc else ("—" if connected else "КОМПАС не подключён"))
+        except tk.TclError:
+            pass
+        selection = str(payload.get("selection") or "")
+        try:
+            if connected and selection:
+                self.selection_var.set(selection)
+                self.selection_label.grid()
+            else:
+                self.selection_var.set("")
+                self.selection_label.grid_remove()
         except tk.TclError:
             pass
 
