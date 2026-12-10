@@ -631,11 +631,30 @@ class FakeFace:
 
 # --- выделение (задача A27): фейковые выделяемые объекты и менеджер ----------------------------------
 class FakeMathSurface:
-    """Параметрические пределы грани, как их читает `mkga.core.selection._face`."""
+    """Поверхность грани, как её читает `mkga.core.selection._face`: пределы параметров, точка и нормаль.
 
-    def __init__(self, u_range=(0.0, 1.0), v_range=(0.0, 1.0)):
+    Как на живом v25: нормаль поверхности цилиндра всегда радиально наружу (и у отверстия).
+    """
+
+    def __init__(self, u_range=(0.0, 1.0), v_range=(0.0, 1.0), face=None):
         self.ParamUMin, self.ParamUMax = float(u_range[0]), float(u_range[1])
         self.ParamVMin, self.ParamVMax = float(v_range[0]), float(v_range[1])
+        self._face = face
+
+    def _call_with_outs_(self, name: str, *args):
+        if name not in ("GetPoint", "GetNormal") or self._face is None:
+            raise NotImplementedError(f"фейк: поверхность.{name}")
+        u, v = float(args[0]), float(args[1])
+        face = self._face
+        if name == "GetPoint":
+            values = face._point_at(u, v)
+        elif face.IsCylinder:
+            values = (math.cos(u), math.sin(u), 0.0)
+        else:
+            values = face._normal
+        for out, value in zip(args[2:], values):
+            out.value = value
+        return True
 
 
 class FakeSelectedFace:
@@ -659,7 +678,7 @@ class FakeSelectedFace:
         self._area = float(area)
         self.Part = part
         self.MathSurface = FakeMathSurface((0.0, 2.0 * math.pi) if self.IsCylinder else (0.0, 1.0),
-                                           (0.0, 1.0))
+                                           (0.0, 1.0), face=self)
 
     def GetArea(self, units=1) -> float:
         return self._area

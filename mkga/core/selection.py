@@ -68,21 +68,22 @@ def _face(face, frame: _Frame) -> dict[str, Any]:
     u0, u1 = float(surface.ParamUMin), float(surface.ParamUMax)
     v0, v1 = float(surface.ParamVMin), float(surface.ParamVMax)
     um, vm = (u0 + u1) / 2.0, (v0 + v1) / 2.0
-    point, normal = _vec(face, "GetPoint", um, vm), _vec(face, "GetNormal", um, vm)
+    # face.GetPoint берёт параметры ГРАНИ (обрезает до края), face.GetNormal параметры поверхности и смотрит
+    # по материалу; у surface обе согласованы, нормаль цилиндра всегда радиально наружу (живой v25, 10.12.2026).
+    point = _vec(surface, "GetPoint", um, vm)
     if face.IsPlanar:
-        out.update(surface="plane", point=frame.point(point), normal=frame.vector(normal))
+        out.update(surface="plane", point=frame.point(point), normal=frame.vector(_vec(face, "GetNormal", um, vm)))
     elif face.IsCylinder:
         r = float(face.Radius)
-        ua = u0 + (u1 - u0) * 0.25
-        n2 = _vec(face, "GetNormal", ua, vm)
+        normal = _vec(surface, "GetNormal", um, vm)
+        n2 = _vec(surface, "GetNormal", u0 + (u1 - u0) * 0.25, vm)
         axis = _unit(_cross(normal, n2)) or (0.0, 0.0, 1.0)
-        inward = not bool(face.NormalOrientation)            # отверстие: нормаль к оси
-        sign = 1.0 if inward else -1.0
-        center = tuple(point[i] + sign * r * normal[i] for i in range(3))
+        inward = not bool(face.NormalOrientation)            # отверстие: материал снаружи
+        center = tuple(point[i] - r * normal[i] for i in range(3))
         out.update(surface="cylinder", radius=round(r, 9), hole=inward, axis_point=frame.point(center),
                    axis_dir=frame.vector(axis))
     else:
-        out.update(surface="other", point=frame.point(point), normal=frame.vector(normal))
+        out.update(surface="other", point=frame.point(point), normal=frame.vector(_vec(surface, "GetNormal", um, vm)))
     return out
 
 
