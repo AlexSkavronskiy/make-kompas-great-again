@@ -135,15 +135,18 @@ def resolve(standards: Mapping[str, Standard], fastener_set: FastenerSet
 
 
 def seats(items: Sequence[tuple[Standard, Mapping[str, float], float | None]]) -> list[float]:
-    """Накопленные посадочные места: место i-й детали равно сумме высот опорных граней всех предыдущих.
+    """Накопленные посадочные места (`seat_mm` для `fasten.place_in_hole`): верх i-й детали над плоскостью.
+
+    Верх детали стоит над плоскостью на сумму высот всех предыдущих деталей и её собственной: шайба толщиной h
+    ложится на плоскость (верх на h), винт на неё (верх на h + k, опорная грань головки на h).
 
     `items` это (стандарт, размеры, длина) на каждую деталь в порядке расстановки.
     """
     out: list[float] = []
     total = 0.0
     for std, dims, length in items:
-        out.append(total)
         total += bearing_height(std, dims, length)
+        out.append(total)
     return out
 
 

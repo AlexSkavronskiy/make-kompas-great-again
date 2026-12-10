@@ -112,7 +112,7 @@ class SetsTests(unittest.TestCase):
         washer = (c.standards["din-125-a"], c.standards["din-125-a"].dims("M6"), None)
         spring = (c.standards["din-127-b"], c.standards["din-127-b"].dims("M6"), None)
         screw = (c.standards["din-912"], c.standards["din-912"].dims("M6"), 20.0)
-        self.assertEqual(self.sets.seats([washer, spring, screw]), [0.0, 1.6, 3.2])
+        self.assertEqual(self.sets.seats([washer, spring, screw]), [1.6, 3.2, 9.2])   # верх каждой детали: шайба 1.6, гровер 1.6, головка k 6
 
     def test_save_and_load_roundtrip_through_settings(self):
         from mkga.core.settings import Settings
@@ -184,8 +184,8 @@ class PlaceTests(unittest.TestCase):
         comps = place.place_set(self.kompas, self.ctx.session, self.c.standards, self.doc, self.folder,
                                 std_set, self.hole(), self.plane())
         self.assertEqual(len(comps), 2)
-        self.assertEqual([round(v, 6) for v in comps[0].placement.origin], [8.0, 5.0, 10.0])   # шайба: seat 0
-        self.assertEqual([round(v, 6) for v in comps[1].placement.origin], [8.0, 5.0, 11.6])   # винт: seat 1.6
+        self.assertEqual([round(v, 6) for v in comps[0].placement.origin], [8.0, 5.0, 11.6])   # шайба: верх на h = 1.6
+        self.assertEqual([round(v, 6) for v in comps[1].placement.origin], [8.0, 5.0, 17.6])   # винт: верх на 1.6 + k 6
         for comp in comps:                                                                    # ось OY по нормали
             self.assertEqual([round(v, 6) for v in comp.placement.axes[1]], [0.0, 0.0, 1.0])
         self.assertEqual(self.doc.TopPart.Parts.Count, 2)
@@ -209,8 +209,8 @@ class PlaceTests(unittest.TestCase):
         comps = place.place_many(self.kompas, self.ctx.session, self.c.standards, self.doc, self.folder,
                                  std_set, holes, self.plane())
         self.assertEqual(len(comps), 4)                                    # 2 отверстия × 2 детали
-        self.assertEqual([round(v, 6) for v in comps[0].placement.origin], [8.0, 5.0, 10.0])
-        self.assertEqual([round(v, 6) for v in comps[2].placement.origin], [20.0, 5.0, 10.0])
+        self.assertEqual([round(v, 6) for v in comps[0].placement.origin], [8.0, 5.0, 11.6])
+        self.assertEqual([round(v, 6) for v in comps[2].placement.origin], [20.0, 5.0, 11.6])
 
     def test_undo_last_removes_the_components(self):
         from mkga_components import place, sets
