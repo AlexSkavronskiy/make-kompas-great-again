@@ -14,6 +14,14 @@ notes): глубина 0,75 мм от окружности вершин, дно 
 вылезала там, где должен быть меньший диаметр: ступица (hd < od) всегда внизу, дальний борт (ft2) сверху. Призма
 выдавливается с XOZ вниз на длину ft2 + tw + ft1 (борта fd >= od накрывают её), затем вращением приклеиваются борта и
 ступица, затем вырезается отверстие.
+
+У шкива со ступицей (hl > 0) в ступице два радиальных отверстия под установочные винты M3 (условные размеры, см.
+notes): они перпендикулярны оси, стоят под 90° друг к другу, в середине длины ступицы, и идут от наружной поверхности
+ступицы до отверстия. Одно отверстие вдоль X (эскиз-окружность на YOZ, вырез по нормали −X на глубину радиуса ступицы),
+другое вдоль Z (эскиз на XOY, вырез по нормали +Z). Объём каждого — цилиндр радиуса a, пересечённый кольцом rb..R вдоль
+своей оси: V = ∫ 2√(a²−u²)·(√(R²−u²) − √(rb²−u²)) du по u ∈ [−a, a] (u — координата поперёк отверстия, перпендикулярная
+обеим осям), считается квадратурой Гаусса–Лежандра. Резьба M3 ставится условным изображением на обе цилиндрические
+грани (part.thread по face_index).
 """
 
 from __future__ import annotations
@@ -21,7 +29,7 @@ from __future__ import annotations
 import math
 from typing import Mapping
 
-from .shapes import Point, Shape, ShapeError, _need, _positive, _revolve_profile
+from .shapes import Point, Shape, ShapeError, _need, _positive, _revolve_profile, internal_minor_diameter
 
 # Условный профиль 2GT (из общедоступного профиля шкива GT2; в таблицах этих чисел нет).
 GROOVE_DEPTH = 0.75       # глубина канавки от окружности вершин, мм
@@ -29,6 +37,54 @@ GROOVE_BOTTOM_R = 0.555   # радиус дуги дна канавки, мм
 GROOVE_MOUTH = 1.40       # раскрытие канавки у окружности вершин (хорда), мм
 LAND_MIN = 0.25           # наименьшая площадка зуба у вершин, мм; уже — канавку сужаем
 PER_ARC = 8               # точек на дугу (8–10): и для КОМПАС, и для площади
+
+# Два установочных винта M3 в ступице (условные: в таблице их нет, но у реальных шкивов GT2 со ступицей они есть, 90°).
+SETSCREW_R = internal_minor_diameter(3.0, 0.5) / 2.0   # радиус отверстия под M3: D1 = 3 − 1,0825·0,5 ≈ 2,459 мм
+
+
+def _gauss_legendre(n: int) -> tuple[list[float], list[float]]:
+    """Узлы и веса Гаусса–Лежандра на [−1, 1] (итерация Ньютона по многочлену Лежандра)."""
+    xs: list[float] = []
+    ws: list[float] = []
+    m = (n + 1) // 2
+    for i in range(m):
+        z = math.cos(math.pi * (i + 0.75) / (n + 0.5))
+        for _ in range(100):
+            p0, p1 = 1.0, z
+            for k in range(2, n + 1):
+                p0, p1 = p1, ((2.0 * k - 1.0) * z * p1 - (k - 1.0) * p0) / k
+            pp = n * (z * p1 - p0) / (z * z - 1.0)
+            z1 = z - p1 / pp
+            if abs(z - z1) < 1e-15:
+                break
+            z = z1
+        w = 2.0 / ((1.0 - z * z) * pp * pp)
+        xs.append(-z)
+        ws.append(w)
+        xs.append(z)
+        ws.append(w)
+    order = sorted(range(len(xs)), key=lambda j: xs[j])
+    return [xs[j] for j in order], [ws[j] for j in order]
+
+
+_GL_XS, _GL_WS = _gauss_legendre(64)
+
+
+def _set_screw_hole_volume(a: float, rb: float, R: float) -> float:
+    """Объём одного радиального отверстия под установочный винт (цилиндр радиуса a вдоль X или Z),
+
+    ограниченного кольцом rb..R вдоль оси детали: ∫∫_диск (√(R²−u²) − √(rb²−u²)) du dv, u поперёк отверстия
+    (u = z для отверстия вдоль X, перпендикулярна и оси детали, и оси отверстия). Подстановка u = a·sin θ делает
+    подынтегральную функцию гладкой, Гаусс–Лежандр сходится до машинной точности.
+    """
+    h = math.pi / 2.0
+    total = 0.0
+    for t, w in zip(_GL_XS, _GL_WS):
+        th = h * t
+        u = a * math.sin(th)
+        g = 2.0 * a * a * math.cos(th) ** 2 * (math.sqrt(R * R - u * u) - math.sqrt(rb * rb - u * u))
+        total += w * g
+    return h * total
 
 
 def _polygon_area(points: list[Point]) -> float:
@@ -148,6 +204,8 @@ def _pulley_gt2_check(dims: Mapping[str, float], length: float | None) -> None:
         raise ShapeError("диаметр дна канавок (od − 1,5 мм) должен быть больше диаметра отверстия + 1 мм")
     if dims.get("hl", 0.0) > 0 and dims["hd"] <= dims["bore"] + 1.0:
         raise ShapeError("диаметр ступицы hd должен быть больше диаметра отверстия + 1 мм")
+    if dims.get("hl", 0.0) > 0 and dims["hl"] <= 2.0 * SETSCREW_R + 1.0:
+        raise ShapeError("длина ступицы hl должна быть больше диаметра отверстия под установочный винт M3 + 1 мм")
     _star_points(dims["od"] / 2.0, int(z))                   # канавка должна помещаться в шаг
 
 
@@ -161,7 +219,10 @@ def _pulley_gt2_volume(dims: Mapping[str, float], length: float | None) -> float
     area = _star_area(od / 2.0, z)
     fd_r = fd / 2.0
     solid = math.pi * fd_r ** 2 * (ft2 + ft1) + area * tw + math.pi * (hd / 2.0) ** 2 * hl
-    return solid - math.pi * (bore / 2.0) ** 2 * _total(dims)
+    volume = solid - math.pi * (bore / 2.0) ** 2 * _total(dims)
+    if hl > 0:   # минус два отверстия под установочные винты M3 в ступице
+        volume -= 2.0 * _set_screw_hole_volume(SETSCREW_R, bore / 2.0, hd / 2.0)
+    return volume
 
 
 def _pulley_gt2_build(part, dims: Mapping[str, float], length: float | None) -> None:
@@ -195,6 +256,18 @@ def _pulley_gt2_build(part, dims: Mapping[str, float], length: float | None) -> 
     # 3) сквозное отверстие
     _revolve_profile(part, [(0.0, 0.0), (bore / 2.0, 0.0), (bore / 2.0, -total), (0.0, -total)], cut=True)
 
+    # 4) два радиальных отверстия под установочные винты M3 в ступице (90° друг к другу, середина длины ступицы)
+    if hl > 0:
+        ym = -(ft2 + tw + ft1) - hl / 2.0                # середина ступицы (y < 0)
+        with part.sketch("YOZ") as sk:                   # ось отверстия вдоль X; нормаль YOZ это −X
+            sk.circle(0.0, -ym, SETSCREW_R)              # эскиз: x→−Z, y→−Y, центр (0, −ym)
+        part.cut_extrude(sk, hd / 2.0, direction="normal")   # режет на −X (от оси к наружной поверхности)
+        with part.sketch("XOY") as sk:                   # ось отверстия вдоль Z; нормаль XOY это +Z
+            sk.circle(0.0, ym, SETSCREW_R)
+        part.cut_extrude(sk, hd / 2.0, direction="normal")   # режет на +Z
+        part.thread(SETSCREW_R, face_index=0)          # условная резьба M3 на первой грани (объём не меняет)
+        part.thread(SETSCREW_R, face_index=1)          # и на второй (два отверстия под 90°)
+
 
 def draw_pulley_gt2(dims: Mapping[str, float], length: float | None = None):
     """Шкив GT2: разрез по оси слева и вид с торца (зубчатый контур) справа."""
@@ -227,9 +300,10 @@ def draw_pulley_gt2(dims: Mapping[str, float], length: float | None = None):
 
 
 SHAPES: dict[str, Shape] = {
-    "pulley_gt2": Shape("pulley_gt2", "Шкив зубчатый GT2 (ступица, борта, настоящие зубья 2GT, отверстие)",
-                        ("bore", "od", "tw", "fd", "z"), False, "",
-                        _pulley_gt2_check, _pulley_gt2_volume, _pulley_gt2_build),
+    "pulley_gt2": Shape("pulley_gt2", "Шкив зубчатый GT2 (ступица, борта, настоящие зубья 2GT, отверстие, винты M3)",
+                        ("bore", "od", "tw", "fd", "z"), False, "internal",
+                        _pulley_gt2_check, _pulley_gt2_volume, _pulley_gt2_build,
+                        volume_tol=2e-3),   # КОМПАС неточен на пересечении цилиндров отверстий и ступицы (~1e-3)
 }
 
 DRAWERS: dict = {"pulley_gt2": draw_pulley_gt2}

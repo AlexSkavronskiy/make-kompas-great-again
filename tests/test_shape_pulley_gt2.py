@@ -63,8 +63,8 @@ def make_ctx(tmp: Path):
 
 
 def independent_volume(dims) -> float:
-    """Гладкий шкив (по цилиндрам) минус материал зубьев tw·(π·Rt² − A), A — площадь зубчатого сечения."""
-    from mkga_components.shape_pulley_gt2 import _star_area
+    """Гладкий шкив (по цилиндрам) минус материал зубьев tw·(π·Rt² − A) минус два отверстия под винты M3 (Симпсон)."""
+    from mkga_components.shape_pulley_gt2 import _star_area, SETSCREW_R
     bore, od, tw, fd = dims["bore"], dims["od"], dims["tw"], dims["fd"]
     z = int(dims["z"])
     ft1 = dims.get("ft1", 0.0)
@@ -75,7 +75,29 @@ def independent_volume(dims) -> float:
     smooth = (math.pi * (hd / 2) ** 2 * hl + math.pi * (fd / 2) ** 2 * (ft1 + ft2)
               + math.pi * (od / 2) ** 2 * tw)
     removed = tw * (math.pi * (od / 2) ** 2 - _star_area(od / 2, z))
-    return smooth - math.pi * (bore / 2) ** 2 * total - removed
+    volume = smooth - math.pi * (bore / 2) ** 2 * total - removed
+    if hl > 0:
+        volume -= 2.0 * set_screw_hole_volume_independent(SETSCREW_R, bore / 2.0, hd / 2.0)
+    return volume
+
+
+def set_screw_hole_volume_independent(a: float, rb: float, R: float) -> float:
+    """Объём одного отверстия под установочный винт независимо: подстановка u = a·sin θ + составной Симпсон.
+
+    (В модуле тот же интеграл считается Гауссом–Лежандром; здесь другой способ, чтобы сверка была независимой.)
+    """
+    n = 200000  # чётное число подинтервалов на [0, π/2]
+
+    def g(th):
+        u = a * math.sin(th)
+        c = math.cos(th)
+        return 2.0 * a * a * c * c * (math.sqrt(R * R - u * u) - math.sqrt(rb * rb - u * u))
+
+    h = (math.pi / 2.0) / n
+    s = g(0.0) + g(math.pi / 2.0)
+    for i in range(1, n):
+        s += (4.0 if i % 2 else 2.0) * g(i * h)
+    return 2.0 * s * h / 3.0      # подынтегральная функция чётная: полный интервал [−π/2, π/2] = 2×[0, π/2]
 
 
 def analytic_groove_area(rt: float, z: int) -> float:
@@ -127,8 +149,9 @@ class PulleyGT2Tests(unittest.TestCase):
         from mkga_components.shapes import SHAPES
         shape = SHAPES["pulley_gt2"]
         self.assertFalse(shape.has_length)
-        self.assertEqual(shape.threaded, "")
+        self.assertEqual(shape.threaded, "internal")     # два отверстия под винты M3
         self.assertEqual(shape.required, ("bore", "od", "tw", "fd", "z"))
+        self.assertEqual(shape.volume_tol, 2e-3)          # КОМПАС неточен на пересечении цилиндров (~1e-3)
 
     def test_checks_accept_every_row(self):
         for sid in STANDARD_IDS:
@@ -150,7 +173,7 @@ class PulleyGT2Tests(unittest.TestCase):
         from mkga_components.shapes import SHAPES, ShapeError
         good = dict(bore=5, od=12.0, tw=7.0, fd=16.0, ft1=0.0, ft2=1.0, hd=16.0, hl=8.0, z=20)
         bad = [dict(good, bore=12.0), dict(good, fd=10.0), dict(good, z=20.5), dict(good, z=2),
-               dict(good, tw=0), dict(good, hl=-1), dict(good, hd=5),
+               dict(good, tw=0), dict(good, hl=-1), dict(good, hd=5), dict(good, hl=2.0),
                {k: v for k, v in good.items() if k != "z"}]
         for dims in bad:
             with self.subTest(dims=dims), self.assertRaises(ShapeError) as ctx:
@@ -177,6 +200,15 @@ class PulleyGT2Tests(unittest.TestCase):
                 got = std.shape_obj.volume(dims, None)
                 self.assertGreater(got, 0.0)
                 self.assertAlmostEqual(got, independent_volume(dims), places=6)
+
+    def test_set_screw_hole_volume_quadrature(self):
+        """Квадратура отверстия под винт (Гаусс–Лежандр) совпадает с независимым Симпсоном до 1e-9."""
+        from mkga_components.shape_pulley_gt2 import _set_screw_hole_volume, SETSCREW_R
+        for rb, R in ((2.5, 6.5), (4.0, 8.0), (4.0, 9.0), (3.175, 8.0)):
+            with self.subTest(rb=rb, R=R):
+                got = _set_screw_hole_volume(SETSCREW_R, rb, R)
+                ref = set_screw_hole_volume_independent(SETSCREW_R, rb, R)
+                self.assertAlmostEqual(got, ref, delta=abs(ref) * 1e-9)
 
     def test_star_area_matches_analytic_groove_area(self):
         from mkga_components.shape_pulley_gt2 import _star_area
