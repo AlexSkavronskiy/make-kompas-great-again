@@ -45,7 +45,9 @@ class StandardsTests(unittest.TestCase):
                 self.assertEqual((dims["bore"], dims["fd"], dims["od"], dims["tw"]), (5, 15, 12.22, working))
                 self.assertEqual(dims["ft1"], dims["ft2"])
                 self.assertEqual(dims["ft1"] + dims["tw"] + dims["ft2"], total)
-                expected = math.pi / 4 * (15**2 * (total - working) + 12.22**2 * working - 5**2 * total)
+                from mkga_components.shape_pulley_gt2 import _star_area
+                teeth = _star_area(12.22 / 2.0, 20)                       # зубчатое сечение вместо гладкого цилиндра
+                expected = math.pi / 4 * (15**2 * (total - working) - 5**2 * total) + teeth * working
                 self.assertAlmostEqual(std.shape_obj.volume(dims, None), expected, places=6)
 
     def test_one_item_per_type_and_size(self):
