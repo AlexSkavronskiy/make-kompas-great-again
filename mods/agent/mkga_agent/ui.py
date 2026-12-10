@@ -798,6 +798,8 @@ class AgentWindow(WindowBase):
         self._limits = None
         self.render.clear()
         self.render.render_conversation(conversation.messages)
+        if conversation.plan:
+            self.render.add_plan(conversation.plan)
         self._update_title()
         self._update_usage()
 
@@ -1289,8 +1291,8 @@ class AgentWindow(WindowBase):
         if self._tools_cache is not None:
             return self._tools_cache
         try:
-            from mkga.mcp.tools import all_tools
-            self._tools_cache = list(all_tools())
+            from mkga.mcp.tools import all_tools, window_tools
+            self._tools_cache = list(all_tools()) + list(window_tools())
         except Exception as exc:  # noqa: BLE001 - без инструментов чат тоже работает
             self.log(f"Инструменты недоступны: {exc}", tag="error")
             self._tools_cache = []
@@ -1372,6 +1374,25 @@ class AgentWindow(WindowBase):
         if tag == "error":
             self.render.add_error(str(text), "other")
 
+    def _store_plan(self, entries) -> None:
+        """Запомнить последний план в разговоре (A24): при открытии диалога он виден."""
+        if self.conversation is not None:
+            self.conversation.plan = [dict(entry) for entry in entries]
+
+    def _apply_plan_arguments(self, arguments) -> None:
+        """Инструмент plan_update (свой чат): список шагов -> тот же блок плана, что у ACP."""
+        steps = arguments.get("steps") if isinstance(arguments, dict) else None
+        entries = []
+        if isinstance(steps, list):
+            for step in steps:
+                if not isinstance(step, dict) or not str(step.get("content") or "").strip():
+                    continue
+                entries.append({"content": str(step["content"]).strip(),
+                                "status": step.get("status") or "pending",
+                                "priority": ""})
+        self._store_plan(entries)
+        self.render.add_plan(entries)
+
     def _on_agent_event(self, event: dict) -> None:
         if not isinstance(event, dict):
             return
@@ -1386,14 +1407,18 @@ class AgentWindow(WindowBase):
         elif kind == "assistant":
             self.render.finish_assistant(event.get("message") or {})
         elif kind == "tool_start":
-            self.render.add_tool_start(str(event.get("id") or ""),
-                                       str(event.get("name") or ""),
-                                       event.get("arguments") or {})
+            name = str(event.get("name") or "")
+            if name == "plan_update":
+                self._apply_plan_arguments(event.get("arguments") or {})
+            else:
+                self.render.add_tool_start(str(event.get("id") or ""), name,
+                                           event.get("arguments") or {})
         elif kind == "tool_result":
-            self.render.add_tool_result(str(event.get("id") or ""),
-                                        str(event.get("name") or ""),
-                                        bool(event.get("is_error")),
-                                        event.get("message") or {})
+            name = str(event.get("name") or "")
+            if name != "plan_update":
+                self.render.add_tool_result(str(event.get("id") or ""), name,
+                                            bool(event.get("is_error")),
+                                            event.get("message") or {})
         elif kind == "usage":
             usage = event.get("usage")
             if usage is not None and self.conversation is not None:
@@ -1422,7 +1447,9 @@ class AgentWindow(WindowBase):
         elif kind == "thought":
             self.set_status("Агент думает…")
         elif kind == "plan":
-            self.render.add_plan(event.get("entries") or [])
+            entries = [entry for entry in (event.get("entries") or []) if isinstance(entry, dict)]
+            self._store_plan(entries)
+            self.render.add_plan(entries)
         elif kind == "refusal":
             self.render.add_system(str(event.get("message") or "Агент отказался отвечать"))
         elif kind == "done":

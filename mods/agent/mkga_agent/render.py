@@ -30,6 +30,7 @@ __all__ = [
     "parse_table",
     "format_table",
     "list_item",
+    "tool_label",
 ]
 
 _INLINE = re.compile(r"\*\*(.+?)\*\*|`([^`\n]+)`")
@@ -48,6 +49,51 @@ GAP_LIST = 2
 GAP_HEADING = 8
 GAP_BODY = 2         # текст сообщения пользователя под подписью «Вы»
 TOOL_GAP = 4         # строка вызова инструмента
+
+#: Короткие русские подписи вызовов инструментов (A24): вместо «⚙ имя» показываем «Читаю деталь…».
+TOOL_LABELS = {
+    "kompas_status": "Смотрю состояние КОМПАС…",
+    "catalog_search": "Ищу в каталоге…",
+    "catalog_describe": "Читаю стандарт…",
+    "part_inspect": "Читаю деталь…",
+    "part_image": "Снимаю вид детали…",
+    "recipe_validate": "Проверяю рецепт…",
+    "recipe_preview": "Строю предпросмотр…",
+    "part_create_from_standard": "Создаю деталь из каталога…",
+    "recipe_create": "Создаю деталь…",
+    "modeling_guide": "Читаю руководство…",
+    "recipe_examples": "Ищу образцы…",
+    "recipe_example": "Читаю образец…",
+    "assembly_preview": "Строю предпросмотр сборки…",
+    "assembly_create": "Создаю сборку…",
+    "vcs_status": "Смотрю версии…",
+    "vcs_log": "Читаю журнал версий…",
+    "vcs_commit": "Сохраняю версию…",
+    "vcs_restore": "Восстанавливаю версию…",
+    "plan_update": "Составляю план…",
+    # Свои инструменты ACP-агента (Claude Code / Codex) — по-русски.
+    "Read": "Читаю файл…",
+    "Write": "Пишу файл…",
+    "Edit": "Правлю файл…",
+    "Bash": "Выполняю команду…",
+    "Grep": "Ищу в файлах…",
+    "Glob": "Ищу файлы…",
+}
+
+#: Значки статусов плана (A24): кружок, точка темы, галочка.
+_PLAN_GLYPH = {"completed": "✓", "in_progress": "●", "pending": "○"}
+_PLAN_COLOR = {"completed": "plan_ok", "in_progress": "plan_active", "pending": "plan_muted"}
+
+
+def tool_label(name: str) -> str:
+    """Человеческая подпись инструмента; у MKGA-инструмента снимаем префикс `mcp__mkga__`."""
+    text = str(name or "").strip()
+    if not text:
+        return "инструмент"
+    key = text
+    if key.startswith("mcp__mkga__"):
+        key = key[len("mcp__mkga__"):]
+    return TOOL_LABELS.get(key, text)
 
 
 # --------------------------------------------------------------------------- разбор Markdown
@@ -266,6 +312,8 @@ class TranscriptRenderer:
         self._counter = 0
         self._stream_mark: str | None = None
         self._stream_text = ""
+        self._plan_key: tuple | None = None       # содержимое текущего плана (для сброса сворачивания)
+        self._plan_collapsed: bool | None = None  # None: свернуть сам (когда всё выполнено)
         self._gap_tags: set[str] = set()
         self._fonts: list = []
         self._card_labels: list = []      # надписи карточек: перенос по ширине переписки
@@ -306,6 +354,15 @@ class TranscriptRenderer:
         text.tag_configure("system", font=t.font_small, foreground=p.muted)
         text.tag_configure("welcome", foreground=p.muted, spacing1=t.px(16), spacing3=t.px(4), justify="center")
         text.tag_configure("image")
+        text.tag_configure("plan_title", font=t.font_small, foreground=p.text,
+                           spacing1=t.px(GAP_MESSAGE))
+        text.tag_configure("plan_steps")
+        text.tag_configure("plan_ok", foreground=p.ok)
+        text.tag_configure("plan_active", foreground=p.accent)
+        text.tag_configure("plan_muted", foreground=p.muted)
+        text.tag_configure("plan_done", font=self._overstrike_font(), foreground=p.muted)
+        text.tag_bind("plan_title", "<Enter>", lambda _e: text.configure(cursor="hand2"))
+        text.tag_bind("plan_title", "<Leave>", lambda _e: text.configure(cursor=""))
         self._update_margins(self._content + 2 * t.px(8))
 
     def _mono_bold(self):
@@ -324,6 +381,20 @@ class TranscriptRenderer:
         except Exception:  # noqa: BLE001 - без жирного шрифта таблица тоже читается
             return base
 
+    def _overstrike_font(self):
+        """Шрифт с зачёркиванием для выполненных шагов плана (A24)."""
+        ready = getattr(self, "_overstrike_font_obj", None)
+        if ready is not None:
+            return ready
+        try:
+            strike = tkfont.nametofont("TkTextFont").copy()
+            strike.configure(overstrike=True)
+        except tk.TclError:
+            return tkfont.nametofont("TkTextFont")
+        self._fonts.append(strike)
+        self._overstrike_font_obj = strike
+        return strike
+
     def _update_margins(self, width: int) -> None:
         """Поля так, чтобы колонка текста была по центру и не шире ~760 px."""
         t = self.theme
@@ -335,9 +406,11 @@ class TranscriptRenderer:
         pad = t.px(12)
         try:
             for tag in ("assistant", "h1", "h2", "error", "hint", "system",
-                        "table", "table_head"):
+                        "table", "table_head", "plan_title"):
                 text.tag_configure(tag, lmargin1=base, lmargin2=base, rmargin=right)
             text.tag_configure("list", lmargin1=base, lmargin2=base + t.px(18),
+                               rmargin=right)
+            text.tag_configure("plan_steps", lmargin1=base, lmargin2=base + t.px(8),
                                rmargin=right)
             text.tag_configure("codeblock", lmargin1=base + pad, lmargin2=base + pad,
                                rmargin=right)
@@ -502,6 +575,8 @@ class TranscriptRenderer:
         self._tag_calls.clear()
         self._stream_mark = None
         self._stream_text = ""
+        self._plan_key = None
+        self._plan_collapsed = None
         self._card_labels = []
 
     def append_delta(self, delta: str) -> None:
@@ -691,18 +766,77 @@ class TranscriptRenderer:
         return card
 
     def add_plan(self, entries) -> None:
-        """План агента: строки «☐ / ◐ / ☑ пункт» (ACP присылает план целиком при каждом изменении)."""
-        marks = {"completed": "☑", "in_progress": "◐"}
-        lines = []
-        for entry in entries or []:
-            if isinstance(entry, dict) and str(entry.get("content") or "").strip():
-                lines.append(f"{marks.get(entry.get('status'), '☐')} {str(entry['content']).strip()}")
-        if not lines:
+        """План агента одним блоком (A24): заголовок «План (N из M)», шаги кружком/точкой/галочкой.
+
+        Блок обновляется на месте (не добавляется новый на каждое обновление); когда всё выполнено, шаги
+        сворачиваются, заголовок щёлкается и раскрывает их снова.
+        """
+        entries = [entry for entry in (entries or []) if isinstance(entry, dict)
+                   and str(entry.get("content") or "").strip()]
+        if not entries:
+            self._remove_plan()
             return
+        completed = sum(1 for entry in entries if entry.get("status") == "completed")
+        title = f"План ({completed} из {len(entries)})"
+        key = tuple(str(entry.get("content") or "") for entry in entries)
+        if key != self._plan_key:
+            self._plan_collapsed = None          # новый план: снова решаем, сворачивать ли, сами
+            self._plan_key = key
+        collapsed = self._plan_collapsed if self._plan_collapsed is not None else completed == len(entries)
+        self._plan_collapsed = collapsed
         at = self._at_bottom()
         with _Writable(self.text):
-            self._insert_line("План:\n" + "\n".join(lines), ("system",), GAP_MESSAGE)
+            self._replace_plan(entries, title)
+            try:
+                self.text.tag_configure("plan_steps", elide=collapsed)
+            except tk.TclError:
+                pass
         self._follow(at)
+
+    def _remove_plan(self) -> None:
+        ranges = self.text.tag_ranges("plan")
+        if ranges:
+            self.text.delete(ranges[0], ranges[-1])
+        self._plan_key = None
+        self._plan_collapsed = None
+
+    def _replace_plan(self, entries, title: str) -> None:
+        ranges = self.text.tag_ranges("plan")
+        if ranges:
+            start = ranges[0]
+            self.text.delete(ranges[0], ranges[-1])
+        else:
+            self._ensure_newline()
+            start = self.text.index(self._end())
+        self._insert_plan_block(start, entries, title)
+
+    def _insert_plan_block(self, start: str, entries, title: str) -> None:
+        """Вставить блок плана в позиции `start` (заголовок и по строке на шаг)."""
+        self.text.mark_set("_plan_cursor", start)
+        self.text.mark_gravity("_plan_cursor", "right")
+        self.text.insert("_plan_cursor", title + "\n", ("plan", "plan_title"))
+        for entry in entries:
+            status = str(entry.get("status") or "pending")
+            glyph = _PLAN_GLYPH.get(status, "○")
+            content = " ".join(str(entry.get("content") or "").split())
+            color = _PLAN_COLOR.get(status, "plan_muted")
+            self.text.insert("_plan_cursor", glyph + " ", ("plan", "plan_steps", color))
+            self.text.insert("_plan_cursor", content,
+                             ("plan", "plan_steps", "plan_done" if status == "completed" else color))
+            self.text.insert("_plan_cursor", "\n", ("plan", "plan_steps"))
+        self.text.mark_unset("_plan_cursor")
+
+    def _toggle_plan(self) -> None:
+        try:
+            current = self.text.tag_cget("plan_steps", "elide")
+        except tk.TclError:
+            return
+        elided = str(current) in ("1", "true", "True")
+        self._plan_collapsed = not elided
+        try:
+            self.text.tag_configure("plan_steps", elide=not elided)
+        except tk.TclError:
+            pass
 
     def add_tool_start(self, call_id: str, name: str, arguments: dict) -> None:
         at = self._at_bottom()
@@ -727,9 +861,9 @@ class TranscriptRenderer:
 
             first = text.splitlines()[0].strip() if text else ""
             if is_error:
-                line = f"✗ {name}: {first[:120]}" if first else f"✗ {name}"
+                line = f"✗ {tool_label(name)}: {first[:120]}" if first else f"✗ {tool_label(name)}"
             else:
-                line = f"✓ {name}"
+                line = f"✓ {tool_label(name)}"
             line_tag = info["line_tag"]
             details_tag = info["details_tag"]
             mark = info["mark"]
@@ -897,7 +1031,7 @@ class TranscriptRenderer:
         self._ensure_newline()
         self.text.mark_set(info["mark"], self._end())
         self.text.mark_gravity(info["mark"], "left")
-        label = f"⚙ {name} — выполняется…" if pending else f"⚙ {name}"
+        label = f"⚙ {tool_label(name)} — выполняется…" if pending else f"⚙ {tool_label(name)}"
         self.text.insert(self._end(), label, ("tool", info["line_tag"]))
         self.text.insert(self._end(), "\n", ("tool",))
         return info
@@ -1102,6 +1236,9 @@ class TranscriptRenderer:
             index = self.text.index(f"@{event.x},{event.y}")
             tags = self.text.tag_names(index)
         except tk.TclError:
+            return None
+        if "plan_title" in tags:
+            self._toggle_plan()
             return None
         for tag in tags:
             call_id = self._tag_calls.get(tag)
