@@ -12,7 +12,7 @@ from pathlib import Path
 
 from mkga.core.fake import FakeDocument, make_fake_kompas
 from mkga.core.recipe import (
-    MAX_OPS, MAX_PARAMS, MAX_SHAPES, RecipeError, build, evaluate, parse, parse_file, to_text,
+    MAX_OPS, MAX_PARAMS, MAX_SHAPES, RecipeError, build, evaluate, fix_hint, parse, parse_file, to_text,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -69,6 +69,25 @@ def revolved_recipe():
 
 def recipe_text(recipe):
     return json.dumps(recipe, ensure_ascii=False)
+
+
+def rounded_plate_recipe():
+    """Пластина 60x40x10: скругление 4 вертикальных рёбер и фаска верхних рёбер (собирается на фейке)."""
+    return {
+        "schema": 1,
+        "name": "Пластина со скруглениями и фаской",
+        "params": {"W": 60, "H": 40, "T": 10, "r": 5, "d": 1},
+        "ops": [
+            {"op": "sketch", "id": "plate", "plane": "XOY",
+             "shapes": [{"rect": {"x": "-W/2", "y": "-H/2", "w": "W", "h": "H"}}]},
+            {"op": "extrude", "sketch": "plate", "depth": "T"},
+            {"op": "fillet", "edges": {"parallel": "z"}, "radius": "r"},
+            {"op": "chamfer", "edges": {"max": "z"}, "distance": "d"},
+        ],
+        # фаска четырёх верхних рёбер одной операцией: снято d²/2·(2W+2H) − 4·d³/3 (углы один раз).
+        "expect": {"volume_mm3": "W*H*T - 4*(1-pi/4)*r**2*T - d**2*(W+H) + 4*d**3/3",
+                   "volume_tol": 2e-4},
+    }
 
 
 def sketch_recipe(shape):
@@ -537,6 +556,82 @@ class BuildOnFakeTests(unittest.TestCase):
         self.assertEqual(documents[0].saved_to, [])
 
 
+class FilletChamferTests(unittest.TestCase):
+    def test_parse_and_evaluate(self):
+        recipe = parse(recipe_text(rounded_plate_recipe()))
+        evaluated = evaluate(recipe)
+        self.assertEqual(evaluated["ops"][2], {"op": "fillet", "edges": {"parallel": "z"}, "radius": 5.0})
+        self.assertEqual(evaluated["ops"][3], {"op": "chamfer", "edges": {"max": "z"}, "distance": 1.0})
+        self.assertEqual(recipe["ops"][2]["radius"], "r")       # исходный рецепт не изменён
+
+    def test_bad_selector_is_rejected(self):
+        base = {
+            "schema": 1,
+            "ops": [
+                {"op": "sketch", "id": "s", "plane": "XOY",
+                 "shapes": [{"rect": {"x": 0, "y": 0, "w": 10, "h": 10}}]},
+                {"op": "extrude", "sketch": "s", "depth": 5},
+                {"op": "fillet", "edges": {"parallel": "z"}, "radius": 1},
+            ],
+        }
+        for selector in (
+            {"colour": "red"},
+            {"kind": "square"},
+            {"parallel": "w"},
+            {"max": "q"},
+            {"index": [0, -1]},
+            {"index": [1.5]},
+            {"index": []},
+            {"at": {"w": 20}},
+            {"at": {}},
+            {"radius": 0},
+        ):
+            with self.subTest(selector=selector):
+                recipe = json.loads(json.dumps(base))
+                recipe["ops"][2]["edges"] = selector
+                with self.assertRaises(RecipeError):
+                    parse(recipe_text(recipe))
+
+    def test_fillet_and_chamfer_need_a_body(self):
+        for op in (
+            {"op": "fillet", "edges": {"parallel": "z"}, "radius": 1},
+            {"op": "chamfer", "edges": {"max": "z"}, "distance": 1},
+        ):
+            with self.subTest(op=op["op"]):
+                recipe = {
+                    "schema": 1,
+                    "ops": [
+                        {"op": "sketch", "id": "s", "plane": "XOY",
+                         "shapes": [{"rect": {"x": 0, "y": 0, "w": 10, "h": 10}}]},
+                        op,
+                    ],
+                }
+                with self.assertRaises(RecipeError):
+                    parse(recipe_text(recipe))
+
+    def test_build_on_fake_and_empty_selection_hint(self):
+        recipe = rounded_plate_recipe()
+        evaluated = evaluate(parse(recipe_text(recipe)))
+        expected = evaluated["expect"]["volume_mm3"]
+        tol = evaluated["expect"]["volume_tol"]
+        with build(parse(recipe_text(recipe)), make_fake_kompas()) as result:
+            # фейк считает скругление точно, а фаску верхних рёбер без поправки углов (−4·d³/3).
+            self.assertAlmostEqual(result.volume_mm3, 24000 - 4 * (1 - math.pi / 4) * 25 * 10 - 100, places=6)
+            self.assertAlmostEqual(result.volume_mm3, expected, delta=expected * tol)
+
+        recipe = rounded_plate_recipe()
+        recipe["ops"][2] = {"op": "fillet", "edges": {"kind": "circle", "radius": 4}, "radius": 1}
+        with self.assertRaises(RecipeError) as cm:
+            build(parse(recipe_text(recipe)), make_fake_kompas())
+        self.assertIn("Как исправить:", str(cm.exception))
+        self.assertIn("уточните селектор", str(cm.exception))
+
+    def test_edge_fix_hints(self):
+        self.assertIn("уточните селектор", fix_hint("по селектору пусто", "edge_selection"))
+        self.assertIn("уменьшите радиус", fix_hint("не построилось", "edge_size", what="радиус"))
+        self.assertIn("уменьшите катет фаски", fix_hint("не построилось", "edge_size", what="катет фаски"))
+
+
 # --- образцы и схема -------------------------------------------------------------------------------
 
 def _properties(schema, definition):
@@ -615,7 +710,7 @@ class ExamplesTests(unittest.TestCase):
         self.assertEqual(schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
         top = set(schema["properties"])
         ops = {kind: _properties(schema, f"op_{kind}")
-               for kind in ("sketch", "extrude", "cut_extrude", "revolve", "thread")}
+               for kind in ("sketch", "extrude", "cut_extrude", "revolve", "thread", "fillet", "chamfer")}
         shapes = {kind: _shape_properties(schema, kind)
                   for kind in ("circle", "line", "arc", "polyline", "rect", "polygon")}
         props = _properties(schema, "props")
