@@ -75,7 +75,15 @@ def _cylinder(diameter: float, height: float) -> float:
 
 def _independent_volume(shape: str, dims, length=None) -> float:
     if shape == "linear_bushing":
-        return _cylinder(dims["D"], dims["L"]) - _cylinder(dims["d"], dims["L"])
+        d, D, L = dims["d"], dims["D"], dims["L"]
+        r_out, r_in = D / 2.0, d / 2.0
+        # условные размеры формы (другой способ счёта — сумма и разность цилиндров, а не теорема Паппа)
+        e, s, g, W = 0.5, 1.0, 0.02 * D, max(1.0, 0.03 * D)
+        rs, rg = r_out - e, r_out - g
+        tube = _cylinder(D, L) - _cylinder(d, L)
+        seals = 2.0 * (_cylinder(D, s) - _cylinder(2.0 * rs, s))        # снятые уступы уплотнений на торцах
+        grooves = 2.0 * (_cylinder(D, W) - _cylinder(2.0 * rg, W))      # снятые канавки под стопорные кольца
+        return tube - seals - grooves
     if shape == "linear_bushing_flange":
         tube = _cylinder(dims["D"], dims["L"]) - _cylinder(dims["d"], dims["L"])
         ring = _cylinder(dims["D1"], dims["H"]) - _cylinder(dims["D"], dims["H"])
@@ -167,6 +175,7 @@ class LinearCatalogTests(unittest.TestCase):
             ("linear_bushing", dict(bushing, d=15)),
             ("linear_bushing", dict(bushing, D=0)),
             ("linear_bushing", dict(bushing, L=-1)),
+            ("linear_bushing", dict(bushing, L=2)),
             ("linear_bushing", dict(d=8, D=15)),
             ("linear_bushing_flange", dict(flange, D1=15)),
             ("linear_bushing_flange", dict(flange, H=24)),
