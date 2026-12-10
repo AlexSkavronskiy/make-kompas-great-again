@@ -120,12 +120,16 @@ class ComponentsWindow(WindowBase):
         self._build_params_card(body).grid(row=0, column=1, sticky="ns", padx=(0, t.pad))
         self._build_drawing_card(body).grid(row=0, column=2, sticky="nsew")
         self._build_create_card(body).grid(row=1, column=0, columnspan=3, sticky="ew", pady=(t.pad_small, 0))
-        self._build_sets_card(body).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(t.pad_small, 0))
+        # Наборы крепежа (M03) свёрнуты: карточка показывается кнопкой внизу, иначе окно не помещается на 1366x768.
+        self.sets_card = self._build_sets_card(body)
+        self.sets_card.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(t.pad_small, 0))
+        self.sets_card.grid_remove()
 
         self.build_log_card(root, height=1).grid(row=2, column=0, sticky="ew", padx=t.pad, pady=(t.pad_small, 0))
         self.build_footer(root).grid(row=3, column=0, sticky="ew")
         self.add_action("Создать деталь", self._create, primary=True, icon="play")
         self.add_action("Свои детали…", self._custom, icon="info")
+        self.sets_toggle = self.add_action("Наборы крепежа", self._toggle_sets)
 
     def add_action(self, text: str, handler, *, primary: bool = False, icon: str | None = None) -> ttk.Button:
         btn = ttk.Button(self._actions, text=self.label(text, icon),
@@ -279,13 +283,9 @@ class ComponentsWindow(WindowBase):
         t = self.theme
         card = t.card(parent)
         card.columnconfigure(0, weight=1)
-        self.sets_toggle = ttk.Button(card, text="Наборы крепежа ▸", style="Card.Ghost.TButton", command=self._toggle_sets)
-        self.sets_toggle.grid(row=0, column=0, sticky="w")
-        self._buttons.append(self.sets_toggle)
         self._sets_open = False
         self.sets_body = ttk.Frame(card, style="CardInner.TFrame", padding=0)
-        self.sets_body.grid(row=1, column=0, sticky="ew", pady=(t.pad_small, 0))
-        self.sets_body.grid_remove()
+        self.sets_body.grid(row=0, column=0, sticky="ew")
         self.sets_body.columnconfigure(1, weight=1)
         ttk.Label(self.sets_body, text="Набор", style="Card.Muted.TLabel").grid(row=0, column=0, sticky="w", padx=(0, t.pad_small))
         self.set_box = ttk.Combobox(self.sets_body, textvariable=self.set_name_var, state="readonly", style="Card.TCombobox", width=36)
@@ -315,10 +315,9 @@ class ComponentsWindow(WindowBase):
     def _toggle_sets(self) -> None:
         self._sets_open = not self._sets_open
         if self._sets_open:
-            self.sets_body.grid()
+            self.sets_card.grid()
         else:
-            self.sets_body.grid_remove()
-        self.sets_toggle.configure(text=f"Наборы крепежа {'▾' if self._sets_open else '▸'}")
+            self.sets_card.grid_remove()
         self.fit_min_size()
 
     def _refresh_sets(self) -> None:
