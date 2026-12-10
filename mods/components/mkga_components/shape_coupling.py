@@ -16,7 +16,10 @@
   у вершины каждого кулачка вырезается осевой зазор высотой max(0.06·l1, 0.6 мм) до противоположной ступицы. У каждой
   ступицы прорезь под зажим и видимый зажимной винт (цековка + сквозное отверстие, как у жёсткой). Среднее отверстие —
   большая посадка (max d2/d3).
-- `coupling_oldham` (ELESA GN 2243): кулачково-дисковая (Олдхэма). Без изменений с первого раунда.
+- `coupling_oldham` (ELESA GN 2243): кулачково-дисковая (Олдхэма). Две ступицы и средний диск (толщина 0.30·l1)
+  разделены зазорами (0.10·l1, не меньше 0.5 мм); каждый зазор перекрыт прямым шипом-полосой во весь диаметр
+  (ширина 0.36·d1, но шире отверстия на 0.06·d1 с каждой стороны), шипы двух зазоров перпендикулярны, как шипы
+  ступиц в пазах диска. Всё условное, кроме d1, d2, d3, d5, l1.
 
 Прорези и отверстия строятся вырезанием эскиза на XOY в обе стороны; объём считается точно. Зажимной винт это
 пересечение цилиндра вдоль Z с телом вращения вокруг OY: объём его выреза считается численным интегрированием
@@ -38,9 +41,13 @@ JAW_W = 0.42           # ширина кулачка, доля d1
 SPIDER_OD = 0.86       # наружный диаметр звёздочки, доля d1
 JAW_GAP = 0.06         # высота осевого зазора у вершины кулачка, доля l1
 JAW_GAP_MIN = 0.6      # минимум осевого зазора, мм
-TENON_HALF = 10.0      # половина угла шипа Олдхэма, градусы
-DISC_L = 0.15          # толщина среднего диска Олдхэма, доля l1
-GAP_L = 0.04           # толщина зазора Олдхэма, доля l1
+DISC_L = 0.30          # толщина среднего диска Олдхэма, доля l1
+GAP_L = 0.10           # толщина зазора Олдхэма, доля l1
+GAP_MIN = 0.5          # минимум зазора Олдхэма, мм
+RIB_W = 0.36           # ширина шипа Олдхэма, доля d1
+RIB_MARGIN = 0.06      # шип шире отверстия хотя бы на эту долю d1 с каждой стороны
+SCREW_TOL = 2e-3       # КОМПАС ошибается на 0.4-0.6 % объёма выреза винта поперёк цилиндра (живой v25, итог ~1e-4)
+RIB_MAX = 0.75         # полуширина шипа не больше этой доли радиуса
 
 
 def _paint(part, tag: str) -> None:
@@ -126,6 +133,12 @@ def _cut_screw(part, x_s: float, y_s: float, r_s: float, r_cb: float, h: float) 
 
 
 # --- жёсткая зажимная муфта (GN 2264) ------------------------------------------------------------------
+def _slit_area(big_r: float, r0: float, w: float) -> float:
+    """Сечение прорези шириной w от радиуса r0 до наружной ДУГИ радиуса big_r (живой v25 сошёлся до 1e-11)."""
+    half = w / 2.0
+    return half * math.sqrt(big_r * big_r - half * half) + big_r * big_r * math.asin(half / big_r) - r0 * w
+
+
 def _rigid_check(dims: Mapping[str, float], length: float | None) -> None:
     _need(dims, ("d1", "d2", "l1"), "жёсткая зажимная муфта")
     _positive(dims, ("d1", "d2", "l1"))
@@ -141,7 +154,7 @@ def _rigid_volume(dims: Mapping[str, float], length: float | None) -> float:
     big_r, rb = d1 / 2.0, d2 / 2.0
     w = SLIT_W * d1
     base = math.pi * (big_r ** 2 - rb ** 2) * big_l
-    slit = w * (big_r - rb) * big_l
+    slit = _slit_area(big_r, rb, w) * big_l
     screws = 4.0 * _screw_volume(d1, d2, w)
     return base - slit - screws
 
@@ -235,7 +248,7 @@ def _jaw_volume(dims: Mapping[str, float], length: float | None) -> float:
     cross = math.pi * r_sp ** 2 + 4.0 * _lobe_area(big_r, r_sp, hw)
     body = cross * e + math.pi * big_r ** 2 * (2.0 * hub)
     bore = math.pi * (r2 ** 2 * hub + rm ** 2 * e + r3 ** 2 * hub)
-    slit = w * (big_r - r2) * hub + w * (big_r - r3) * hub
+    slit = (_slit_area(big_r, r2, w) + _slit_area(big_r, r3, w)) * hub
     screws = _screw_volume(d1, d2, w) + _screw_volume(d1, d3, w)
     gaps = 4.0 * _gap_area(big_r, r_sp, hw) * g
     return body - bore - slit - screws - gaps
@@ -279,11 +292,13 @@ def _dedupe(points: list[Point]) -> list[Point]:
 
 # --- кулачково-дисковая муфта Олдхэма (GN 2243) ---------------------------------------------------------
 def _oldham_dims(dims: Mapping[str, float]) -> dict[str, float]:
-    big_l = dims["l1"]
-    g = GAP_L * big_l
+    d1, big_l = dims["d1"], dims["l1"]
+    g = max(GAP_L * big_l, GAP_MIN)
     td = DISC_L * big_l
     h = (big_l - 2.0 * g - td) / 2.0
-    return {"l1": big_l, "g": g, "td": td, "h": h, "rg": max(dims["d2"], dims["d3"], dims["d5"]) / 2.0}
+    rg = max(dims["d2"], dims["d3"], dims["d5"]) / 2.0
+    a = max(RIB_W * d1 / 2.0, rg + RIB_MARGIN * d1)
+    return {"l1": big_l, "g": g, "td": td, "h": h, "rg": rg, "a": a}
 
 
 def _oldham_profile(dims: Mapping[str, float]) -> list[Point]:
@@ -302,30 +317,46 @@ def _oldham_check(dims: Mapping[str, float], length: float | None) -> None:
     for key in ("d2", "d3", "d5"):
         if dims[key] >= dims["d1"]:
             raise ShapeError(f"отверстие {key} должно быть меньше наружного диаметра d1")
+    o = _oldham_dims(dims)
+    if o["a"] > RIB_MAX * dims["d1"] / 2.0:
+        raise ShapeError("отверстие слишком велико: для шипа Олдхэма не остаётся стенки")
+    if o["h"] <= 0.0:
+        raise ShapeError("длина l1 мала для двух ступиц, диска и зазоров")
+
+
+def _strip_in_circle(r: float, a: float) -> float:
+    """Площадь полосы |x| <= a внутри окружности радиуса r."""
+    if a >= r:
+        return math.pi * r * r
+    return 2.0 * (a * math.sqrt(r * r - a * a) + r * r * math.asin(a / r))
 
 
 def _oldham_volume(dims: Mapping[str, float], length: float | None) -> float:
     o = _oldham_dims(dims)
-    d1, d2, d3, d5 = dims["d1"], dims["d2"], dims["d3"], dims["d5"]
-    big_r, rg = d1 / 2.0, o["rg"]
-    theta = math.radians(TENON_HALF)
+    big_r, rg, a = dims["d1"] / 2.0, o["rg"], o["a"]
     solid = revolved_volume(_oldham_profile(dims))
-    gaps = 2.0 * (math.pi - theta) * (big_r ** 2 - rg ** 2) * o["g"]
-    return solid - gaps
+    rib = _strip_in_circle(big_r, a) - _strip_in_circle(rg, a)       # шип в зазоре: полоса минус отверстие
+    gap = math.pi * (big_r ** 2 - rg ** 2) - rib
+    return solid - 2.0 * gap * o["g"]
 
 
 def _oldham_build(part, dims: Mapping[str, float], length: float | None) -> None:
     d1 = dims["d1"]
     o = _oldham_dims(dims)
-    big_r, rg, h, g, td = d1 / 2.0, o["rg"], o["h"], o["g"], o["td"]
-    angle = 360.0 - 2.0 * TENON_HALF
+    big_r, h, g, td, a = d1 / 2.0, o["h"], o["g"], o["td"], o["a"]
+    through = 2.0 * d1
     _revolve_profile(part, _oldham_profile(dims))
+    # верхний зазор: остаётся шип-полоса |x| <= a (поперёк оси Z)
     with part.sketch("XOY") as sk:
-        sk.polyline([(rg, -h - g), (big_r, -h - g), (big_r, -h), (rg, -h)])
-    part.revolve(sk, axis="OY", angle=angle, cut=True)
+        sk.rect(a, -h - g, big_r * 1.05 - a, g)
+        sk.rect(-big_r * 1.05, -h - g, big_r * 1.05 - a, g)
+    part.cut_extrude(sk, through, direction="middle")
+    # нижний зазор: шип-полоса |z| <= a, перпендикулярно верхнему (эскиз на YOZ: вторая координата это −y)
+    y1, y2 = h + g + td, h + 2 * g + td
     with part.sketch("YOZ") as sk:
-        sk.polyline([(rg, h + g + td), (big_r, h + g + td), (big_r, h + 2 * g + td), (rg, h + 2 * g + td)])
-    part.revolve(sk, axis="OY", angle=angle, cut=True)
+        sk.polyline([(a, y1), (big_r * 1.05, y1), (big_r * 1.05, y2), (a, y2)])
+        sk.polyline([(-a, y1), (-big_r * 1.05, y1), (-big_r * 1.05, y2), (-a, y2)])
+    part.cut_extrude(sk, through, direction="middle")
 
 
 # --- чертежи --------------------------------------------------------------------------------------------
@@ -435,11 +466,14 @@ def draw_coupling_oldham(dims: Mapping[str, float], length: float | None = None)
 
 SHAPES: dict[str, Shape] = {
     "coupling_rigid": Shape("coupling_rigid", "Муфта жёсткая зажимная (прорезь и зажимные винты)",
-                            ("d1", "d2", "l1"), False, "", _rigid_check, _rigid_volume, _rigid_build),
+                            ("d1", "d2", "l1"), False, "", _rigid_check, _rigid_volume, _rigid_build,
+                            volume_tol=SCREW_TOL),
     "coupling_jaw": Shape("coupling_jaw", "Муфта кулачковая зажимная (кулачки и звёздочка)",
-                          ("d1", "d2", "d3", "l1", "hub"), False, "", _jaw_check, _jaw_volume, _jaw_build),
+                          ("d1", "d2", "d3", "l1", "hub"), False, "", _jaw_check, _jaw_volume, _jaw_build,
+                            volume_tol=SCREW_TOL),
     "coupling_jaw_seats": Shape("coupling_jaw_seats", "Муфта кулачковая с посадками (кулачки и звёздочка)",
-                                ("d1", "d2", "d3", "l1", "hub"), False, "", _jaw_check, _jaw_volume, _jaw_build),
+                                ("d1", "d2", "d3", "l1", "hub"), False, "", _jaw_check, _jaw_volume, _jaw_build,
+                            volume_tol=SCREW_TOL),
     "coupling_oldham": Shape("coupling_oldham", "Муфта кулачково-дисковая (Олдхэма)",
                              ("d1", "d2", "d3", "d5", "l1"), False, "", _oldham_check, _oldham_volume,
                              _oldham_build),

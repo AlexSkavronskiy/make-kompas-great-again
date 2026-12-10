@@ -176,22 +176,29 @@ class CouplingTests(unittest.TestCase):
                 self.assertAlmostEqual(got, expected, delta=max(expected * 0.04, 1e-6))
 
     def test_oldham_volume_matches_analytic_decomposition(self):
-        """Объём Олдхэма: ступицы + диск + два шипа (независимая раскладка по участкам)."""
+        """Объём Олдхэма: ступицы + диск + два шипа-полосы в зазорах (независимая раскладка, шип через интеграл)."""
         std = self.catalog.standards["elesa-gn2243-coupling-jaw"]
-        GAP_L, DISC_L, TENON_HALF = 0.04, 0.15, math.radians(10.0)
+
+        def strip(r, a, n=20000):                    # площадь полосы |x|<=a в круге r, численно (средние точки)
+            step = 2.0 * min(a, r) / n
+            return sum(2.0 * math.sqrt(max(r * r - (-min(a, r) + (i + 0.5) * step) ** 2, 0.0)) * step
+                       for i in range(n))
+
         for size in ("8 x 2-2", "38 x 20-20"):
             d = std.dims(size)
             big_l = d["l1"]
-            g, td = GAP_L * big_l, DISC_L * big_l
+            g, td = max(0.10 * big_l, 0.5), 0.30 * big_l
             h = (big_l - 2.0 * g - td) / 2.0
             big_r = d["d1"] / 2.0
             rg = max(d["d2"], d["d3"], d["d5"]) / 2.0
+            a = max(0.36 * d["d1"] / 2.0, rg + 0.06 * d["d1"])
+            rib = strip(big_r, a) - math.pi * rg * rg
             parts = (math.pi / 4.0 * ((d["d1"] ** 2 - d["d2"] ** 2) * h
                                        + (d["d1"] ** 2 - d["d3"] ** 2) * h
                                        + (d["d1"] ** 2 - d["d5"] ** 2) * td)
-                     + 2.0 * TENON_HALF * (big_r ** 2 - rg ** 2) * g)
+                     + 2.0 * rib * g)
             with self.subTest(size=size):
-                self.assertAlmostEqual(std.shape_obj.volume(d, None), parts, delta=parts * 1e-12)
+                self.assertAlmostEqual(std.shape_obj.volume(d, None), parts, delta=parts * 1e-7)
 
     def test_jaw_teeth_gaps_and_clamp_screws_are_recognisable(self):
         """Раунд 2: 2 кулачка на ступицу по осям, осевые зазоры, видимый зажимной винт (цековка + сквозное отверстие)."""
