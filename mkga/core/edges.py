@@ -60,7 +60,8 @@ class Edge:
             return f"#{self.index} окружность R{self.radius:g} через {p(self.start)}"
         if self.kind == "line":
             return f"#{self.index} отрезок {p(self.start)}-{p(self.end)} L{self.length:g}"
-        return f"#{self.index} {self.kind} {p(self.start)}-{p(self.end)} L{self.length:g}"
+        name = {"arc": f"дуга R{self.radius:g}"}.get(self.kind, "кривая")
+        return f"#{self.index} {name} {p(self.start)}-{p(self.end)} L{self.length:g}"
 
 
 def _axis(name: Any, where: str) -> int:
