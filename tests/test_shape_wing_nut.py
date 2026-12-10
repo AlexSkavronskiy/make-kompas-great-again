@@ -51,6 +51,38 @@ def slab_circle_area_numeric(width, thickness, radius, n=20000):
     return total
 
 
+def _shoelace(points):
+    acc = 0.0
+    n = len(points)
+    for i in range(n):
+        x1, y1 = points[i]
+        x2, y2 = points[(i + 1) % n]
+        acc += x1 * y2 - x2 * y1
+    return abs(acc) / 2.0
+
+
+def wing_outline_area(dims):
+    """Независимая площадь контура крыльев: центральный прямоугольник над ступицей + два крыла,
+    каждое из прямоугольника и верха (четырёхугольник с хордой + вписанная в угол ломаная).
+    Вписанная ломаная угла считается суммой треугольников (не шнуровкой, как в форме)."""
+    d2, e, h, m = dims["d2"], dims["e"], dims["h"], dims["m"]
+    r = d2 / 2.0
+    v = h - m
+    w = e / 2.0 - r
+    cr = 0.5 * min(w, v)             # радиус скругления вершины (условный, как в форме)
+    steps = 16                        # отрезков на угол (как _CORNER_STEPS в форме)
+    central = d2 * m                  # x ∈ [-r, r], y ∈ [-h, -v]
+    rect = w * m                      # крыло ниже верха ступицы
+    # Верх крыла: четырёхугольник (r,-v)-(e/2-cr,0)-(e/2,-cr)-(e/2,-v) с хордой...
+    top = _shoelace([(r, -v), (e / 2.0 - cr, 0.0), (e / 2.0, -cr), (e / 2.0, -v)])
+    # ...плюс область между хордой и вписанной ломаной: сумма треугольников минус треугольник хорды.
+    corner = 0.0
+    for i in range(steps):
+        corner += 0.5 * cr * cr * math.sin(math.pi / 2.0 / steps)
+    corner -= 0.5 * cr * cr           # треугольник хорды (центр, (e/2,-cr), (e/2-cr,0))
+    return central + 2.0 * (rect + top + corner)
+
+
 class WingNutShapeTests(unittest.TestCase):
     def test_catalog_loads_din315_without_problems(self):
         c = catalog()
@@ -78,6 +110,7 @@ class WingNutShapeTests(unittest.TestCase):
         bad = [dict(good, e=16),                 # крылья не выходят за ступицу
                dict(good, g=16),                 # крыло толще ступицы
                dict(good, m=21),                 # ступица выше общей высоты
+               dict(good, m=20),                 # ступица равна общей высоте (крылья не поднимаются)
                dict(good, d2=5),                 # отверстие не помещается в ступицу
                dict(good, g=0),                  # нулевая толщина
                dict(good, P=10)]                 # шаг больше диаметра: D1 < 0
@@ -98,11 +131,11 @@ class WingNutShapeTests(unittest.TestCase):
             d, p, d2, e, h, g, m = (dims[k] for k in ("d", "P", "d2", "e", "h", "g", "m"))
             r = d2 / 2.0
             rb = internal_minor_diameter(d, p) / 2.0
-            hub = math.pi * r * r * m
-            slab = e * h * g
-            overlap = slab_circle_area_numeric(e, g, r) * min(m, h)
-            hole = math.pi * rb * rb * m + slab_circle_area_numeric(e, g, rb) * max(0.0, h - m)
-            expected = hub + slab - overlap - hole
+            boss = math.pi * r * r * m
+            slab = wing_outline_area(dims) * g
+            overlap = slab_circle_area_numeric(e, g, r) * m
+            hole = math.pi * rb * rb * m
+            expected = boss + slab - overlap - hole
             with self.subTest(size=size):
                 self.assertAlmostEqual(SHAPES["wing_nut"].volume(dims, None), expected,
                                        delta=max(1e-6, expected * 1e-9))

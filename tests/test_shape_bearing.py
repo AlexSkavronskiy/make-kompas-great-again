@@ -2,7 +2,8 @@
 
 Форма `bearing_ball` лежит в `shape_bearing.py`. Пока оркестратор не добавил модуль в `shapes.EXTRA_MODULES`,
 тест регистрирует его сам (как это делает `shapes._load_extra`), затем загружает каталог.
-Объём сверяется с независимым расчётом через два цилиндра (наружный минус отверстие), а не формулой кольца.
+Объём сверяется с независимым расчётом через разложение на цилиндры и конусы (кольцо минус выточки под щиток
+минус четыре фаски 45°), а не формулой кольца и не `revolved_volume`.
 """
 
 import json
@@ -69,10 +70,20 @@ def make_ctx(tmp: Path):
 
 
 def independent_volume(dims) -> float:
-    """Объём кольца как разность двух сплошных цилиндров (независимо от revolved_volume)."""
-    outer = math.pi * (dims["D"] / 2.0) ** 2 * dims["B"]
-    hole = math.pi * (dims["d"] / 2.0) ** 2 * dims["B"]
-    return outer - hole
+    """Объём через разложение на цилиндры и конусы (независимо от revolved_volume / Паппа по всему профилю).
+
+    Кольцо минус две кольцевые выточки под щиток (глубина 0,4 мм) минус четыре фаски 45° (размер c = 0,075·B).
+    Каждая фаска это конус: треугольник площади c²/2 с центроидом на радиусе r ± c/3, объём по теореме Паппа.
+    """
+    d, big_d, width = dims["d"], dims["D"], dims["B"]
+    r_i, r_o = d / 2.0, big_d / 2.0
+    tr = (big_d - d) / 6.0
+    r_io, r_oi = r_i + tr, r_o - tr
+    c, h = 0.075 * width, 0.4
+    ring = math.pi * (r_o ** 2 - r_i ** 2) * width
+    grooves = 2.0 * math.pi * (r_oi ** 2 - r_io ** 2) * h
+    chamfer = 2.0 * math.pi * c ** 2 * (r_i + c / 3.0) + 2.0 * math.pi * c ** 2 * (r_o - c / 3.0)
+    return ring - grooves - chamfer
 
 
 CASES = ("608", "6204", "6312")
@@ -118,7 +129,9 @@ class BearingTests(unittest.TestCase):
     def test_checks_reject_bad_sizes_with_russian_text(self):
         from mkga_components.shapes import SHAPES, ShapeError
         good = dict(d=8, D=22, B=7)
-        bad = [dict(good, D=8), dict(good, D=7), dict(good, B=0), dict(good, d=-1), {"d": 8, "D": 22}]
+        bad = [dict(good, D=8), dict(good, D=7), dict(good, B=0), dict(good, d=-1), {"d": 8, "D": 22},
+               dict(good, B=0.7),            # ширина меньше двух выточек под щиток
+               dict(d=8, D=10, B=10)]        # фаска 45° больше радиальной толщины кольца
         for dims in bad:
             with self.subTest(dims=dims), self.assertRaises(ShapeError) as ctx:
                 SHAPES["bearing_ball"].check(dims, None)
