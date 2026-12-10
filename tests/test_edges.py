@@ -59,6 +59,14 @@ class FakePartEdgeTests(unittest.TestCase):
             part.fillet(vertical, 3)
             self.assertAlmostEqual(part.volume_mm3, 24000 - 4 * E.fillet_line_removed(3, 20), places=6)
 
+    def test_chamfer_of_top_edges_counts_corners_once_on_the_fake(self):
+        with Part.new(make_fake_kompas()) as part:
+            with part.sketch("XOY") as sk:
+                sk.rect(0, 0, 40, 30)
+            part.extrude(sk, 20)
+            part.chamfer(E.select_edges(part.edges(), {"max": "z"}), 2)
+            self.assertAlmostEqual(part.volume_mm3, 23730.666667, places=5)     # живой v25, 10.12.2026
+
     def test_needs_a_body_and_edges(self):
         with Part.new(make_fake_kompas()) as part:
             with self.assertRaises(ModelError):

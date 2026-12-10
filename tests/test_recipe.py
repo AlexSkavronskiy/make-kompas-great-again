@@ -616,7 +616,7 @@ class FilletChamferTests(unittest.TestCase):
         tol = evaluated["expect"]["volume_tol"]
         with build(parse(recipe_text(recipe)), make_fake_kompas()) as result:
             # фейк считает скругление точно, а фаску верхних рёбер без поправки углов (−4·d³/3).
-            self.assertAlmostEqual(result.volume_mm3, 24000 - 4 * (1 - math.pi / 4) * 25 * 10 - 100, places=6)
+            self.assertAlmostEqual(result.volume_mm3, 24000 - 4 * (1 - math.pi / 4) * 25 * 10 - 100 + 4 / 3, places=6)   # фейк: углы фаски, дуг нет
             self.assertAlmostEqual(result.volume_mm3, expected, delta=expected * tol)
 
         recipe = rounded_plate_recipe()

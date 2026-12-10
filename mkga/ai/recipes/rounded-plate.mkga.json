@@ -52,7 +52,7 @@
     }
   },
   "expect": {
-    "volume_mm3": "W*H*T - 4*(1-pi/4)*r**2*T - d**2*(W+H) + 4*d**3/3",
+    "volume_mm3": "W*H*T - 4*(1-pi/4)*r**2*T - d**2*(W+H-4*r) - pi*(r-d/3)*d**2",
     "volume_tol": 2e-4,
     "bbox_mm": ["-W/2", "-H/2", 0, "W/2", "H/2", "T"],
     "bbox_tol_mm": 0.001

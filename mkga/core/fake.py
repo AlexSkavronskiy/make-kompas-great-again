@@ -598,6 +598,11 @@ class FakeEdgeFeature(FakeShape):
                 d1, d2 = float(self.Distance1), float(self.Distance2)
                 total += (E.chamfer_circle_removed(edge.radius, d1) if edge.kind == "circle"
                           else E.chamfer_line_removed(d1, edge.length, d2))
+        if self.kind == "chamfer" and abs(float(self.Distance1) - float(self.Distance2)) < 1e-12:
+            # углы, где сходятся два ребра одной фаски, сняты один раз: + d³/3 на угол (как на живом v25)
+            ends = [p for item in items if item.edge.kind == "line" for p in (item.edge.start, item.edge.end)]
+            corners = sum(1 for i, p in enumerate(ends) for q in ends[i + 1:] if p == q)
+            total -= corners * float(self.Distance1) ** 3 / 3.0
         return total
 
 
