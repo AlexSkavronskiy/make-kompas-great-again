@@ -129,6 +129,23 @@ class CouplingTests(unittest.TestCase):
                 with self.subTest(standard=std_id, size=size):
                     std.shape_obj.check(std.dims(size), None)
 
+    def test_cpjc_uses_catalogue_depth_from_either_end(self):
+        from mkga_components.catalog import load_catalog
+        from tests.csg_eval import record
+
+        std = load_catalog(MOD_DIR / "data").standards["misumi-cpjc-jaw"]
+        self.assertEqual(len(std.sizes), 498)
+        for size in std.size_labels:
+            std.shape_obj.check(std.dims(size), None)
+        dims = std.dims("30 x 10-11")
+        self.assertEqual(dims["hub"], 11)
+        body = record(std.shape_obj, dims)
+        self.assertTrue(body.inside(5.25, -10.99, 0))
+        self.assertFalse(body.inside(5.25, -11.01, 0))
+        reversed_body = record(std.shape_obj, dict(dims, d2=dims["d3"], d3=dims["d2"]))
+        self.assertTrue(reversed_body.inside(5.25, -24.01, 0))
+        self.assertFalse(reversed_body.inside(5.25, -23.99, 0))
+
     def test_checks_reject_bad_sizes_with_russian_text(self):
         from mkga_components.shapes import SHAPES, ShapeError
         rigid = dict(d1=18, d2=6, l1=30)
