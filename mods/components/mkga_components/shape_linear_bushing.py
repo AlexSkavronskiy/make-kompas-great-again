@@ -2,9 +2,10 @@
 
 Контракт: mkga_components/shape_contract.md. Ось деталей OY, верх в плоскости XOZ (y = 0), тело ниже.
 
-Упрощения (подробно в notes таблиц): подшипники это гладкие тела вращения без шариков, сепаратора, уплотнений и
-канавок под стопорные кольца. У фланцевого подшипника фланец D1 толщиной H на торце входит в полную длину L;
-крепёжные отверстия d1 сквозные, зенковка d2/h не моделируется. Вал это гладкий цилиндр без фасок.
+Упрощения (подробно в notes таблиц): подшипники это тела вращения без шариков и сепаратора. У линейного LM
+моделируются две канавки под стопорные кольца и уплотнительные кольца на торцах (по условным размерам, выведенным
+из D и L — в таблице нет B/W/D1). У фланцевого LMF канавок под стопорные кольца нет; фланец D1 толщиной H на торце
+входит в полную длину L, крепёжные отверстия d1 сквозные, зенковка d2/h не моделируется. Вал это гладкий цилиндр.
 """
 
 from __future__ import annotations
@@ -12,15 +13,39 @@ from __future__ import annotations
 import math
 from typing import Mapping
 
-from .shapes import Point, Shape, ShapeError, _need, _positive, _revolve_profile
+from .shape_fit_common import paint
+from .shapes import Point, Shape, ShapeError, _need, _positive, _revolve_profile, revolved_volume
 
 HOLE_COUNT = 4      # по чертежу SAMICK LMF: четыре отверстия под 0/90/180/270
 
 
-# --- линейный подшипник LM: трубка D x L с отверстием d --------------------------------------------------------
+# --- линейный подшипник LM: втулка D x L с отверстием d, канавками и уплотнениями --------------------------------
+# В источнике (SAMICK) у канавок под стопорные кольца есть размеры B (положение), W (ширина) и D1 (диаметр дна), но
+# в этой таблице они не заданы, поэтому канавки и уплотнительные кольца строятся по УСЛОВНЫМ размерам из D:
+#   e = 0,5 мм            — радиальный уступ уплотнительного кольца (его наружный диаметр D − 1)
+#   s = 1,0 мм            — глубина уплотнительного кольца вдоль оси
+#   g = 0,02·D            — глубина канавки под стопорное кольцо (диаметр дна D1 = D − 2·g)
+#   W = max(1,0; 0,03·D)  — ширина канавки; канавка стоит сразу за уплотнением (отступ равен W)
+def _bushing_conditional(dims: Mapping[str, float]) -> tuple[float, float, float, float]:
+    return 0.5, 1.0, 0.02 * dims["D"], max(1.0, 0.03 * dims["D"])
+
+
 def _bushing_profile(dims: Mapping[str, float]) -> list[Point]:
-    r_in, r_out, length = dims["d"] / 2.0, dims["D"] / 2.0, dims["L"]
-    return [(r_in, 0.0), (r_out, 0.0), (r_out, -length), (r_in, -length)]
+    r_in, r_out, big_l = dims["d"] / 2.0, dims["D"] / 2.0, dims["L"]
+    e, s, g, W = _bushing_conditional(dims)
+    rs, rg = r_out - e, r_out - g                     # радиус уплотнения и дна канавки
+    B = s + W                                          # канавка от торца (сразу за уплотнением)
+    return [
+        (r_in, 0.0),
+        (rs, 0.0), (rs, -s),
+        (r_out, -s), (r_out, -B),
+        (rg, -B), (rg, -(B + W)),
+        (r_out, -(B + W)), (r_out, -(big_l - B - W)),
+        (rg, -(big_l - B - W)), (rg, -(big_l - B)),
+        (r_out, -(big_l - B)), (r_out, -(big_l - s)),
+        (rs, -(big_l - s)), (rs, -big_l),
+        (r_in, -big_l),
+    ]
 
 
 def _bushing_check(dims: Mapping[str, float], length: float | None) -> None:
@@ -28,14 +53,26 @@ def _bushing_check(dims: Mapping[str, float], length: float | None) -> None:
     _positive(dims, ("d", "D", "L"))
     if dims["D"] <= dims["d"]:
         raise ShapeError("наружный диаметр D должен быть больше диаметра отверстия d")
+    e, s, g, W = _bushing_conditional(dims)
+    r_out, r_in = dims["D"] / 2.0, dims["d"] / 2.0
+    if r_out - e <= r_in:
+        raise ShapeError("уступ уплотнительного кольца слишком глубокий для этого диаметра")
+    if r_out - g <= r_in:
+        raise ShapeError("канавка под стопорное кольцо прорезает отверстие")
+    if dims["L"] <= 2.0 * (s + 2.0 * W):
+        raise ShapeError("длина L слишком мала для двух канавок и двух уплотнений")
 
 
 def _bushing_volume(dims: Mapping[str, float], length: float | None) -> float:
-    return math.pi / 4.0 * (dims["D"] ** 2 - dims["d"] ** 2) * dims["L"]
+    return revolved_volume(_bushing_profile(dims))
 
 
 def _bushing_build(part, dims: Mapping[str, float], length: float | None) -> None:
+    # Одно тело вращения. Отдельные «кольца для цвета» внутри тела не строим: на КОМПАС такая операция ничего не
+    # добавляет и может не построиться.
+    paint(part, "metal")
     _revolve_profile(part, _bushing_profile(dims))
+    paint(part, "body")
 
 
 # --- фланцевый линейный подшипник LMF: корпус D x L, фланец D1 x H, четыре отверстия d1 на PCD ---------------
@@ -100,20 +137,22 @@ def _shaft_build(part, dims: Mapping[str, float], length: float | None) -> None:
 
 # --- чертежи ---------------------------------------------------------------------------------------------------
 def draw_linear_bushing(dims: Mapping[str, float], length: float | None = None):
-    """Подшипник LM: вид сбоку (отверстие невидимой линией) и вид с торца."""
+    """Подшипник LM: вид сбоку (корпус с канавками и уплотнениями, отверстие) и вид с торца."""
     d, big_d, big_l = dims["d"], dims["D"], dims["L"]
+    e, _s, _g, _W = _bushing_conditional(dims)
+    rs = big_d / 2.0 - e
+    pts = _bushing_profile(dims)
     gap = 0.18 * max(big_d, big_l)
     text = 0.03 * max(big_d, big_l) + 0.3
     prims: list = []
-    prims += _rect(-big_d / 2.0, 0.0, big_d / 2.0, -big_l)
-    prims += [Line(-d / 2.0, 0.0, -d / 2.0, -big_l, HIDDEN), Line(d / 2.0, 0.0, d / 2.0, -big_l, HIDDEN)]
+    prims += [Poly(tuple(pts), "#C4C7CB"), Poly(tuple((-x, y) for x, y in pts), "#C4C7CB")]
     _center_v(prims, 0.0, gap * 0.5, -big_l - gap * 0.5)
     dim_h(prims, -big_d / 2.0, big_d / 2.0, 0.0, gap, f"D {num(big_d)}", text)
     dim_h(prims, -d / 2.0, d / 2.0, -big_l, -big_l - gap, f"d {num(d)}", text)
     dim_v(prims, -big_l, 0.0, big_d / 2.0, big_d / 2.0 + gap, f"L {num(big_l)}", text)
     side = (-big_d / 2.0 - gap * 0.6, -big_l - gap * 1.8, big_d / 2.0 + gap * 2.8, gap * 1.8)
     cx, cy = side[2] + gap + big_d / 2.0, -big_l / 2.0
-    prims += [Circle(cx, cy, big_d / 2.0), Circle(cx, cy, d / 2.0)]
+    prims += [Circle(cx, cy, big_d / 2.0), Circle(cx, cy, rs, THIN), Circle(cx, cy, d / 2.0)]
     _center_h(prims, cx - big_d / 2.0 - gap * 0.5, cx + big_d / 2.0 + gap * 0.5, cy)
     _center_v(prims, cx, cy - big_d / 2.0 - gap * 0.5, cy + big_d / 2.0 + gap * 0.5)
     end = (cx - big_d / 2.0 - gap * 0.6, cy - big_d / 2.0 - gap * 0.6,
@@ -203,4 +242,4 @@ LEGENDS: dict[str, list[tuple[str, str, str]]] = {
 
 # drawing импортируется после словарей: shapes и drawing подгружают модули форм друг из друга, и такой порядок
 # не оставляет этот модуль без DRAWERS/LEGENDS в момент, когда drawing обходит EXTRA_MODULES.
-from .drawing import Circle, HIDDEN, Line, THIN, _center_h, _center_v, _finish, _poly, _rect, dim_h, dim_v, num  # noqa: E402
+from .drawing import Circle, HIDDEN, Line, Poly, THIN, _center_h, _center_v, _finish, _poly, _rect, dim_h, dim_v, num  # noqa: E402
