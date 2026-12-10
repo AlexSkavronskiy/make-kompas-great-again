@@ -25,6 +25,13 @@ STANDARD_IDS = ("hiwin-hgr-rail", "hiwin-mgn-rail", "hiwin-hgh-block", "hiwin-hg
 # Крупный шаг ISO 261 для независимого расчёта внутреннего диаметра гладких отверстий под резьбу.
 PITCH = {2.0: 0.4, 2.5: 0.45, 3.0: 0.5, 3.5: 0.6, 4.0: 0.7, 5.0: 0.8, 6.0: 1.0, 8.0: 1.25, 10.0: 1.5}
 
+# Условные (производные) размеры форм: повторены здесь для НЕЗАВИСИМОГО расчёта объёма (не через код формы).
+RAIL_CHAMFER, RAIL_GROOVE_Y, RAIL_GROOVE_W = 0.06, 0.6, 0.2
+CAP_W, SEAL_W, CAP_L, SEAL_L = 0.025, 0.015, 0.10, 0.04
+LIP_D, LIP_H, LIP_Y = 0.06, 0.20, 0.50
+FLANGE_T, FLANGE_W = 0.28, 0.15
+NIPPLE_R, NIPPLE_H = 0.06, 0.10
+
 
 def setUpModule():
     sys.path.insert(0, str(MOD_DIR))
@@ -79,11 +86,16 @@ def rail_holes(dims, length):
 
 
 def independent_rail_volume(dims, length):
-    """Призма минус n отверстий: сквозная часть d на высоте (HR − h) и зенковка D на глубине h."""
+    """Сечение (прямоугольник минус фаски и дорожки) на длину минус отверстия; расчёт не через код формы."""
+    wr, hr = dims["WR"], dims["HR"]
+    ch = RAIL_CHAMFER * hr
+    gw = RAIL_GROOVE_W * hr
+    gd = gw / 2.0
+    area = wr * hr - ch * ch - gw * gd     # две фаски (ch²/2 каждая) и две дорожки (gw·gd/2 каждая)
     holes = len(rail_holes(dims, length))
-    through = math.pi * (dims["d"] / 2.0) ** 2 * (dims["HR"] - dims["h"])
+    through = math.pi * (dims["d"] / 2.0) ** 2 * (hr - dims["h"])
     counterbore = math.pi * (dims["D"] / 2.0) ** 2 * dims["h"]
-    return dims["WR"] * dims["HR"] * float(length) - holes * (through + counterbore)
+    return area * float(length) - holes * (through + counterbore)
 
 
 def independent_minor(diameter):
@@ -91,11 +103,26 @@ def independent_minor(diameter):
 
 
 def independent_block_volume(dims, length=None):
-    box_height, channel = dims["H"] - dims["H1"], dims["HR"] - dims["H1"]
-    depth = dims.get("Md", box_height)
-    depth = min(depth, box_height)
-    hole = math.pi * (independent_minor(dims["M"]) / 2.0) ** 2 * depth
-    return (dims["W"] * box_height - dims["WR"] * channel) * dims["L"] - 4.0 * hole
+    """Корпус (тавр у фланцевой) + крышки + уплотнения минус паз, плюс губы, минус отверстия, плюс штуцер."""
+    w, h, h1, big_l = dims["W"], dims["H"], dims["H1"], dims["L"]
+    wr, hr = dims["WR"], dims["HR"]
+    bh, cd = h - h1, hr - h1
+    flange = "Md" not in dims
+    wb = w - 2.0 * FLANGE_W * w if flange else w
+    ft = FLANGE_T * bh if flange else 0.0
+    ca, sa = CAP_W * w, SEAL_W * w
+    cl, sl = CAP_L * big_l, SEAL_L * big_l
+    ld, lh = LIP_D * wr, LIP_H * hr
+    seal_area = (wb - 2.0 * ca - 2.0 * sa) * bh
+    cap_area = (wb - 2.0 * ca) * bh
+    body_area = wb * bh + ft * (w - wb)
+    v = seal_area * (2.0 * sl) + cap_area * (2.0 * cl) + body_area * (big_l - 2.0 * sl - 2.0 * cl)
+    v -= wr * cd * big_l
+    v += 2.0 * ld * lh * big_l
+    depth = ft if flange else min(dims.get("Md", bh), bh)
+    v -= 4.0 * math.pi * (independent_minor(dims["M"]) / 2.0) ** 2 * depth
+    v += 2.0 * math.pi * (NIPPLE_R * w) ** 2 * (NIPPLE_H * w)   # штуцер смазки: выступы с двух торцов
+    return v
 
 
 RAIL_CASES = (("hiwin-hgr-rail", "HGR15", 140), ("hiwin-hgr-rail", "HGR35", 1000),
@@ -220,9 +247,11 @@ class LinearGuideCatalogTests(unittest.TestCase):
         hgw = self.catalog.standards["hiwin-hgw-block"].dims("HGW20CC")
         self.assertLess(hgh["Md"], hgh["H"] - hgh["H1"])
         self.assertNotIn("Md", hgw)
-        # отсутствие Md означает сквозное отверстие на всю высоту коробки
+        # у HGW нет Md: отверстия на всю толщину фланца ft; объём сверяется с независимым расчётом
         self.assertAlmostEqual(SHAPES["linear_block"].volume(hgw, None),
                                independent_block_volume(hgw), delta=1e-9)
+        # фланцевая каретка шире обычной при той же ширине рельса
+        self.assertGreater(hgw["W"], hgh["W"])
 
     def test_drawings_and_legends_work_for_every_row(self):
         from mkga_components import drawing
