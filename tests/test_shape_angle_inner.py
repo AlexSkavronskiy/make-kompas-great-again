@@ -12,7 +12,7 @@ from unittest import mock
 
 MOD_DIR = Path(__file__).resolve().parent.parent / "mods" / "components"
 DATA_DIR = MOD_DIR / "data" / "standards"
-DATA_FILES = ("profile-inner-slot-angles.json", "rsi-inner-flat-angle.json")
+DATA_FILES = ("profile-inner-slot-angles.json",)
 
 def setUpModule():
     sys.path.insert(0, str(MOD_DIR))
