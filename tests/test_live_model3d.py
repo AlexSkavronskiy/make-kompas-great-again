@@ -218,7 +218,11 @@ class LiveArcThreadPropertyTests(unittest.TestCase):
 class LiveFilletChamferTests(unittest.TestCase):
     """A25: скругления и фаски по рёбрам, выбранным селектором (`mkga.core.edges`). Формулы сверены на v25."""
 
-    setUpClass = LiveModel3dTests.setUpClass
+    @classmethod
+    def setUpClass(cls):
+        from mkga.core.kompas import connect
+        cls.k = connect()
+
     setUp = LiveModel3dTests.setUp
     tearDown = LiveModel3dTests.tearDown
     disc = LiveModel3dTests.disc
