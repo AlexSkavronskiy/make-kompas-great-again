@@ -358,7 +358,7 @@ class AgentWindowTests(unittest.TestCase):
         self.assertTrue(self._pump(10, lambda: not window._running), "ход не завершился")
         transcript = window.text.get("1.0", "end")
         self.assertIn("Привет: Как дела", transcript)
-        self.assertIn("План:", transcript)
+        self.assertIn("План (", transcript)
         first = window.acp._session
         self.assertTrue(first is not None and first.alive)
         self._send("Ещё")

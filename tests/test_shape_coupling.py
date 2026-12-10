@@ -1,8 +1,9 @@
-"""Проверки форм C04 «муфты Elesa-Ganter» без КОМПАС: таблицы, размеры, объём, чертёж, сборка на фейке и сверка массы.
+"""Проверки форм C04 «муфты» без КОМПАС: таблицы, размеры, объём, чертёж, сборка на фейке.
 
-Формы `coupling_rigid` и `coupling_jaw` лежат в `shape_coupling.py`. Пока оркестратор не добавил модуль в
-`shapes.EXTRA_MODULES`, тест регистрирует его сам. Объём сверяется независимым расчётом через цилиндры, а масса
-каталога сравнивается с объёмом × плотность только печатью отношения (без проверки: модель упрощена).
+Формы `coupling_rigid` (GN 2264), `coupling_oldham` (GN 2243), `coupling_jaw` (ROTEX GS) и `coupling_jaw_seats`
+(CPJC) лежат в `shape_coupling.py` и подключаются сами через `shapes.EXTRA_MODULES`. Объём сверяется независимым
+расчётом через CSG-вычисление записи построения (`tests.csg_eval`); масса каталога сравнивается с объёмом × плотность
+только печатью отношения (модель упрощена).
 """
 
 import json
@@ -17,9 +18,21 @@ from unittest import mock
 
 MOD_DIR = Path(__file__).resolve().parent.parent / "mods" / "components"
 DATA_DIR = MOD_DIR / "data" / "standards"
-DATA_FILES = ("elesa-gn2264-coupling-rigid.json", "elesa-gn2243-coupling-jaw.json")
-STANDARD_IDS = ("elesa-gn2264-coupling-rigid", "elesa-gn2243-coupling-jaw")
+DATA_FILES = ("elesa-gn2264-coupling-rigid.json", "elesa-gn2243-coupling-jaw.json",
+              "ktr-rotex-gs-jaw.json", "misumi-cpjc-jaw.json")
+STANDARD_IDS = ("elesa-gn2264-coupling-rigid", "elesa-gn2243-coupling-jaw", "ktr-rotex-gs-jaw",
+                "misumi-cpjc-jaw")
+EXPECTED_SHAPE = {"elesa-gn2264-coupling-rigid": "coupling_rigid",
+                  "elesa-gn2243-coupling-jaw": "coupling_oldham",
+                  "ktr-rotex-gs-jaw": "coupling_jaw",
+                  "misumi-cpjc-jaw": "coupling_jaw_seats"}
+EXPECTED_COUNT = {"elesa-gn2264-coupling-rigid": 13, "elesa-gn2243-coupling-jaw": 30,
+                  "ktr-rotex-gs-jaw": 7, "misumi-cpjc-jaw": 498}
 DENSITY = {"elesa-gn2264-coupling-rigid": 7.85, "elesa-gn2243-coupling-jaw": 2.7}
+# Типоразмеры для независимой сверки объёма через CSG (без Oldham: там частичное вращение, csg_eval его не строит).
+CSG_CASES = (("elesa-gn2264-coupling-rigid", "18 x 6"), ("elesa-gn2264-coupling-rigid", "85 x 50"),
+             ("ktr-rotex-gs-jaw", "5 (5-5)"), ("ktr-rotex-gs-jaw", "24 (28-28)"),
+             ("misumi-cpjc-jaw", "14 x 3-3"), ("misumi-cpjc-jaw", "65 x 15-35"))
 
 
 def setUpModule():
@@ -32,22 +45,9 @@ def tearDownModule():
         del sys.modules[name]
 
 
-def register_extra():
-    """Подключить формы модуля так же, как shapes._load_extra (пока его нет в EXTRA_MODULES)."""
-    import importlib
-    from mkga_components import drawing, shapes
-    module = importlib.import_module("mkga_components.shape_coupling")
-    for shape_id, shape in module.SHAPES.items():
-        if shape_id not in shapes.SHAPES:
-            shapes.SHAPES[shape_id] = shape
-    drawing.DRAWERS.update(module.DRAWERS)
-    drawing.LEGENDS.update(module.LEGENDS)
-
-
 def make_catalog(tmp: Path):
     """Каталог из настоящих файлов задания: временная встроенная папка, чтобы чужие таблицы не влияли."""
     from mkga_components.catalog import load_catalog
-    register_extra()
     builtin = tmp / "builtin"
     (builtin / "standards").mkdir(parents=True)
     categories = [{"id": "transmission", "name": "Подшипники и передачи",
@@ -68,20 +68,16 @@ def make_ctx(tmp: Path):
     return ctx, kompas
 
 
-def independent_rigid_volume(dims) -> float:
-    return math.pi * (dims["d1"] / 2.0) ** 2 * dims["l1"] - math.pi * (dims["d2"] / 2.0) ** 2 * dims["l1"]
-
-
-def independent_jaw_volume(dims) -> float:
-    """Два участка по l1/2: каждый это наружный цилиндр минус цилиндр своего отверстия."""
-    half = dims["l1"] / 2.0
-    top = math.pi * (dims["d1"] / 2.0) ** 2 * half - math.pi * (dims["d2"] / 2.0) ** 2 * half
-    bottom = math.pi * (dims["d1"] / 2.0) ** 2 * half - math.pi * (dims["d3"] / 2.0) ** 2 * half
-    return top + bottom
+def csg_volume(shape_obj, dims, n: int = 200_000) -> float:
+    """Независимый объём: CSG-вычисление записи построения методом Монте-Карло."""
+    from tests.csg_eval import record
+    return record(shape_obj, dims).volume(n)
 
 
 CASES = (("elesa-gn2264-coupling-rigid", "18 x 6"), ("elesa-gn2264-coupling-rigid", "85 x 50"),
-         ("elesa-gn2243-coupling-jaw", "8 x 2-2"), ("elesa-gn2243-coupling-jaw", "38 x 20-20"))
+         ("elesa-gn2243-coupling-jaw", "8 x 2-2"), ("elesa-gn2243-coupling-jaw", "38 x 20-20"),
+         ("ktr-rotex-gs-jaw", "5 (5-5)"), ("ktr-rotex-gs-jaw", "24 (28-28)"),
+         ("misumi-cpjc-jaw", "14 x 3-3"), ("misumi-cpjc-jaw", "65 x 15-35"))
 
 
 class CouplingTests(unittest.TestCase):
@@ -97,16 +93,14 @@ class CouplingTests(unittest.TestCase):
 
     def test_tables_load_without_problems(self):
         self.assertEqual(self.catalog.problems, [])
-        expected = {"elesa-gn2264-coupling-rigid": (13, "coupling_rigid"),
-                    "elesa-gn2243-coupling-jaw": (30, "coupling_jaw")}
-        for std_id, (count, shape_id) in expected.items():
+        for std_id in STANDARD_IDS:
             std = self.catalog.standards[std_id]
             with self.subTest(standard=std_id):
-                self.assertEqual(len(std.sizes), count)
+                self.assertEqual(len(std.sizes), EXPECTED_COUNT[std_id])
                 self.assertEqual(std.category, "transmission")
                 self.assertEqual(std.subcategory, "couplings")
                 self.assertEqual(std.section, "other")
-                self.assertEqual(std.shape, shape_id)
+                self.assertEqual(std.shape, EXPECTED_SHAPE[std_id])
                 self.assertFalse(std.verified)
                 self.assertTrue(std.source)
 
@@ -114,7 +108,9 @@ class CouplingTests(unittest.TestCase):
         from mkga_components.shapes import SHAPES
         expected = {
             "coupling_rigid": ("", ("d1", "d2", "l1")),
-            "coupling_jaw": ("", ("d1", "d2", "d3", "l1")),
+            "coupling_jaw": ("", ("d1", "d2", "d3", "l1", "hub")),
+            "coupling_jaw_seats": ("", ("d1", "d2", "d3", "l1", "hub")),
+            "coupling_oldham": ("", ("d1", "d2", "d3", "d5", "l1")),
         }
         for shape_id, (threaded, required) in expected.items():
             shape = SHAPES[shape_id]
@@ -129,39 +125,115 @@ class CouplingTests(unittest.TestCase):
                 with self.subTest(standard=std_id, size=size):
                     std.shape_obj.check(std.dims(size), None)
 
+    def test_cpjc_uses_catalogue_depth_from_either_end(self):
+        from mkga_components.catalog import load_catalog
+        from tests.csg_eval import record
+
+        std = load_catalog(MOD_DIR / "data").standards["misumi-cpjc-jaw"]
+        self.assertEqual(len(std.sizes), 498)
+        dims = std.dims("30 x 10-11")          # d1=30, d2=10, d3=11, hub=11
+        self.assertEqual(dims["hub"], 11)
+        body = record(std.shape_obj, dims)
+        # посадка сверху длиной hub: на радиусе 5.25 стенка есть при y > -hub и нет в средней зоне (большая посадка 5.5)
+        self.assertTrue(body.inside(-5.25, -10.99, 0))
+        self.assertFalse(body.inside(-5.25, -11.01, 0))
+        reversed_body = record(std.shape_obj, dict(dims, d2=dims["d3"], d3=dims["d2"]))
+        self.assertTrue(reversed_body.inside(-5.25, -24.01, 0))
+        self.assertFalse(reversed_body.inside(-5.25, -23.99, 0))
+
     def test_checks_reject_bad_sizes_with_russian_text(self):
         from mkga_components.shapes import SHAPES, ShapeError
         rigid = dict(d1=18, d2=6, l1=30)
-        jaw = dict(d1=20, d2=6, d3=8, l1=21.6)
+        jaw = dict(d1=30, d2=10, d3=11, l1=35, hub=11)
+        oldham = dict(d1=8, d2=2, d3=2, d5=3.1, l1=9.6)
         bad = [
             ("coupling_rigid", dict(rigid, d2=18)),
             ("coupling_rigid", dict(rigid, d2=20)),
             ("coupling_rigid", dict(rigid, l1=0)),
             ("coupling_rigid", {"d1": 18, "d2": 6}),
-            ("coupling_jaw", dict(jaw, d2=20)),
-            ("coupling_jaw", dict(jaw, d3=20)),
-            ("coupling_jaw", dict(jaw, l1=0)),
-            ("coupling_jaw", {"d1": 20, "d2": 6, "d3": 8}),
+            ("coupling_jaw", dict(jaw, d2=30)),
+            ("coupling_jaw", dict(jaw, d3=30)),
+            ("coupling_jaw", dict(jaw, hub=18)),
+            ("coupling_jaw", {"d1": 30, "d2": 10, "d3": 11, "l1": 35}),
+            ("coupling_jaw_seats", dict(jaw, d1=8)),
+            ("coupling_oldham", dict(oldham, d5=8)),
+            ("coupling_oldham", {"d1": 8, "d2": 2, "d3": 2, "l1": 9.6}),
         ]
         for shape_id, dims in bad:
             with self.subTest(shape=shape_id, dims=dims), self.assertRaises(ShapeError) as ctx:
                 SHAPES[shape_id].check(dims, None)
             self.assertRegex(str(ctx.exception), "[А-Яа-я]")
 
-    def test_volumes_match_independent_cylinder_calculation(self):
-        cases = (("elesa-gn2264-coupling-rigid", "18 x 6", independent_rigid_volume),
-                 ("elesa-gn2264-coupling-rigid", "85 x 50", independent_rigid_volume),
-                 ("elesa-gn2243-coupling-jaw", "8 x 2-2", independent_jaw_volume),
-                 ("elesa-gn2243-coupling-jaw", "20 x 6-8", independent_jaw_volume),
-                 ("elesa-gn2243-coupling-jaw", "38 x 20-20", independent_jaw_volume))
-        for std_id, size, counter in cases:
+    def test_volumes_match_independent_csg_calculation(self):
+        for std_id, size in CSG_CASES:
             std = self.catalog.standards[std_id]
             dims = std.dims(size)
             expected = std.shape_obj.volume(dims, None)
-            got = counter(dims)
+            got = csg_volume(std.shape_obj, dims)
             with self.subTest(standard=std_id, size=size):
                 self.assertGreater(expected, 0.0)
-                self.assertAlmostEqual(got, expected, delta=expected * 1e-12)
+                # Монте-Карло на 200000 точках: допуск 4 % относительных.
+                self.assertAlmostEqual(got, expected, delta=max(expected * 0.04, 1e-6))
+
+    def test_oldham_volume_matches_analytic_decomposition(self):
+        """Объём Олдхэма: ступицы + диск + два шипа-полосы в зазорах (независимая раскладка, шип через интеграл)."""
+        std = self.catalog.standards["elesa-gn2243-coupling-jaw"]
+
+        def strip(r, a, n=20000):                    # площадь полосы |x|<=a в круге r, численно (средние точки)
+            step = 2.0 * min(a, r) / n
+            return sum(2.0 * math.sqrt(max(r * r - (-min(a, r) + (i + 0.5) * step) ** 2, 0.0)) * step
+                       for i in range(n))
+
+        for size in ("8 x 2-2", "38 x 20-20"):
+            d = std.dims(size)
+            big_l = d["l1"]
+            g, td = max(0.10 * big_l, 0.5), 0.30 * big_l
+            h = (big_l - 2.0 * g - td) / 2.0
+            big_r = d["d1"] / 2.0
+            rg = max(d["d2"], d["d3"], d["d5"]) / 2.0
+            a = 0.34 * d["d1"] / 2.0
+            rib = strip(big_r, a) - strip(rg, a)
+            parts = (math.pi / 4.0 * ((d["d1"] ** 2 - d["d2"] ** 2) * h
+                                       + (d["d1"] ** 2 - d["d3"] ** 2) * h
+                                       + (d["d1"] ** 2 - d["d5"] ** 2) * td)
+                     + 2.0 * rib * g)
+            with self.subTest(size=size):
+                self.assertAlmostEqual(std.shape_obj.volume(d, None), parts, delta=parts * 1e-7)
+
+    def test_jaw_teeth_gaps_and_clamp_screws_are_recognisable(self):
+        """Раунд 2: 2 кулачка на ступицу по осям, осевые зазоры, видимый зажимной винт (цековка + сквозное отверстие)."""
+        from mkga_components.catalog import load_catalog
+        from tests.csg_eval import record
+
+        std = load_catalog(MOD_DIR / "data").standards["ktr-rotex-gs-jaw"]
+        d = std.dims("24 (28-28)")
+        big_r, hub, big_l = d["d1"] / 2.0, d["hub"], d["l1"]
+        e = big_l - 2.0 * hub
+        g = max(0.06 * big_l, 0.6)
+        ymid = -(hub + e / 2.0)
+        body = record(std.shape_obj, d)
+        # средняя зона: 4 кулачка по осям, по диагонали утоплено до звёздочки
+        self.assertTrue(body.inside(big_r - 0.5, ymid, 0), "кулачок +X")
+        self.assertTrue(body.inside(-(big_r - 0.5), ymid, 0), "кулачок -X")
+        self.assertTrue(body.inside(0, ymid, big_r - 0.5), "кулачок +Z")
+        self.assertTrue(body.inside(0, ymid, -(big_r - 0.5)), "кулачок -Z")
+        self.assertFalse(body.inside(0.9 * big_r * 0.7071, ymid, 0.9 * big_r * 0.7071), "диагональ утоплена")
+        # осевые зазоры отделяют кулачки от противоположной ступицы
+        self.assertFalse(body.inside(0.9 * big_r, -(big_l - hub) + g / 2.0, 0), "кулачок +X срезан у ступицы B")
+        self.assertTrue(body.inside(0, -(big_l - hub) + g / 2.0, 0.9 * big_r), "кулачок +Z цел у ступицы B")
+        self.assertFalse(body.inside(0, -hub - g / 2.0, 0.9 * big_r), "кулачок +Z срезан у ступицы A")
+        self.assertTrue(body.inside(0.9 * big_r, -hub - g / 2.0, 0), "кулачок +X цел у ступицы A")
+
+        # жёсткая муфта: цековка шире тела винта, сквозное отверстие видно с −Z стороны
+        rigid = load_catalog(MOD_DIR / "data").standards["elesa-gn2264-coupling-rigid"]
+        rd = rigid.dims("18 x 6")
+        d1, d2, l1 = rd["d1"], rd["d2"], rd["l1"]
+        r_s = min(0.045 * d1, 2.0)
+        x_s = (d1 + d2) / 4.0
+        y_s = -l1 / 6.0
+        rbody = record(rigid.shape_obj, rd)
+        self.assertFalse(rbody.inside(x_s + r_s * 0.5, y_s, 1.0), "тело винта внутри цековки (+Z)")
+        self.assertTrue(rbody.inside(x_s + r_s * 1.2, y_s, -1.0), "цековка шире тела винта (материал с −Z)")
 
     def test_drawings_and_legends_work_for_every_row(self):
         from mkga_components import drawing
@@ -170,10 +242,10 @@ class CouplingTests(unittest.TestCase):
             for size in std.size_labels:
                 dims = std.dims(size)
                 with self.subTest(standard=std_id, size=size):
-                    d = drawing.draw(std.shape, dims, None)
-                    self.assertTrue(d.prims)
-                    self.assertTrue(d.width > 0 and d.height > 0 and all(math.isfinite(v) for v in d.bounds))
-                    ET.fromstring(drawing.to_svg(d))
+                    dr = drawing.draw(std.shape, dims, None)
+                    self.assertTrue(dr.prims)
+                    self.assertTrue(dr.width > 0 and dr.height > 0 and all(math.isfinite(v) for v in dr.bounds))
+                    ET.fromstring(drawing.to_svg(dr))
                     rows = drawing.legend(std.shape, dims, None)
                     self.assertTrue(rows)
                     self.assertTrue(all(_value for _letter, _meaning, _value in rows))

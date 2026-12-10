@@ -55,6 +55,10 @@ EXPECTED = {
         50 * 20 * 4 - 30 * 6 * 4, [4, 20, 50]),
     10: ("Усечённый конус вращением: радиусы 10 и 5, высота 20, осевое отверстие Ø4 сквозное",
          math.pi / 3 * 20 * (10 ** 2 + 10 * 5 + 5 ** 2) - math.pi * 2 ** 2 * 20, [20, 20, 20]),
+    11: ("Фланец: Ø60, толщина 8, четыре отверстия Ø6 на окружности Ø45 равномерно, фаска 1×1 мм на верхней наружной кромке",
+         math.pi * 30 ** 2 * 8 - 4 * math.pi * 3 ** 2 * 8 - math.pi * (30 - 1 / 3), [8, 60, 60]),
+    12: ("Пластина 60×40×10, четыре вертикальных ребра скруглены радиусом 5 мм",
+         60 * 40 * 10 - 4 * (1 - math.pi / 4) * 5 ** 2 * 10, [10, 40, 60]),
 }
 
 
@@ -95,8 +99,8 @@ class TasksTests(unittest.TestCase):
         self.tool = load_tool()
         self.tasks = self.tool.load_tasks()
 
-    def test_ten_tasks_and_formulas_match_the_normative_table(self):
-        self.assertEqual(len(self.tasks), 10)
+    def test_tasks_and_formulas_match_the_normative_table(self):
+        self.assertEqual(len(self.tasks), 12)
         for task in self.tasks:
             number = task["id"]
             with self.subTest(task=number):
@@ -249,7 +253,7 @@ class TableTests(unittest.TestCase):
         table = self.tool.render_table([first, second, beta])
 
         self.assertIn(self.tool.FAKE_NOTE, table)
-        self.assertIn("| Модель | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | Успешных |", table)
+        self.assertIn("| Модель | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | Успешных |", table)
         self.assertIn("| alpha |", table)
         self.assertIn("| beta |", table)
         self.assertIn("| ок 1/2 ", table)          # задание 2 у alpha: 1 удача из 2 прогонов

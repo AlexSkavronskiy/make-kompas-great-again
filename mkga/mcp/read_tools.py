@@ -24,6 +24,7 @@ from typing import Any
 from ..core import api5
 from ..core import assembly as assembly_recipe
 from ..core import constants as C
+from ..core import selection
 from ..core.inspect3d import summarize
 from ..core.kompas import KompasError
 from ..core.recipe import RecipeError, evaluate, parse
@@ -111,6 +112,13 @@ def _num(value: Any) -> str:
     if isinstance(value, (int, float)):
         return f"{round(float(value), 3):g}"
     return str(value)
+
+
+def _point(value: Any) -> str:
+    """Точка или вектор (x, y, z) короткой строкой; не число — как есть."""
+    if not isinstance(value, (tuple, list)):
+        return str(value)
+    return "(" + ", ".join(_num(v) for v in value) + ")"
 
 
 def _edition(kompas) -> str:
@@ -528,6 +536,68 @@ def recipe_validate(env: ToolEnv, arguments: dict) -> ToolResult:
     })
 
 
+# --- выделение (A27) -------------------------------------------------------------------------------
+def describe_selection(items: list[dict]) -> str:
+    """Короткое русское описание выделенного для человека и модели: «Выделено в КОМПАС: грань плоская, ...»."""
+    parts: list[str] = []
+    for item in items:
+        kind = item.get("kind")
+        if kind == "face":
+            if item.get("surface") == "plane":
+                text = (f"грань плоская, точка {_point(item.get('point'))}, "
+                        f"нормаль {_point(item.get('normal'))}, площадь {_num(item.get('area_mm2'))} мм²")
+            elif item.get("surface") == "cylinder":
+                hole = "отверстие" if item.get("hole") else "цилиндр"
+                text = (f"{hole} Ø{_num(item.get('radius', 0) * 2)}, ось через "
+                        f"{_point(item.get('axis_point'))} направление {_point(item.get('axis_dir'))}")
+            else:
+                text = f"грань, точка {_point(item.get('point'))}, нормаль {_point(item.get('normal'))}"
+        elif kind == "edge":
+            text = f"ребро {item.get('curve', 'другое')}, длина {_num(item.get('length_mm'))} мм"
+            if item.get("radius") is not None:
+                text += f", радиус {_num(item.get('radius'))}"
+        elif kind == "plane":
+            text = f"плоскость {item.get('name')}"
+        elif kind == "axis":
+            text = f"ось {item.get('name')}"
+        else:
+            text = "объект"
+        component = item.get("component")
+        if component:
+            text += f", компонент {component.get('file') or component.get('name') or ''}"
+        parts.append(text)
+    if not parts:
+        return ""
+    return "Выделено в КОМПАС: " + "; ".join(parts) + "."
+
+
+def kompas_selection(env: ToolEnv, arguments: dict) -> ToolResult:
+    kompas, problem = _connect(env)
+    if kompas is None:
+        return error_result(problem)
+    try:
+        doc = kompas.app7.ActiveDocument
+    except KompasError as e:
+        return error_result(f"Не удалось прочитать активный документ: {e}")
+    if doc is None:
+        return error_result("Нет активного документа: откройте 3D-модель (деталь или сборку) и выделите объекты.")
+    doc_type = _int(getattr(doc, "DocumentType", None))
+    if doc_type not in (C.ksDocumentPart, C.ksDocumentAssembly):
+        kind = _DOCUMENT_TYPES.get(doc_type, "неизвестный тип")
+        name = str(getattr(doc, "Name", "") or "(без имени)")
+        return error_result(f"Активный документ «{name}» — {kind}, а выделение читается только из 3D-модели "
+                            "(деталь или сборка).")
+    try:
+        items = selection.read_selection(kompas, doc)
+    except KompasError as e:
+        return error_result(f"Не удалось прочитать выделение: {e}")
+    if not items:
+        return text_result("Ничего не выделено: выделите в активном 3D-документе грань, ребро, плоскость или ось "
+                           "и повторите.", {"items": [], "summary": "Ничего не выделено"})
+    summary = selection.summary(items)
+    return text_result(f"{summary}\n{describe_selection(items)}", {"items": items, "summary": summary})
+
+
 # --- реестр -----------------------------------------------------------------------------------------
 #: Инструменты в порядке таблицы п. 6.1 (только чтение: `writes=False` у всех).
 TOOLS: list[Tool] = [
@@ -619,5 +689,16 @@ TOOLS: list[Tool] = [
             "additionalProperties": False,
         },
         handler=recipe_validate,
+    ),
+    Tool(
+        name="kompas_selection",
+        description="Что выделено в активном 3D-документе КОМПАС (деталь или сборка): список объектов и их "
+                    "геометрия — грани (плоские: точка, нормаль, площадь в мм²; цилиндрические: отверстие/цилиндр, "
+                    "радиус, точка и направление оси), рёбра (вид, длина в мм, радиус), плоскости и оси, а также "
+                    "имя и файл компонента-владельца. Координаты в системе документа. Только чтение, ничего не "
+                    "меняет. Если ничего не выделено, документ не 3D или нет активного документа, возвращает "
+                    "понятное сообщение.",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        handler=kompas_selection,
     ),
 ]

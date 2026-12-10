@@ -153,6 +153,25 @@ def _chunk(session_id: str, kind: str, text: str) -> None:
     update(session_id, {"sessionUpdate": kind, "content": {"type": "text", "text": text}})
 
 
+def _plan_updates(session_id: str) -> None:
+    """План с тремя обновлениями (A24): шаги по очереди в работу и выполнены."""
+    update(session_id, {"sessionUpdate": "plan", "entries": [
+        {"content": "Шаг 1", "priority": "high", "status": "in_progress"},
+        {"content": "Шаг 2", "priority": "medium", "status": "pending"},
+        {"content": "Шаг 3", "priority": "low", "status": "pending"},
+    ]})
+    update(session_id, {"sessionUpdate": "plan", "entries": [
+        {"content": "Шаг 1", "priority": "high", "status": "completed"},
+        {"content": "Шаг 2", "priority": "medium", "status": "in_progress"},
+        {"content": "Шаг 3", "priority": "low", "status": "pending"},
+    ]})
+    update(session_id, {"sessionUpdate": "plan", "entries": [
+        {"content": "Шаг 1", "priority": "high", "status": "completed"},
+        {"content": "Шаг 2", "priority": "medium", "status": "completed"},
+        {"content": "Шаг 3", "priority": "low", "status": "completed"},
+    ]})
+
+
 def _basic_turn(request_id, session_id: str, text: str) -> None:
     send_garbage()
     _chunk(session_id, "agent_thought_chunk", "думаю")
@@ -163,8 +182,7 @@ def _basic_turn(request_id, session_id: str, text: str) -> None:
     else:
         suffix = f" [модель: {model_name()}]" if MENTION_MODEL or STATE["model_set"] else ""
         _chunk(session_id, "agent_message_chunk", "вет: " + text + suffix)
-    update(session_id, {"sessionUpdate": "plan",
-                        "entries": [{"content": "Шаг 1", "priority": "high", "status": "pending"}]})
+    _plan_updates(session_id)
     update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Чтение",
                         "kind": "read", "status": "pending", "rawInput": {"path": "a.txt"}})
     update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "in_progress"})

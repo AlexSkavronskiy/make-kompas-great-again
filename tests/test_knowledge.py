@@ -39,7 +39,7 @@ COPIES = {
     "angle": "06-angle.mkga.json",
 }
 
-NEW_EXAMPLES = {"flange", "bracket", "cup", "slot-plate"}
+NEW_EXAMPLES = {"flange", "bracket", "cup", "slot-plate", "rounded-plate"}
 
 
 def load_bench():
@@ -246,7 +246,7 @@ class GuideIntegrationTests(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(bench.main(["prompts", "--guide"]), 0)
-        self.assertEqual(out.getvalue().count(bench.GUIDE_HEADING), 10)
+        self.assertEqual(out.getvalue().count(bench.GUIDE_HEADING), 12)
         self.assertIn(guide, out.getvalue())
 
     def test_spec_ships_guide_and_recipes(self):

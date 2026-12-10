@@ -2,8 +2,8 @@
 
 Единицы: длины в мм, углы в градусах, масса в граммах, плотность в г/см3 (проверено на КОМПАС-3D v24).
 Всё здесь ПРОВЕРЕНО НА ЖИВОМ КОМПАСЕ (tests/test_live_model3d.py): построенные тела сверяются по массе с
-расчётом по формуле. Чего тут нет (дуги, фаски, скругления, резьба, массивы), ещё не проверялось:
-фаски и скругления требуют выбора рёбер, это следующий шаг.
+расчётом по формуле. Скругления и фаски (`edges`, `fillet`, `chamfer`) проверены
+на v25 (10.12.2026); рёбра выбираются по геометрии (`mkga.core.edges.select_edges`). Массивов пока нет.
 
     with Part.new(kompas) as part:                     # новый скрытый документ-деталь
         with part.sketch("XOY") as sk:                 # эскиз на плоскости XOY
@@ -474,6 +474,71 @@ class Part:
         if best is None:
             raise ModelError("у цилиндрической грани нет рёбер")
         return best
+
+    # --- рёбра, скругления и фаски (A25; проба API и объёмов на v25.0.5.0, 10.12.2026) -------------------
+    def edges(self) -> list:
+        """Рёбра тела (`mkga.core.edges.Edge`, в `raw` объект КОМПАС), без рёбер эскизов и контуров плоскостей.
+
+        `IFeature7.ModelObjects(o3d_edge)` на v25 отдаёт ещё рёбра эскизов (IsSketchEdge) и замкнутые контуры
+        плоскостей по умолчанию (Curve3DType 9): они отбрасываются, иначе «верхнее ребро» находится не там.
+        """
+        from .edges import Edge
+        out = []
+        with com_errors("рёбра детали"):
+            raw = com_iface.get(self.top, "IFeature7", "ModelObjects", C.o3d_edge)
+            for e in raw or ():
+                if getattr(e, "IsSketchEdge", False) or int(getattr(e, "Curve3DType", 0)) == 9:
+                    continue
+                ends = []
+                for start in (True, False):
+                    outs = com_iface.out_doubles(3)
+                    com_iface.invoke_with_outs(e, "GetPoint", start, *outs)
+                    ends.append(tuple(round(float(o.value), 9) for o in outs))
+                if e.IsCircle:
+                    kind = "circle"
+                elif e.IsStraight:
+                    kind = "line"
+                elif e.IsArc:
+                    kind = "arc"
+                else:
+                    kind = "other"
+                radius = 0.0
+                if kind in ("circle", "arc"):
+                    radius = float(e.MathCurve.Radius)
+                out.append(Edge(len(out), kind, ends[0], ends[1], float(e.GetLength(C.ksLUnMM)), radius, e))
+        return out
+
+    def fillet(self, edges: Sequence, radius: float) -> None:
+        """Скругление постоянного радиуса (мм) рёбер `edges` (Edge из `edges()` или объекты КОМПАС) одной операцией."""
+        if radius <= 0:
+            raise ModelError(f"радиус скругления должен быть больше нуля, получено {radius}")
+        self._edge_feature("скругление", "Fillets", edges,
+                           Radius1=float(radius))
+
+    def chamfer(self, edges: Sequence, distance: float, distance2: float | None = None) -> None:
+        """Фаска по двум катетам (мм; по умолчанию 45°, distance2 = distance) на рёбрах `edges` одной операцией."""
+        d2 = distance if distance2 is None else distance2
+        if distance <= 0 or d2 <= 0:
+            raise ModelError(f"катеты фаски должны быть больше нуля, получено {distance} и {d2}")
+        self._edge_feature("фаска", "Chamfers", edges,
+                           Distance1=float(distance), Distance2=float(d2))
+
+    def _edge_feature(self, what: str, collection: str, edges: Sequence, **values) -> None:
+        if self._additive == 0:
+            raise ModelError(f"{what}: сначала постройте тело")
+        raw = [getattr(e, "raw", None) or e for e in edges]
+        if not raw:
+            raise ModelError(f"{what}: не выбрано ни одного ребра")
+        with com_errors(what):
+            feature = getattr(self.top, collection).Add()
+            feature.BaseObjects = raw[0] if len(raw) == 1 else list(raw)
+            for name, value in values.items():
+                setattr(feature, name, value)
+            feature.Update()
+            valid = bool(feature.Valid)
+        # Update() не показатель (при пустом наборе рёбер вернул True, а операции нет): смотрим Valid.
+        if not valid:
+            raise ModelError(f"КОМПАС не смог построить: {what} (радиус или катет больше, чем позволяет геометрия?)")
 
     def update(self) -> None:
         """Пересчитать деталь (возвращаемое значение КОМПАСа не показатель ошибки: после успеха бывает False)."""

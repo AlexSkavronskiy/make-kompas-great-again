@@ -113,6 +113,7 @@
 | `bearing_ball` | подшипник шариковый радиальный (сплошное кольцо) | `d, D, B` |
 | `coupling_rigid` | муфта жёсткая разрезная | `d1, d2, l1` |
 | `coupling_jaw` | муфта кулачково-дисковая | `d1, d2, d3, l1` |
+| `coupling_jaw_seats` | кулачковая муфта с глубиной посадок от обоих торцов | `d1, d2, d3, l1, hub` |
 | `shaft_support_sk` | опора вала SK (Т-образная) | `D, h, W, L, F, G, P, B, S` |
 | `shaft_support_shf` | опора вала SHF (фланцевая) | `D, W, L, T, F, G, B, S` |
 | `lead_nut_flange` | гайка ходовая фланцевая | `Dfl, Tfl, Dhub, Hhub, d, Dbc, dh, n` |

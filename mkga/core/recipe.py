@@ -39,6 +39,10 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence, TypeAlias
 
 from .expr import RecipeError, number
+from .edges import AXIS_NAMES, KINDS, SELECTOR_KEYS
+
+#: Виды рёбер, которые можно выбрать селектором (в edges.KINDS есть ещё "other", но его выбирать нельзя).
+_EDGE_KINDS = KINDS[:3]
 
 #: Рецепт: обычный словарь (ключи и значения см. спецификацию формата).
 Recipe: TypeAlias = dict[str, Any]
@@ -72,6 +76,8 @@ _OP_ORDER = {
     "cut_extrude": ("op", "sketch", "depth", "direction", "depth2"),
     "revolve": ("op", "sketch", "axis", "angle", "cut"),
     "thread": ("op", "radius", "length", "start_near", "face_index"),
+    "fillet": ("op", "edges", "radius"),
+    "chamfer": ("op", "edges", "distance", "distance2"),
 }
 _SHAPE_ORDER = {
     "circle": ("x", "y", "r"),
@@ -186,6 +192,11 @@ def fix_hint(message: str, kind: str, **facts: Any) -> str:
     elif kind == "polygon_size":
         hint = ("для шестигранника «под ключ» используйте across_flats (это размер ключа); "
                 "circumradius — радиус описанной окружности")
+    elif kind == "edge_selection":
+        hint = ("по селектору не нашлось ни одного ребра: посмотрите список рёбер в ошибке "
+                "и уточните селектор (kind, parallel, at, max, min, radius, index)")
+    elif kind == "edge_size":
+        hint = f"уменьшите {facts.get('what', 'радиус')}"
     else:
         hint = ""
     if not hint:
@@ -227,10 +238,14 @@ _OP_NUMBER_RULES = {
     "cut_extrude": {"depth": _POSITIVE, "depth2": _POSITIVE},
     "revolve": {"angle": _ANGLE},
     "thread": {"radius": _POSITIVE, "length": _POSITIVE, "face_index": _FACE_INDEX},
+    "fillet": {"radius": _POSITIVE},
+    "chamfer": {"distance": _POSITIVE, "distance2": _POSITIVE},
 }
 _OP_REQUIRED_NUMBERS = {
     "extrude": ("depth",),
     "thread": ("radius",),
+    "fillet": ("radius",),
+    "chamfer": ("distance",),
 }
 _SHAPE_NUMBER_RULES = {
     "circle": {"x": _EXPR, "y": _EXPR, "r": _POSITIVE},
@@ -480,6 +495,12 @@ def _validate_op(op: Any, index: int, declared: set[str], bodies: int) -> int:
             return 0
         return 1
 
+    if kind in ("fillet", "chamfer"):
+        _validate_selector(_require_field(op, "edges", where), f"{where}: edges")
+        _numbers(op, where, rules, required=required)
+        _require_body(bodies, where, "скруглить" if kind == "fillet" else "снять фаску")
+        return 0
+
     # kind == "thread"
     _numbers(op, where, rules, required=required)
     if "start_near" in op:
@@ -503,6 +524,42 @@ def _check_sketch_ref(op: Mapping[str, Any], where: str, declared: set[str]) -> 
         raise RecipeError(f"{where}: sketch должен быть строкой (id эскиза), получено {_type_name(ref)}")
     if ref not in declared:
         raise RecipeError(f"{where}: ссылка на эскиз {ref!r}, который не объявлен раньше")
+
+
+def _validate_selector(selector: Any, where: str) -> None:
+    """Селектор рёбер (поле `edges` у fillet и chamfer): ключи, значения и выражения по edges.SELECTOR_KEYS."""
+    selector = _require_object(selector, where)
+    unknown = [key for key in selector if key not in SELECTOR_KEYS]
+    if unknown:
+        raise RecipeError(f"{where}: неизвестные поля селектора {', '.join(map(str, unknown))} "
+                          f"(допустимы {', '.join(SELECTOR_KEYS)})")
+    if "kind" in selector:
+        kind = selector["kind"]
+        if not isinstance(kind, str) or kind not in _EDGE_KINDS:
+            raise RecipeError(f"{where}: kind {kind!r}, допустимы {', '.join(_EDGE_KINDS)}")
+    for key in ("parallel", "max", "min"):
+        if key in selector:
+            axis = selector[key]
+            if not isinstance(axis, str) or axis not in AXIS_NAMES:
+                raise RecipeError(f"{where}: {key} {axis!r}, допустимы {', '.join(AXIS_NAMES)}")
+    if "radius" in selector:
+        _numeric(selector["radius"], f"{where}: radius", _POSITIVE)
+    if "at" in selector:
+        at = _require_object(selector["at"], f"{where}: at")
+        if not at:
+            raise RecipeError(f"{where}: at не должен быть пустым (нужно вида {{\"z\": 20}})")
+        for name, value in at.items():
+            if name not in AXIS_NAMES:
+                raise RecipeError(f"{where}: at: ось {name!r}, допустимы {', '.join(AXIS_NAMES)}")
+            _numeric(value, f"{where}: at.{name}", _EXPR)
+    if "index" in selector:
+        index = selector["index"]
+        if not isinstance(index, (list, tuple)) or not index:
+            raise RecipeError(f"{where}: index должен быть непустым списком номеров рёбер")
+        for position, value in enumerate(index):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise RecipeError(f"{where}: index[{position}] должен быть неотрицательным целым числом, "
+                                  f"получено {value!r}")
 
 
 def _check_direction(op: Mapping[str, Any], where: str) -> None:
@@ -715,6 +772,17 @@ def _evaluate_op(op: Mapping[str, Any], index: int, params: Mapping[str, float],
             return out, bodies
         return out, bodies + 1
 
+    if kind in ("fillet", "chamfer"):
+        out["edges"] = _evaluate_selector(op["edges"], f"{where}: edges", params)
+        if kind == "fillet":
+            out["radius"] = numbers["radius"]
+        else:
+            out["distance"] = numbers["distance"]
+            if "distance2" in numbers:
+                out["distance2"] = numbers["distance2"]
+        _require_body(bodies, where, "скруглить" if kind == "fillet" else "снять фаску")
+        return out, bodies
+
     # kind == "thread"
     out["radius"] = numbers["radius"]
     if "length" in numbers:
@@ -764,6 +832,26 @@ def _evaluate_shape(shape: Mapping[str, Any], where: str, params: Mapping[str, f
            "angle_deg": numbers.get("angle_deg",
                                     _numeric(0, f"{where}: angle_deg", _EXPR, params))}
     return {"polygon": out}
+
+
+def _evaluate_selector(selector: Mapping[str, Any], where: str,
+                       params: Mapping[str, float]) -> dict[str, Any]:
+    """Вычислить выражения селектора рёбер (radius и координаты at) и вернуть новый словарь."""
+    out: dict[str, Any] = {}
+    for key in SELECTOR_KEYS:
+        if key not in selector:
+            continue
+        value = selector[key]
+        if key == "radius":
+            out[key] = _numeric(value, f"{where}: radius", _POSITIVE, params)
+        elif key == "at":
+            out[key] = {name: _numeric(v, f"{where}: at.{name}", _EXPR, params)
+                        for name, v in value.items()}
+        elif key == "index":
+            out[key] = list(value)
+        else:
+            out[key] = value
+    return out
 
 
 def _evaluate_props(props: Mapping[str, Any], params: Mapping[str, float]) -> dict[str, Any]:
@@ -909,6 +997,8 @@ def _canonical_op(op: Any, index: int) -> dict[str, Any]:
     if kind == "sketch":
         ordered["shapes"] = [_canonical_shape(shape, f"{where}, фигура {shape_index}")
                              for shape_index, shape in enumerate(ordered["shapes"], 1)]
+    if kind in ("fillet", "chamfer"):
+        ordered["edges"] = _ordered(ordered["edges"], SELECTOR_KEYS, f"{where} ({kind}): edges")
     return ordered
 
 

@@ -74,9 +74,18 @@ class BasicTurnTests(AcpTestBase):
         self.assertLess(kinds.index("tool_start"), kinds.index("tool_result"))
         self.assertLess(kinds.index("tool_result"), kinds.index("assistant"))
 
-        plan = next(e for e in events if e["type"] == "plan")
-        self.assertEqual(plan["entries"], [{"content": "Шаг 1", "status": "pending",
-                                            "priority": "high"}])
+        plans = [e for e in events if e["type"] == "plan"]
+        self.assertEqual(len(plans), 3)
+        self.assertEqual(plans[0]["entries"], [
+            {"content": "Шаг 1", "status": "in_progress", "priority": "high"},
+            {"content": "Шаг 2", "status": "pending", "priority": "medium"},
+            {"content": "Шаг 3", "status": "pending", "priority": "low"},
+        ])
+        self.assertEqual(plans[-1]["entries"], [
+            {"content": "Шаг 1", "status": "completed", "priority": "high"},
+            {"content": "Шаг 2", "status": "completed", "priority": "medium"},
+            {"content": "Шаг 3", "status": "completed", "priority": "low"},
+        ])
         start = next(e for e in events if e["type"] == "tool_start")
         self.assertEqual(start["id"], "t1")
         self.assertEqual(start["name"], "Чтение")

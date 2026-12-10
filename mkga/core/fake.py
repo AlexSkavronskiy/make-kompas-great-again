@@ -58,6 +58,8 @@ _NAME_PREFIXES = {
     "circle": "Окружность",
     "line": "Отрезок",
     "arc": "Дуга",
+    "fillet": "Скругление",
+    "chamfer": "Фаска",
 }
 
 #: Имена объектов по умолчанию (плоскости и оси): их показывают как `Plane.Name` и `Axis.Name`.
@@ -269,6 +271,7 @@ class FakeDocument:
         self._hidden = False             # открыт скрыто через API5 (только для картинки)
         self.properties: dict[int, object] = {}     # свойства по номеру (5 наименование, 14 тип объекта)
         self.spec_sections: list[int] = []          # разделы созданных объектов спецификации
+        self.selection_manager = FakeSelectionManager()   # выделение (A27): Select/SelectedObjects
         self.properties_xml = '<?xml version="1.0"?>\n<infObject>\n\t<property id="author" value="fake" type="string" />\n</infObject>\n'
         self.SpecificationDescriptions = _FakeSpecDescriptions(self)
 
@@ -310,6 +313,8 @@ class FakeDocument:
                 return self.properties_xml
             self.properties_xml = args[0]
             return None
+        if (iface, member) == ("IKompasDocument3D", "SelectionManager"):
+            return self.selection_manager
         raise NotImplementedError(f"фейк: {iface}.{member}")
 
     def Close(self, close_options: int) -> bool:
@@ -317,6 +322,12 @@ class FakeDocument:
         if self._owner is not None and self in self._owner:
             self._owner.remove(self)
         return True
+
+    def select_objects(self, *objects) -> None:
+        """Поместить объекты в выделение документа (A27): для тестов чтения выделения без КОМПАСа."""
+        self.selection_manager.UnselectAll()
+        for obj in objects:
+            self.selection_manager.Select(obj)
 
 
 class FakeDocuments:
@@ -549,6 +560,66 @@ class FakeEdge:
         return True
 
 
+class FakeModelEdge:
+    """Ребро тела для `Part.edges()` (A25): отрезок или окружность по `mkga.core.edges.Edge`."""
+
+    IsSketchEdge = False
+
+    def __init__(self, edge):
+        self.edge = edge
+        self.IsCircle, self.IsStraight, self.IsArc = edge.kind == "circle", edge.kind == "line", edge.kind == "arc"
+        self.Curve3DType = {"line": 2, "circle": 3}.get(edge.kind, 5)
+        self.MathCurve = type("MathCurve", (), {"Radius": edge.radius})()
+
+    def GetLength(self, *args) -> float:
+        return self.edge.length
+
+    def _call_with_outs_(self, name: str, start: bool, *outs):
+        for out, value in zip(outs, self.edge.start if start else self.edge.end):
+            out.value = value
+        return True
+
+
+class FakeEdgeFeature(FakeShape):
+    """Скругление или фаска на фейке: объём уменьшается по формулам `mkga.core.edges` (как на живом v25)."""
+
+    def __init__(self, kind: str, owner: "FakePart7"):
+        super().__init__(kind, (), owner.update_result)
+        self.BaseObjects = None
+        self.Radius1, self.Distance1, self.Distance2 = 1.0, 5.0, 5.0
+
+    @property
+    def Valid(self) -> bool:
+        base = self.BaseObjects
+        return bool(self.update_result and base is not None and (not isinstance(base, (list, tuple)) or base))
+
+    def removed_mm3(self) -> float:
+        from . import edges as E
+        base = self.BaseObjects
+        items = list(base) if isinstance(base, (list, tuple)) else [base]
+        total = 0.0
+        for item in items:
+            edge = item.edge
+            if self.kind == "fillet":
+                r = float(self.Radius1)
+                total += E.fillet_circle_removed(edge.radius, r) if edge.kind == "circle" else E.fillet_line_removed(r, edge.length)
+            else:
+                d1, d2 = float(self.Distance1), float(self.Distance2)
+                total += (E.chamfer_circle_removed(edge.radius, d1) if edge.kind == "circle"
+                          else E.chamfer_line_removed(d1, edge.length, d2))
+        if self.kind == "chamfer" and abs(float(self.Distance1) - float(self.Distance2)) < 1e-12:
+            # углы, где сходятся два ребра одной фаски, сняты один раз: + d³/3 на угол (как на живом v25)
+            ends = [p for item in items if item.edge.kind == "line" for p in (item.edge.start, item.edge.end)]
+            corners = sum(1 for i, p in enumerate(ends) for q in ends[i + 1:] if p == q)
+            total -= corners * float(self.Distance1) ** 3 / 3.0
+        return total
+
+
+class _EdgeFeatureCollection(FakeAdd):
+    def _new(self, *args) -> FakeEdgeFeature:
+        return FakeEdgeFeature(self.kind, self.owner)
+
+
 class FakeFace:
     """Грань-заглушка: цилиндр заданного радиуса с двумя торцевыми кромками."""
 
@@ -556,6 +627,142 @@ class FakeFace:
         self.Radius, self.IsCylinder, self.IsPlanar = radius, True, False
         points = edge_points or [(radius, 0.0, 0.0), (radius, -1000.0, 0.0)]
         self.LimitingEdges = tuple(FakeEdge(p) for p in points)
+
+
+# --- выделение (задача A27): фейковые выделяемые объекты и менеджер ----------------------------------
+class FakeMathSurface:
+    """Поверхность грани, как её читает `mkga.core.selection._face`: пределы параметров, точка и нормаль.
+
+    Как на живом v25: нормаль поверхности цилиндра всегда радиально наружу (и у отверстия).
+    """
+
+    def __init__(self, u_range=(0.0, 1.0), v_range=(0.0, 1.0), face=None):
+        self.ParamUMin, self.ParamUMax = float(u_range[0]), float(u_range[1])
+        self.ParamVMin, self.ParamVMax = float(v_range[0]), float(v_range[1])
+        self._face = face
+
+    def _call_with_outs_(self, name: str, *args):
+        if name not in ("GetPoint", "GetNormal") or self._face is None:
+            raise NotImplementedError(f"фейк: поверхность.{name}")
+        u, v = float(args[0]), float(args[1])
+        face = self._face
+        if name == "GetPoint":
+            values = face._point_at(u, v)
+        elif face.IsCylinder:
+            values = (math.cos(u), math.sin(u), 0.0)
+        else:
+            values = face._normal
+        for out, value in zip(args[2:], values):
+            out.value = value
+        return True
+
+
+class FakeSelectedFace:
+    """Выделяемая грань для `mkga.core.selection.read_selection`: плоская или цилиндрическая (отверстие).
+
+    `point` это точка на плоскости (или ось цилиндра для `center`), `normal` нормаль плоскости; у цилиндра
+    ось вдоль Z, центр `point`, радиус `radius`, `hole=True` даёт нормаль к оси (`NormalOrientation=False`).
+    """
+
+    ModelObjectType = C.o3d_face
+
+    def __init__(self, surface: str, *, point=(0.0, 0.0, 0.0), normal=(0.0, 0.0, 1.0),
+                 area: float = 1.0, radius: float | None = None, hole: bool = False, part=None):
+        self.surface = surface
+        self.IsPlanar = surface == "plane"
+        self.IsCylinder = surface == "cylinder"
+        self.Radius = float(radius or 0.0)
+        self.NormalOrientation = not hole
+        self._point = tuple(float(v) for v in point)
+        self._normal = tuple(float(v) for v in normal)
+        self._area = float(area)
+        self.Part = part
+        self.MathSurface = FakeMathSurface((0.0, 2.0 * math.pi) if self.IsCylinder else (0.0, 1.0),
+                                           (0.0, 1.0), face=self)
+
+    def GetArea(self, units=1) -> float:
+        return self._area
+
+    def _point_at(self, u: float, v: float) -> tuple[float, float, float]:
+        if self.IsCylinder:
+            return (self._point[0] + self.Radius * math.cos(u),
+                    self._point[1] + self.Radius * math.sin(u), self._point[2])
+        return self._point
+
+    def _normal_at(self, u: float, v: float) -> tuple[float, float, float]:
+        if self.IsCylinder:
+            sign = 1.0 if self.NormalOrientation else -1.0   # отверстие: нормаль к оси
+            return (sign * math.cos(u), sign * math.sin(u), 0.0)
+        return self._normal
+
+    def _call_with_outs_(self, name: str, *args):
+        if name not in ("GetPoint", "GetNormal"):
+            raise NotImplementedError(f"фейк: грань.{name}")
+        u, v = float(args[0]), float(args[1])
+        values = self._point_at(u, v) if name == "GetPoint" else self._normal_at(u, v)
+        for out, value in zip(args[2:], values):
+            out.value = value
+        return True
+
+
+class FakeSelectedEdge:
+    """Выделяемое ребро для `mkga.core.selection.read_selection`: отрезок или окружность/дуга."""
+
+    ModelObjectType = C.o3d_edge
+
+    def __init__(self, curve: str = "line", *, start=(0.0, 0.0, 0.0), end=(0.0, 0.0, 0.0),
+                 length: float = 0.0, radius: float | None = None, part=None):
+        self.IsCircle = curve == "circle"
+        self.IsStraight = curve == "line"
+        self.IsArc = curve == "arc"
+        self._start = tuple(float(v) for v in start)
+        self._end = tuple(float(v) for v in end)
+        self._length = float(length)
+        self.Part = part
+        self.MathCurve = type("MathCurve", (), {"Radius": radius})()
+
+    def GetLength(self, units=1) -> float:
+        return self._length
+
+    def _call_with_outs_(self, name: str, start: bool, *outs):
+        for out, value in zip(outs, self._start if start else self._end):
+            out.value = value
+        return True
+
+
+class FakeSelectionManager:
+    """ISelectionManager документа-заглушки: Select/Unselect/UnselectAll/IsSelected/SelectedObjects."""
+
+    def __init__(self):
+        self._selected: list = []
+
+    def Select(self, objects) -> bool:
+        items = list(objects) if isinstance(objects, (list, tuple)) else [objects]
+        for obj in items:
+            if obj is not None and obj not in self._selected:
+                self._selected.append(obj)
+        return True
+
+    def Unselect(self, obj) -> bool:
+        if obj in self._selected:
+            self._selected.remove(obj)
+        return True
+
+    def UnselectAll(self) -> bool:
+        self._selected.clear()
+        return True
+
+    def IsSelected(self, obj) -> bool:
+        return obj in self._selected
+
+    @property
+    def SelectedObjects(self):
+        """Как на живом v25: один объект, кортеж при нескольких или None, когда ничего не выделено."""
+        if not self._selected:
+            return None
+        if len(self._selected) == 1:
+            return self._selected[0]
+        return tuple(self._selected)
 
 
 class FakeThread(FakeShape):
@@ -672,6 +879,9 @@ class FakePart7:
         self.Extrusions = FakeAdd("extrusion", self, items=self.extrusions, record=self.created, tree=True)
         self.Rotateds = FakeAdd("rotated", self, items=self.rotateds, record=self.created, tree=True)
         self.Threads = _ThreadCollection(self)
+        self.fake_edges: list | None = None   # рёбра тела (mkga.core.edges.Edge); None: 12 рёбер габарита
+        self.Fillets = _EdgeFeatureCollection("fillet", self, record=self.created, tree=True)
+        self.Chamfers = _EdgeFeatureCollection("chamfer", self, record=self.created, tree=True)
 
     # --- имена и дерево построения ------------------------------------------------------------------
     def new_name(self, kind: str) -> str:
@@ -686,6 +896,8 @@ class FakePart7:
 
     def _iface_(self, iface: str, kind: str, member: str, args: tuple):
         """Замена QueryInterface-вызовов (mkga.core.com_iface) для фейка."""
+        if (iface, member) == ("IFeature7", "ModelObjects") and args and args[-1] == C.o3d_edge:
+            return tuple(FakeModelEdge(e) for e in self._edges())
         if (iface, member) == ("IFeature7", "ModelObjects"):
             if self.fake_cylinder_radii is not None:
                 return tuple(FakeFace(r, self.fake_cylinder_edges.get(r)) for r in self.fake_cylinder_radii)
@@ -710,6 +922,13 @@ class FakePart7:
             if (kind, member) == ("get", "Color"):
                 return self.fake_color
         raise NotImplementedError(f"фейк: {iface}.{member}")
+
+    def _edges(self) -> list:
+        from .edges import box_edges
+        if self.fake_edges is not None:
+            return list(self.fake_edges)
+        bbox = self._material()[1]
+        return [] if bbox is None else box_edges(*bbox)
 
     def _auto_faces(self) -> list[FakeFace]:
         """Цилиндры, которые получились бы из эскизов: вертикальные отрезки профиля (при вращении) и окружности."""
@@ -765,6 +984,8 @@ class FakePart7:
                     volume += part_volume
                     bbox = _union(bbox, self._revolve_bbox(profile, axis_code,
                                                            _PLANE_MAP.get(_object_code(profile.Plane))))
+            elif item.kind in ("fillet", "chamfer") and item.Valid:
+                volume -= item.removed_mm3()
             # резьба объём не меняет: как и на живом КОМПАСе
         return max(0.0, volume), bbox
 

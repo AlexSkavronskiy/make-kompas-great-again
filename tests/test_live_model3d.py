@@ -212,3 +212,65 @@ class LiveArcThreadPropertyTests(unittest.TestCase):
             sk.circle(0, 0, 10)
         self.part.extrude(sk, 20)
         self.part.verify_planar_area(2 * math.pi * 10 ** 2, 1e-9)         # два торца, боковая цилиндрическая не считается
+
+
+@unittest.skipUnless(LIVE, "живая проверка: задайте MKGA_LIVE_KOMPAS=1 и запустите КОМПАС")
+class LiveFilletChamferTests(unittest.TestCase):
+    """A25: скругления и фаски по рёбрам, выбранным селектором (`mkga.core.edges`). Формулы сверены на v25."""
+
+    @classmethod
+    def setUpClass(cls):
+        from mkga.core.kompas import connect
+        cls.k = connect()
+
+    setUp = LiveModel3dTests.setUp
+    tearDown = LiveModel3dTests.tearDown
+    disc = LiveModel3dTests.disc
+
+    def box(self):
+        with self.part.sketch("XOY") as sk:
+            sk.rect(0, 0, 40, 30)
+        self.part.extrude(sk, 20)                        # тело z от 0 до 20
+        return 40 * 30 * 20
+
+    def pick(self, selector):
+        from mkga.core.edges import select_edges
+        return select_edges(self.part.edges(), selector)
+
+    def test_edges_of_a_box_are_twelve_lines(self):
+        self.box()
+        edges = self.part.edges()
+        self.assertEqual(len(edges), 12)
+        self.assertTrue(all(e.kind == "line" for e in edges))
+        self.assertEqual(len(self.pick({"max": "z"})), 4)
+        self.assertEqual(len(self.pick({"parallel": "z"})), 4)
+
+    def test_fillet_vertical_edges(self):
+        from mkga.core.edges import fillet_line_removed
+        volume = self.box()
+        self.part.fillet(self.pick({"parallel": "z"}), 3)
+        self.part.verify_volume(volume - 4 * fillet_line_removed(3, 20), TOL)
+
+    def test_chamfer_top_edges_counts_corners_once(self):
+        from mkga.core.edges import chamfer_line_removed
+        volume = self.box()
+        self.part.chamfer(self.pick({"max": "z"}), 2)
+        removed = sum(chamfer_line_removed(2, L) for L in (40, 30, 40, 30)) - 4 * 2 ** 3 / 3
+        self.part.verify_volume(volume - removed, TOL)
+
+    def test_fillet_and_chamfer_of_circular_edges(self):
+        from mkga.core.edges import chamfer_circle_removed, fillet_circle_removed
+        self.part.extrude(self.disc(10), 20)
+        top = self.pick({"kind": "circle", "max": "z"})
+        self.assertEqual(len(top), 1)
+        self.assertAlmostEqual(top[0].radius, 10.0, places=6)
+        self.part.fillet(top, 2)
+        bottom = self.pick({"kind": "circle", "radius": 10, "min": "z"})
+        self.part.chamfer(bottom, 1.5)
+        self.part.verify_volume(math.pi * 100 * 20 - fillet_circle_removed(10, 2) - chamfer_circle_removed(10, 1.5), TOL)
+
+    def test_too_big_radius_is_an_error(self):
+        from mkga.core.model3d import ModelError
+        self.box()
+        with self.assertRaises(ModelError):
+            self.part.fillet(self.pick({"parallel": "z"}), 50)

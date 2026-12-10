@@ -240,6 +240,52 @@
       "default": "OY",
       "description": "Ось вращения. Профиль должен лежать по одну сторону от оси."
     },
+    "edge_axis": {
+      "type": "string",
+      "enum": ["x", "y", "z"],
+      "description": "Ось системы координат детали для селектора рёбер."
+    },
+    "edge_selector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["line", "circle", "arc"],
+          "description": "Вид ребра: отрезок, окружность или дуга."
+        },
+        "radius": {
+          "$ref": "#/$defs/positive",
+          "description": "Радиус окружности или дуги, мм."
+        },
+        "parallel": {
+          "$ref": "#/$defs/edge_axis",
+          "description": "Отрезки, параллельные этой оси."
+        },
+        "at": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 3,
+          "propertyNames": {"enum": ["x", "y", "z"]},
+          "additionalProperties": {"$ref": "#/$defs/expr"},
+          "description": "Все точки ребра на этой координате, например {\"z\": 20}."
+        },
+        "max": {
+          "$ref": "#/$defs/edge_axis",
+          "description": "Рёбра целиком на наибольшей координате тела по этой оси (например {\"max\": \"z\"} — верхние рёбра детали, выдавленной на XOY)."
+        },
+        "min": {
+          "$ref": "#/$defs/edge_axis",
+          "description": "Рёбра целиком на наименьшей координате тела по этой оси."
+        },
+        "index": {
+          "type": "array",
+          "items": {"type": "integer", "minimum": 0},
+          "description": "Номера рёбер из Part.edges(); номера меняются при перестроении детали."
+        }
+      },
+      "description": "Селектор рёбер тела для скругления или фаски (mkga.core.edges.select_edges): выбирает по геометрии, а не щелчком. Пустой объект выбирает все рёбра тела."
+    },
     "params": {
       "type": "object",
       "maxProperties": 50,
@@ -279,6 +325,12 @@
         },
         {
           "$ref": "#/$defs/op_thread"
+        },
+        {
+          "$ref": "#/$defs/op_fillet"
+        },
+        {
+          "$ref": "#/$defs/op_chamfer"
         }
       ]
     },
@@ -639,6 +691,48 @@
         }
       },
       "description": "Условное изображение резьбы. Объём детали не меняется."
+    },
+    "op_fillet": {
+      "type": "object",
+      "required": ["op", "edges", "radius"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "fillet"
+        },
+        "edges": {
+          "$ref": "#/$defs/edge_selector",
+          "description": "Селектор рёбер для скругления."
+        },
+        "radius": {
+          "$ref": "#/$defs/positive",
+          "description": "Радиус скругления, мм."
+        }
+      },
+      "description": "Скругление постоянного радиуса выбранных рёбер одной операцией."
+    },
+    "op_chamfer": {
+      "type": "object",
+      "required": ["op", "edges", "distance"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "chamfer"
+        },
+        "edges": {
+          "$ref": "#/$defs/edge_selector",
+          "description": "Селектор рёбер для фаски."
+        },
+        "distance": {
+          "$ref": "#/$defs/positive",
+          "description": "Первый катет фаски, мм."
+        },
+        "distance2": {
+          "$ref": "#/$defs/positive",
+          "description": "Второй катет фаски, мм. Поле отсутствует: фаска 45° (distance2 = distance)."
+        }
+      },
+      "description": "Фаска по двум катетам на выбранных рёбрах одной операцией."
     },
     "props": {
       "type": "object",

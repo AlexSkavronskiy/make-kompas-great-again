@@ -1,4 +1,4 @@
-"""Оценка точности ИИ по рецептам деталей: 10 нормативных заданий (задача A10).
+"""Оценка точности ИИ по рецептам деталей: 12 нормативных заданий (задача A10).
 
 Набор заданий и формулы ожидаемого объёма лежат в `docs/benchmarks/tasks.json`; описание формата
 рецепта берётся дословно из `docs/AI_AND_VERSIONS.md`, раздел 4.1. Инструмент ничего не пишет, кроме
@@ -9,7 +9,7 @@
     python tools/bench_recipes.py score docs/benchmarks/recipes --fake-kompas --json run.json
     python tools/bench_recipes.py table run.json          # Markdown: модель x задание
 
-Папка для `score`: файлы `NN-<модель>.mkga.json`, где NN это номер задания 01..10. Статусы в отчёте:
+Папка для `score`: файлы `NN-<модель>.mkga.json`, где NN это номер задания 01..12. Статусы в отчёте:
 `ok` (объём сошёлся, расхождение габарита только отмечается), `recipe_error` (рецепт не разобран
 или выражения не вычисляются), `build_error` (КОМПАС не построил или не сошёлся `expect`),
 `volume_mismatch` (построилось, но объём отличается больше чем на 1e-3 относительно).
@@ -49,7 +49,7 @@ _FILE_RE = re.compile(r"^(?P<task>\d{2})-(?P<model>.+)\.mkga\.json$")
 # --- задания --------------------------------------------------------------------------------------
 
 def load_tasks(path: Path = TASKS_PATH) -> list[dict]:
-    """Прочитать и проверить нормативные задания (10 штук, id 1..10)."""
+    """Прочитать и проверить нормативные задания (12 штук, id 1..12)."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -57,8 +57,8 @@ def load_tasks(path: Path = TASKS_PATH) -> list[dict]:
     if not isinstance(data, dict) or data.get("schema") != 1:
         raise ValueError("tasks.json: ожидается объект с полем schema: 1")
     tasks = data.get("tasks")
-    if not isinstance(tasks, list) or len(tasks) != 10:
-        raise ValueError("tasks.json: ожидается ровно 10 заданий")
+    if not isinstance(tasks, list) or len(tasks) != 12:
+        raise ValueError("tasks.json: ожидается ровно 12 заданий")
     for index, task in enumerate(tasks, 1):
         if not isinstance(task, dict) or task.get("id") != index:
             raise ValueError(f"tasks.json: задание номер {index} должно иметь id {index}")
@@ -131,7 +131,7 @@ def format_prompt(task: dict, section: str | None = None, example: str | None = 
         "Ты инженер-конструктор и помощник, который описывает деталь для КОМПАС-3D "
         "текстовым рецептом MKGA (JSON, schema 1).",
         "",
-        f"Задание {task['id']} из 10. Единицы — миллиметры.",
+        f"Задание {task['id']} из 12. Единицы — миллиметры.",
         "Текст задания:",
         task["prompt"],
         "",
@@ -277,7 +277,7 @@ def score(folder: Path, kompas=None, fake_kompas: bool = False) -> dict:
     for path in sorted(folder.glob("*.mkga.json")):
         parsed = parse_file_name(path)
         if parsed is None or parsed[0] not in tasks:
-            print(f"пропущен файл {path.name}: ожидается NN-<модель>.mkga.json, NN = 01..10",
+            print(f"пропущен файл {path.name}: ожидается NN-<модель>.mkga.json, NN = 01..12",
                   file=sys.stderr)
             continue
         number, model = parsed
@@ -371,14 +371,14 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
         prog="bench_recipes.py",
-        description="Оценка точности ИИ по 10 заданиям на рецепты деталей (A10).")
+        description="Оценка точности ИИ по 12 заданиям на рецепты деталей (A10).")
     commands = parser.add_subparsers(dest="cmd", required=True)
 
-    prompts = commands.add_parser("prompts", help="напечатать тексты запросов для всех 10 заданий")
+    prompts = commands.add_parser("prompts", help="напечатать тексты запросов для всех 12 заданий")
     prompts.add_argument("--guide", action="store_true",
                          help="добавить в конец полное руководство по моделированию (A18)")
     single = commands.add_parser("prompt", help="напечатать текст запроса одного задания")
-    single.add_argument("number", type=int, help="номер задания 1..10")
+    single.add_argument("number", type=int, help="номер задания 1..12")
     single.add_argument("--guide", action="store_true",
                         help="добавить в конец полное руководство по моделированию (A18)")
 
@@ -402,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "prompt":
         tasks = {task["id"]: task for task in load_tasks()}
         if args.number not in tasks:
-            raise SystemExit("номер задания должен быть от 1 до 10")
+            raise SystemExit("номер задания должен быть от 1 до 12")
         guide = full_guide() if args.guide else None
         print(format_prompt(tasks[args.number], guide=guide))
         return 0

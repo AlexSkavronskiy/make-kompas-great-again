@@ -834,26 +834,96 @@ def _square_nut_build(part, dims, length):
 
 
 # --- вплавляемая резьбовая вставка (латунь, рифлёная) ----------------------------------------------------------------------
-# Упрощение: наружная поверхность гладкий цилиндр диаметром od (у настоящей вставки рифление), сквозное резьбовое отверстие.
+# Настоящая вставка: два пояса прямой накатки (осевые рёбра), разделённые гладкой проточкой, и гладкий заход (меньший
+# диаметр с фаской) снизу. od и l — точные размеры, d — резьба; детали накатки (число и глубина рёбер, ширина проточки,
+# заход) условные, производные от od и l (в источнике их нет). Строится выдавливанием рифлёного сечения на всю длину,
+# затем вырезом вращением проточки и захода (они срезают рёбра в своих поясах), затем отверстие и резьба.
+def _insert_knurl(dims) -> tuple[float, float, int, float, float, float, float]:
+    """Условные размеры накатки и захода, производные от od и l: (ro, r_v, n, l_lead, c_h, r_lead, w_g)."""
+    od, l = dims["od"], dims["l"]
+    ro = od / 2.0
+    h_r = min(0.4, max(0.25, 0.05 * od))            # глубина рёбер накатки (условно)
+    r_v = ro - h_r                                    # радиус впадин накатки
+    n = max(3, int(round(math.pi * od)))              # число рёбер: шаг ~1 мм (условно)
+    l_lead = min(1.1, max(0.35, 0.18 * l))            # высота захода: меньший диаметр + фаска (условно)
+    c_h = min(0.5, 0.5 * l_lead)                      # высота фаски захода (условно)
+    r_lead = ro - min(0.6, max(0.3, 0.1 * od))        # радиус захода (условно)
+    w_g = min(1.0, max(0.3, 0.15 * l))                # ширина проточки (условно)
+    return ro, r_v, n, l_lead, c_h, r_lead, w_g
+
+
 def _insert_check(dims, length):
     _need(dims, ("d", "P", "od", "l"), "вставка")
     _positive(dims, ("d", "P", "od", "l"))
-    if internal_minor_diameter(dims["d"], dims["P"]) >= dims["od"]:
+    rb = internal_minor_diameter(dims["d"], dims["P"]) / 2.0
+    if rb >= dims["od"] / 2.0:
         raise ShapeError("наружный диаметр вставки меньше диаметра отверстия под резьбу")
+    _, r_v, _, l_lead, _, r_lead, w_g = _insert_knurl(dims)
+    if r_lead <= rb:
+        raise ShapeError("заход вставки меньше отверстия под резьбу")
+    if r_v <= rb:
+        raise ShapeError("проточка вставки меньше отверстия под резьбу")
+    if l_lead + w_g >= dims["l"]:
+        raise ShapeError("вставка слишком короткая для двух поясов накатки, проточки и захода")
 
 
 def _insert_profile(dims) -> list[Point]:
-    rb, ro = internal_minor_diameter(dims["d"], dims["P"]) / 2.0, dims["od"] / 2.0
-    return [(rb, 0.0), (ro, 0.0), (ro, -dims["l"]), (rb, -dims["l"])]
+    """Замкнутая ломаная рифлёного сечения (плоскость XOZ): чередуются вершина и впадина рёбер."""
+    ro, r_v, n, *_ = _insert_knurl(dims)
+    pts = []
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        pts.append((ro * math.cos(a), ro * math.sin(a)))
+        a = 2.0 * math.pi * (i + 0.5) / n
+        pts.append((r_v * math.cos(a), r_v * math.sin(a)))
+    return pts
+
+
+def _insert_area(points: list[Point]) -> float:
+    """Площадь замкнутой ломаной по формуле Гаусса (шнуровка)."""
+    s = 0.0
+    for i in range(len(points)):
+        x1, y1 = points[i]
+        x2, y2 = points[(i + 1) % len(points)]
+        s += x1 * y2 - x2 * y1
+    return abs(s) / 2.0
 
 
 def _insert_volume(dims, length):
-    return revolved_volume(_insert_profile(dims))
+    _, r_v, _, l_lead, c_h, r_lead, w_g = _insert_knurl(dims)
+    rb = internal_minor_diameter(dims["d"], dims["P"]) / 2.0
+    l = dims["l"]
+    a = _insert_area(_insert_profile(dims))
+    v = a * l                                                                     # рифлёная призма
+    v -= (a - math.pi * r_v ** 2) * w_g                                           # проточка (срезает рёбра)
+    v -= (a - math.pi * r_lead ** 2) * (l_lead - c_h)                             # заход: цилиндр меньшего диаметра
+    v -= a * c_h - math.pi * c_h * (r_lead ** 2 + r_lead * r_v + r_v ** 2) / 3.0  # заход: фаска (усечённый конус)
+    v -= math.pi * rb ** 2 * l                                                     # сквозное отверстие
+    return v
 
 
 def _insert_build(part, dims, length):
-    _revolve_profile(part, _insert_profile(dims))
-    part.thread(internal_minor_diameter(dims["d"], dims["P"]) / 2.0)
+    ro, r_v, _, l_lead, c_h, r_lead, w_g = _insert_knurl(dims)
+    rb = internal_minor_diameter(dims["d"], dims["P"]) / 2.0
+    l = dims["l"]
+    with part.sketch("XOZ") as sk:
+        sk.polyline(_insert_profile(dims))
+    part.extrude(sk, l, direction="reverse")
+    # проточка между двумя поясами накатки (по середине длины)
+    with part.sketch("XOY") as sk:
+        sk.polyline([(r_v, -l / 2.0 - w_g / 2.0), (ro + 1.0, -l / 2.0 - w_g / 2.0),
+                     (ro + 1.0, -l / 2.0 + w_g / 2.0), (r_v, -l / 2.0 + w_g / 2.0)])
+    part.revolve(sk, axis="OY", cut=True)
+    # заход: меньший диаметр и фаска снизу
+    y0, y1 = -l + l_lead - c_h, -l + l_lead
+    with part.sketch("XOY") as sk:
+        sk.polyline([(r_lead, -l), (r_lead, y0), (r_v, y1), (ro + 1.0, y1), (ro + 1.0, -l)])
+    part.revolve(sk, axis="OY", cut=True)
+    # сквозное отверстие под резьбу
+    with part.sketch("XOZ") as hole:
+        hole.circle(0.0, 0.0, rb)
+    part.cut_extrude(hole, direction="both")
+    part.thread(rb)
 
 
 # --- стойка шестигранная: штифт-гайка или гайка-гайка ----------------------------------------------------------------------
@@ -1480,9 +1550,10 @@ SHAPES: dict[str, Shape] = {
 
 
 # --- формы в отдельных модулях (C04): каждый модуль даёт SHAPES, DRAWERS, LEGENDS (mkga_components/shape_contract.md) ----
-EXTRA_MODULES = ("shape_stud", "shape_taper_pin", "shape_spring_pin", "shape_flange", "shape_tab_washer", "shape_carriage", "shape_wing_nut", "shape_eye_bolt", "shape_pneumatic_plug", "shape_fit_straight",
+EXTRA_MODULES = ("shape_angle_cast", "shape_stud", "shape_taper_pin", "shape_spring_pin", "shape_flange", "shape_tab_washer", "shape_carriage", "shape_wing_nut", "shape_eye_bolt", "shape_pneumatic_plug", "shape_plug_shoulder", "shape_fit_speed_elbow", "shape_fit_straight",
                  "shape_fit_branch", "shape_fit_cap", "shape_fit_extra", "shape_fit_female", "shape_bearing_kp", "shape_bearing_kfl", "shape_bearing", "shape_coupling_disc", "shape_coupling_slit",
-                 "shape_coupling", "shape_shaft_support", "shape_lead_nut", "shape_linear_bushing", "shape_ballscrew", "shape_linear_guide")
+                 "shape_coupling", "shape_shaft_support", "shape_lead_nut", "shape_linear_bushing", "shape_ballscrew", "shape_linear_guide",
+                 "shape_angle_inner", "shape_pulley_gt2")
 
 
 def _load_extra() -> None:
@@ -1500,4 +1571,5 @@ def _load_extra() -> None:
         drawing.LEGENDS.update(module.LEGENDS)
 
 
+EXTRA_MODULES += ("shape_angle_inner_rsi",)
 _load_extra()
