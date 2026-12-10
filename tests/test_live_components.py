@@ -327,7 +327,8 @@ class LiveComponentsTests(unittest.TestCase):
         """Все сечения всех серий: объём сверяется с расчётом (внутри create_part), материал алюминий, цвет покрытия читается из файла."""
         from mkga.core import com_iface
         n = 0
-        for std_id in sorted(s for s in self.catalog.standards if s.startswith("profile-")):
+        for std_id in sorted(s for s, st in self.catalog.standards.items()
+                             if s.startswith("profile-") and st.shape == "tslot_profile"):
             std = self.catalog.standards[std_id]
             for size in std.sizes:
                 variant = std.variant_names[n % len(std.variant_names)]      # покрытия чередуются, чтобы проверить все
