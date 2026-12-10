@@ -1501,4 +1501,5 @@ def _load_extra() -> None:
         drawing.LEGENDS.update(module.LEGENDS)
 
 
+EXTRA_MODULES += ("shape_angle_inner_rsi",)
 _load_extra()

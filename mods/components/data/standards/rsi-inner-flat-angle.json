@@ -1,0 +1,20 @@
+{
+  "id": "rsi-inner-flat-angle",
+  "category": "profiles",
+  "subcategory": "angles",
+  "aliases": [],
+  "kind_name": "Соединитель",
+  "full_name": "Внутренний угловой соединитель профиля",
+  "number": "Р.С.И. 325.1200A.01",
+  "section": "other",
+  "shape": "angle_rsi_flat",
+  "verified": false,
+  "source": "Р.С.И., чертёж 325.1200A.01: https://www.rsi-llc.ru/catalog/vnutrennie-uglovye-soediniteli/325.1200A.01.pdf . STEP: https://www.rsi-llc.ru/catalog/vnutrennie-uglovye-soediniteli/325.1200A.01.STEP . Совместимость с пазом 8 мм: https://www.rsi-llc.ru/catalog/102/2282/",
+  "notes": "По STEP полоса 1,9 мм, отбортовки Ø9,1 мм до 3,9 мм от опорной плоскости, отверстия Ø5,3 мм под M6. Чертёж округляет толщины до 2 и 4 мм. Добавлены наружные фаски 1,5 мм и внутренняя выемка R1,35. Скругления переходов и съёмные винты М6×8 опущены.",
+  "sizes": {
+    "325.1200A.01 (паз 8)": {
+      "L": 46, "b": 16, "t": 1.9, "p": 18.95, "pitch": 20, "d": 5.3,
+      "boss": 9.1, "height": 3.9, "c": 1.5, "relief": 1.35, "inset": 0.05
+    }
+  }
+}
