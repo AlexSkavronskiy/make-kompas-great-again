@@ -26,6 +26,8 @@ def tearDownModule():
 def ports(shape_id: str, d: dict) -> list[tuple[tuple[float, float, float], tuple[float, float, float], float, float]]:
     """Торцы под трубку: (центр торца, направление наружу, t трубки, D корпуса у кольца)."""
     t, t2 = d["t"], d.get("t2", d["t"])
+    if shape_id == "fit_speed_elbow":
+        return [((d["reach"], 0, 0), (1, 0, 0), t, d["D"])]
     if shape_id == "fit_cap":
         return [((0, 0, 0), (0, 1, 0), t, d["D"])]
     if shape_id == "fit_male_straight":
