@@ -1140,6 +1140,13 @@ class FakeComponent7:
         self.placement = FakePlacement3D()
         self._pending: FakePlacement3D | None = None
         self.placement_updates = 0
+        self._parts: "FakeParts7 | None" = None   # коллекция, куда вставлен компонент (для Delete)
+
+    def Delete(self) -> bool:
+        """Удалить компонент из сборки (M03: отмена расстановки). На живом КОМПАС вызов НЕ проверен."""
+        if self._parts is not None and self in self._parts.items:
+            self._parts.items.remove(self)
+        return True
 
     @property
     def Placement(self) -> FakePlacement3D:
@@ -1206,6 +1213,7 @@ class FakeParts7:
         app = self.owner.app
         source = app.saved.get(_key(path)) if app is not None else None
         component = FakeComponent7(str(path), source)
+        component._parts = self
         self.items.append(component)
         return component
 

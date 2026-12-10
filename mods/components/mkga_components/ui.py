@@ -9,20 +9,29 @@
 from __future__ import annotations
 
 import os
+import re
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from mkga.core import constants as C, selection
 from mkga.release_stage import label as stage_label
 from mkga.ui.base import WindowBase
 from mkga.ui.theme import LIGHT, Palette, screen_size
 
-from . import drawing
+from . import drawing, place, sets
 from .builder import NONSTANDARD_MARK, BuildError, Request, apply_overrides, create_part, editable_keys, plan
 from .catalog import Catalog, Standard, fmt_number, load_catalog, safe_filename, size_display
 from .shapes import ShapeError, thread_after_cut
 
 NO_CLASS = "не указывать"
+
+_DIAMETER = re.compile(r"^\D*(\d+(?:[.,]\d+)?)\s*$")
+
+
+def _diameter_value(label: str) -> float:
+    m = _DIAMETER.match(str(label).strip())
+    return float(m.group(1).replace(",", ".")) if m else 0.0
 
 
 def default_folder() -> Path:
@@ -48,6 +57,10 @@ class ComponentsWindow(WindowBase):
         self.register("created", self._on_created)
         self.register("open_path", self._open_path)
 
+        self._fastener_sets = sets.load_sets(ctx.settings)
+        self._selected_set: sets.FastenerSet | None = None
+        self._last_components: list = []
+
         s = ctx.settings
         self.search_var = tk.StringVar()
         self.size_var = tk.StringVar()
@@ -70,6 +83,10 @@ class ComponentsWindow(WindowBase):
         self._dims_for: tuple[str, str] | None = None
         self.mark_var = tk.BooleanVar(value=True)
         self.dims_error_var = tk.StringVar()
+        self.set_name_var = tk.StringVar()
+        self.set_diameter_var = tk.StringVar()
+        self.set_length_var = tk.StringVar()
+        self.set_items_var = tk.StringVar()
         self._build()
         self._fill_tree()
         for problem in catalog.problems:
@@ -103,6 +120,7 @@ class ComponentsWindow(WindowBase):
         self._build_params_card(body).grid(row=0, column=1, sticky="ns", padx=(0, t.pad))
         self._build_drawing_card(body).grid(row=0, column=2, sticky="nsew")
         self._build_create_card(body).grid(row=1, column=0, columnspan=3, sticky="ew", pady=(t.pad_small, 0))
+        self._build_sets_card(body).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(t.pad_small, 0))
 
         self.build_log_card(root, height=1).grid(row=2, column=0, sticky="ew", padx=t.pad, pady=(t.pad_small, 0))
         self.build_footer(root).grid(row=3, column=0, sticky="ew")
@@ -255,6 +273,210 @@ class ComponentsWindow(WindowBase):
         ttk.Label(section_row, text="Раздел спецификации:", style="Card.Muted.TLabel").pack(side="left", padx=(0, t.pad_small))
         ttk.Label(section_row, textvariable=self.section_var, style="Card.TLabel").pack(side="left")
         return card
+
+    # --- наборы крепежа (M03) ----------------------------------------------------------------------------------
+    def _build_sets_card(self, parent) -> ttk.Frame:
+        t = self.theme
+        card = t.card(parent)
+        card.columnconfigure(0, weight=1)
+        self.sets_toggle = ttk.Button(card, text="Наборы крепежа ▸", style="Card.Ghost.TButton", command=self._toggle_sets)
+        self.sets_toggle.grid(row=0, column=0, sticky="w")
+        self._buttons.append(self.sets_toggle)
+        self._sets_open = False
+        self.sets_body = ttk.Frame(card, style="CardInner.TFrame", padding=0)
+        self.sets_body.grid(row=1, column=0, sticky="ew", pady=(t.pad_small, 0))
+        self.sets_body.grid_remove()
+        self.sets_body.columnconfigure(1, weight=1)
+        ttk.Label(self.sets_body, text="Набор", style="Card.Muted.TLabel").grid(row=0, column=0, sticky="w", padx=(0, t.pad_small))
+        self.set_box = ttk.Combobox(self.sets_body, textvariable=self.set_name_var, state="readonly", style="Card.TCombobox", width=36)
+        self.set_box.grid(row=0, column=1, sticky="w", padx=(0, t.pad_small))
+        self.set_box.bind("<<ComboboxSelected>>", lambda e: self._on_set_selected())
+        ttk.Label(self.sets_body, text="Диаметр", style="Card.Muted.TLabel").grid(row=0, column=2, sticky="w", padx=(0, t.pad_small))
+        self.set_diameter_box = ttk.Combobox(self.sets_body, textvariable=self.set_diameter_var, state="readonly", style="Card.TCombobox", width=8)
+        self.set_diameter_box.grid(row=0, column=3, sticky="w", padx=(0, t.pad_small))
+        self.set_diameter_box.bind("<<ComboboxSelected>>", lambda e: self._on_set_diameter_changed())
+        self.set_length_label = ttk.Label(self.sets_body, text="Длина винта, мм", style="Card.Muted.TLabel")
+        self.set_length_label.grid(row=0, column=4, sticky="w", padx=(0, t.pad_small))
+        self.set_length_box = ttk.Combobox(self.sets_body, textvariable=self.set_length_var, state="readonly", style="Card.TCombobox", width=8)
+        self.set_length_box.grid(row=0, column=5, sticky="w")
+        self.set_length_box.bind("<<ComboboxSelected>>", lambda e: self._on_set_length_changed())
+        self.set_items = ttk.Label(self.sets_body, textvariable=self.set_items_var, style="Card.TLabel", justify="left", anchor="nw")
+        self.set_items.grid(row=1, column=0, columnspan=6, sticky="w", pady=(t.pad_small, 0))
+        row = ttk.Frame(self.sets_body, style="CardInner.TFrame", padding=0)
+        row.grid(row=2, column=0, columnspan=6, sticky="w", pady=(t.pad_small, 0))
+        self.place_btn = ttk.Button(row, text="Поставить в выделенное", style="Card.TButton", command=self._place_selected)
+        self.place_btn.pack(side="left", padx=(0, t.px(4)))
+        self.undo_btn = ttk.Button(row, text="Отменить последнюю расстановку", style="Card.TButton", command=self._undo_place)
+        self.undo_btn.pack(side="left")
+        self._buttons += [self.place_btn, self.undo_btn]
+        self._refresh_sets()
+        return card
+
+    def _toggle_sets(self) -> None:
+        self._sets_open = not self._sets_open
+        if self._sets_open:
+            self.sets_body.grid()
+        else:
+            self.sets_body.grid_remove()
+        self.sets_toggle.configure(text=f"Наборы крепежа {'▾' if self._sets_open else '▸'}")
+        self.fit_min_size()
+
+    def _refresh_sets(self) -> None:
+        """Заполнить список наборов и выбрать сохранённый (иначе первый)."""
+        names = [s.name for s in self._fastener_sets]
+        self.set_box.configure(values=names)
+        if not names:
+            self._selected_set = None
+            self.set_name_var.set("")
+            self.set_items_var.set("")
+            return
+        current = self.set_name_var.get()
+        if current not in names:
+            current = names[0]
+        self.set_name_var.set(current)
+        self._selected_set = self._fastener_sets[names.index(current)]
+        self._fill_sets_fields()
+
+    def _fill_sets_fields(self) -> None:
+        std_set = self._selected_set
+        if std_set is None:
+            return
+        diameters = self._common_diameters(std_set)
+        self.set_diameter_box.configure(values=[size_display(x) for x in diameters])
+        current = std_set.items[0].size if std_set.items else ""
+        self.set_diameter_var.set(size_display(current) if current in diameters else "")
+        screw_std, screw_item = self._screw_item(std_set)
+        if screw_std is not None:
+            self.set_length_box.configure(values=[fmt_number(x) for x in screw_std.lengths_for(screw_item.size)])
+            self.set_length_var.set(fmt_number(screw_item.length) if screw_item.length is not None else "")
+            self.set_length_label.grid()
+            self.set_length_box.grid()
+        else:
+            self.set_length_var.set("")
+            self.set_length_label.grid_remove()
+            self.set_length_box.grid_remove()
+        self.set_items_var.set(self._describe_items(std_set))
+
+    def _common_diameters(self, std_set) -> list[str]:
+        labels = None
+        for item in std_set.items:
+            std = self.catalog.standards.get(item.standard)
+            if std is None:
+                continue
+            cur = set(std.size_labels)
+            labels = cur if labels is None else labels & cur
+        return sorted(labels or (), key=_diameter_value)
+
+    def _screw_item(self, std_set):
+        for item in std_set.items:
+            std = self.catalog.standards.get(item.standard)
+            if std is not None and std.has_length:
+                return std, item
+        return None, None
+
+    def _describe_items(self, std_set) -> str:
+        lines = []
+        for item in std_set.items:
+            std = self.catalog.standards.get(item.standard)
+            lines.append(std.names(item.size, item.length).file_stem if std else f"{item.standard} {item.size}")
+        return "\n".join(lines)
+
+    def _on_set_selected(self) -> None:
+        name = self.set_name_var.get()
+        for std_set in self._fastener_sets:
+            if std_set.name == name:
+                self._selected_set = std_set
+                self._fill_sets_fields()
+                return
+
+    def _on_set_diameter_changed(self) -> None:
+        std_set = self._selected_set
+        if std_set is None:
+            return
+        try:
+            updated = sets.with_diameter(self.catalog.standards, std_set, self.set_diameter_var.get())
+        except sets.SetError as e:
+            self.log(f"Ошибка: {e}", tag="error")
+            self._fill_sets_fields()
+            return
+        self._replace_set(std_set, updated)
+
+    def _on_set_length_changed(self) -> None:
+        std_set = self._selected_set
+        if std_set is None:
+            return
+        screw_std, screw_item = self._screw_item(std_set)
+        if screw_std is None:
+            return
+        try:
+            length = float(self.set_length_var.get().replace(",", "."))
+        except ValueError:
+            return
+        items = tuple(sets.FastenerItem(i.standard, i.size, length if i is screw_item else i.length) for i in std_set.items)
+        self._replace_set(std_set, sets.FastenerSet(std_set.name, items))
+
+    def _replace_set(self, old: sets.FastenerSet, new: sets.FastenerSet) -> None:
+        self._fastener_sets[self._fastener_sets.index(old)] = new
+        self._selected_set = new
+        sets.save_sets(self.ctx.settings, self._fastener_sets)
+        self._fill_sets_fields()
+
+    def _place_selected(self) -> None:
+        if self._busy:
+            return
+        std_set = self._selected_set
+        if std_set is None or not std_set.items:
+            self.log("Сначала выберите набор крепежа.", tag="error")
+            return
+        folder = Path(self.folder_var.get().strip())
+
+        def work(ctx) -> None:
+            kompas = ctx.kompas()
+            doc = kompas.app7.ActiveDocument
+            if doc is None:
+                self.log("Нет активного документа: откройте сборку.", tag="error")
+                return
+            if getattr(doc, "DocumentType", None) != C.ksDocumentAssembly:
+                self.log("Активный документ не сборка: набор ставится только в открытую сборку.", tag="error")
+                return
+            top = doc.TopPart
+            raw = selection.selected_raw(doc)
+            holes, planes = [], []
+            for obj in raw:
+                d = selection.describe(obj, top)
+                if d.get("surface") == "cylinder":
+                    holes.append(obj)
+                elif d.get("surface") == "plane":
+                    planes.append(obj)
+            if not holes or len(planes) != 1:
+                self.log("Выделите одну или несколько цилиндрических граней отверстий и одну плоскую опорную грань.", tag="error")
+                return
+            ctx.log(f"{selection.summary([selection.describe(o, top) for o in raw])}: ставлю набор «{std_set.name}»…")
+            components = place.place_many(kompas, ctx.session, self.catalog.standards, doc, folder, std_set, holes, planes[0])
+            self._last_components = components
+            ctx.log(f"Готово: вставлено деталей {len(components)}.", tag="ok")
+
+        self.run_in_background(work, "Расстановка набора")
+
+    def _undo_place(self) -> None:
+        if self._busy:
+            return
+        if not self._last_components:
+            self.log("Нечего отменять: расстановка ещё не выполнялась.", tag="muted")
+            return
+
+        def work(ctx) -> None:
+            kompas = ctx.kompas()
+            doc = kompas.app7.ActiveDocument
+            if doc is None:
+                self.log("Нет активного документа.", tag="error")
+                return
+            components = self._last_components
+            place.undo_last(doc, components)
+            self._last_components = []
+            ctx.log(f"Отменено: удалено компонентов {len(components)}.", tag="ok")
+
+        self.run_in_background(work, "Отмена расстановки")
 
     # --- дерево ------------------------------------------------------------------------------------------------
     # --- избранное ------------------------------------------------------------------------------------------------
