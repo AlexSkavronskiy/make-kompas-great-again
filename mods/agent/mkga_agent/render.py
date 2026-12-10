@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import datetime
 import json
 import math
 import re
@@ -323,6 +324,8 @@ class TranscriptRenderer:
         self.open_path_callback = None    # Path -> None, открытие в КОМПАС через рабочий поток окна
         self.show_path_callback = None    # Path -> None, «Показать в папке» (None: системное)
         self.copy_path_callback = None    # str -> None, «Копировать путь» (None: буфер обмена)
+        # A38: действия над сообщением (Копировать / Повторить / Изменить и отправить) и время.
+        self.message_actions_callback = None  # callable(message: dict, action: str) -> None
         self._configure_tags()
         text.bind("<Button-1>", self._on_click, add="+")
         text.bind("<Configure>", self._on_configure, add="+")
@@ -361,6 +364,7 @@ class TranscriptRenderer:
         text.tag_configure("plan_active", foreground=p.accent)
         text.tag_configure("plan_muted", foreground=p.muted)
         text.tag_configure("plan_done", font=self._overstrike_font(), foreground=p.muted)
+        text.tag_configure("meta", font=t.font_small, foreground=p.muted, spacing1=t.px(6))
         text.tag_bind("plan_title", "<Enter>", lambda _e: text.configure(cursor="hand2"))
         text.tag_bind("plan_title", "<Leave>", lambda _e: text.configure(cursor=""))
         self._update_margins(self._content + 2 * t.px(8))
@@ -614,6 +618,7 @@ class TranscriptRenderer:
             if text.strip():
                 self._insert_blocks(text, ("assistant",), gap=GAP_MESSAGE)
         self._follow(at)
+        self._add_message_meta("assistant", message)
 
     def flush_stream(self) -> None:
         """Оформить уже пришедший кусок потокового ответа (агент ACP перемежает текст с инструментами и планом:
@@ -622,7 +627,7 @@ class TranscriptRenderer:
             return
         self.finish_assistant({"role": "assistant", "content": [{"type": "text", "text": self._stream_text}]})
 
-    def add_assistant(self, text: str) -> None:
+    def add_assistant(self, text: str, *, message=None) -> None:
         """Готовый ответ модели (например, из сохранённого разговора)."""
         if not str(text or "").strip():
             return
@@ -630,12 +635,7 @@ class TranscriptRenderer:
         with _Writable(self.text):
             self._insert_blocks(text, ("assistant",), gap=GAP_MESSAGE)
         self._follow(at)
-
-    def show_welcome(self, text: str) -> None:
-        """Подсказка в пустом диалоге; исчезает с первым сообщением."""
-        with _Writable(self.text):
-            self._drop_welcome()
-            self.text.insert("1.0", str(text or ""), ("welcome",))
+        self._add_message_meta("assistant", message)
 
     def _drop_welcome(self) -> None:
         ranges = self.text.tag_ranges("welcome")
@@ -680,7 +680,7 @@ class TranscriptRenderer:
         self._follow(at)
         return card
 
-    def add_user(self, text: str, images=None, attachments=None) -> None:
+    def add_user(self, text: str, images=None, attachments=None, *, message=None) -> None:
         """Сообщение пользователя: подпись «Вы» и мягкий «пузырь»; вложения строкой «Вложение: …» и картинкой PNG."""
         at = self._at_bottom()
         with _Writable(self.text):
@@ -699,6 +699,58 @@ class TranscriptRenderer:
             for block in attachments or []:
                 self._insert_attachment(block)
         self._follow(at)
+        self._add_message_meta("user", message)
+
+    def _add_message_meta(self, role: str, message) -> None:
+        """Строка времени и действий под сообщением (A38): «12:03 · Копировать · Повторить · Изменить и отправить».
+
+        Действия — кликабельные теги; они зовут `message_actions_callback(message, action)`. Без callback и без текста
+        в сообщении строки нет (картинки и вызовы инструментов действий не имеют).
+        """
+        if self.message_actions_callback is None or not isinstance(message, dict):
+            return
+        body = message_parts(message)[0].strip()
+        if not body:
+            return
+        actions = ("copy", "repeat") if role == "assistant" else ("copy", "repeat", "edit")
+        labels = {"copy": "Копировать", "repeat": "Повторить", "edit": "Изменить и отправить"}
+        time_text = message.get("time")
+        if not time_text:
+            time_text = self._stamp(message)
+        at = self._at_bottom()
+        with _Writable(self.text):
+            self._ensure_newline()
+            self.text.insert(self._end(), str(time_text), ("meta",))
+            self.text.insert(self._end(), " · ", ("meta",))
+            for index, action in enumerate(actions):
+                if index:
+                    self.text.insert(self._end(), " · ", ("meta",))
+                self.text.insert(self._end(), labels[action], ("meta", self._action_link(message, action)))
+            self.text.insert(self._end(), "\n", ("meta",))
+        self._follow(at)
+
+    def _stamp(self, message) -> str:
+        """Записать текущее время в сообщение и вернуть его (для показа и сохранения в истории)."""
+        now = datetime.datetime.now().strftime("%H:%M")
+        try:
+            message["time"] = now
+        except (TypeError, AttributeError):  # сообщение не словарь: время только на экране
+            pass
+        return now
+
+    def _action_link(self, message, action: str) -> str:
+        """Кликабельный тег действия над сообщением (Копировать / Повторить / Изменить и отправить)."""
+        self._counter += 1
+        tag = f"msg_action_{self._counter}"
+        try:
+            self.text.tag_configure(tag, foreground=self.theme.palette.accent)
+        except tk.TclError:
+            pass
+        callback = self.message_actions_callback
+        self.text.tag_bind(tag, "<Button-1>", lambda _e, m=message, a=action: callback(m, a))
+        self.text.tag_bind(tag, "<Enter>", lambda _e: self.text.configure(cursor="hand2"))
+        self.text.tag_bind(tag, "<Leave>", lambda _e: self.text.configure(cursor=""))
+        return tag
 
     def add_error(self, text: str, kind: str = "other") -> None:
         at = self._at_bottom()
@@ -914,11 +966,11 @@ class TranscriptRenderer:
                 text, images = message_parts(message)
                 attachments = [b for b in message.get("content") or []
                                if isinstance(b, dict) and b.get("type") == "attachment"]
-                self.add_user(text, images, attachments)
+                self.add_user(text, images, attachments, message=message)
             elif role == "assistant":
                 text, _images = message_parts(message)
                 if text.strip():
-                    self.add_assistant(text)
+                    self.add_assistant(text, message=message)
                 for block in message.get("content") or []:
                     if isinstance(block, dict) and block.get("type") == "tool_call":
                         self.add_tool_start(str(block.get("id") or ""),

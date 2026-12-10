@@ -19,6 +19,7 @@ from mkga.ai import providers
 from mkga.ai import result_card as result_card_mod
 from mkga.ai.notify_rules import NotifySettings, looks_like_question, message_for, should_notify
 from mkga.ui import dock
+from mkga.ui import mod_icon
 from mkga.ui.base import WindowBase
 from mkga.ui.notify import Notifier
 from mkga.ui.theme import LIGHT, Palette, palette_by_name
@@ -115,12 +116,11 @@ class _DirectWorker:
         pass
 
 
-WELCOME = ("Чем помочь?\n"
-           "Например: «Найди в каталоге винт DIN 912 M6 и покажи длины», «Сделай втулку 20×6×20 и покажи превью», "
-           "«Что изменилось в детали с прошлой версии?».\n"
-           "Агент видит КОМПАС и каталог через инструменты MKGA; записать файл он может только после вашего «Разрешить».")
-WELCOME_NO_PROVIDER = ("Чтобы начать, подключите ИИ: подписка Claude или ChatGPT, аккаунт Google, ключ API "
-                       "или своя модель на компьютере. Это пара минут.")
+START_TITLE = "Что построим?"
+START_HINT = ("Опишите деталь, сборку или чертёж. Агент видит КОМПАС и каталог через инструменты MKGA; "
+              "записать файл он может только после вашего «Разрешить».")
+#: примеры-кнопки на стартовом экране (заполняют строку запроса, не отправляют сами)
+EXAMPLES = ("Фланец с отверстиями", "Вал по чертежу", "Сборка с крепежом")
 CONNECT_LABEL = "＋ Подключить ИИ…"
 
 
@@ -153,6 +153,10 @@ class AgentWindow(WindowBase):
         self._running = False
         self._steps = 0
         self._limits = None
+        self._kompas_connected = False
+        self._kompas_version = ""
+        self._kompas_edition = ""
+        self._show_start = False
         self._wide: bool | None = None
         self._resize_after = None
         self._placeholder_on = False
@@ -182,6 +186,7 @@ class AgentWindow(WindowBase):
         self.render.path_dirs = self._path_link_dirs
         self.render.open_path_callback = self.open_created_path
         self.render.copy_path_callback = self.copy_text
+        self.render.message_actions_callback = self._message_action
         self.register("agent", self._on_agent_event)
         self.register("agent_finished", self._on_agent_finished)
         self.register("account", self._on_account)
@@ -191,6 +196,7 @@ class AgentWindow(WindowBase):
         self.register("acp_problem", self.acp.show_problem)
         self.register("acp_models", self._on_acp_models)
         self.register("acp_note", self.render_note)
+        self.register("kompas_link", self._on_kompas_link)
         self._refresh_models()
         self._refresh_list()
         self.new_conversation()
@@ -296,11 +302,32 @@ class AgentWindow(WindowBase):
         self.acp_model_box.grid_remove()
         self.acp_model_note.grid_remove()
 
+        # Шапка, вторая строка (A38): точка связи с КОМПАС, активный документ и расход/лимиты.
+        self.status_row = ttk.Frame(self.header)
+        self.status_row.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(t.px(4), 0))
+        self.status_row.columnconfigure(1, weight=1)
+        self.kompas_dot = tk.Label(self.status_row, text="●", font=("TkDefaultFont", 12, "bold"),
+                                   foreground=p.muted, background=p.bg, cursor="hand2")
+        self.kompas_dot.grid(row=0, column=0, sticky="w")
+        self.kompas_dot.bind("<Button-1>", self._show_kompas_menu)
+        self.doc_var = tk.StringVar(value="КОМПАС не подключён")
+        self.doc_label = ttk.Label(self.status_row, textvariable=self.doc_var, style="Small.Muted.TLabel",
+                                   anchor="w")
+        self.doc_label.grid(row=0, column=1, sticky="w", padx=(t.px(6), t.pad_small))
+        self.refresh_btn = ttk.Button(self.status_row, text="Обновить", style="Ghost.TButton",
+                                      command=self.check_kompas)
+        self.refresh_btn.grid(row=0, column=2, sticky="w")
+        self._buttons.append(self.refresh_btn)
+        self._usage_var = tk.StringVar(value="")
+        self.usage_label = ttk.Label(self.status_row, textvariable=self._usage_var,
+                                     style="Small.Muted.TLabel", anchor="e", justify="right")
+        self.usage_label.grid(row=0, column=3, sticky="e", padx=(t.pad_small, 0))
+
         self.transcript_card = ttk.Frame(self.center, style="Card.TFrame")
         self.transcript_card.grid(row=1, column=0, sticky="nsew", pady=(t.pad_small, 0))
         self.transcript_card.columnconfigure(0, weight=1)
         self.transcript_card.rowconfigure(0, weight=1)
-        self.text = tk.Text(self.transcript_card, wrap="word", height=5, relief="flat",
+        self.text = tk.Text(self.transcript_card, wrap="word", height=5, width=2, relief="flat",
                             borderwidth=0, highlightthickness=0, background=p.surface,
                             foreground=p.text, insertbackground=p.text,
                             selectbackground=p.accent_soft, selectforeground=p.text,
@@ -312,17 +339,25 @@ class AgentWindow(WindowBase):
         self.text_sb.grid(row=0, column=1, sticky="ns")
         self.text.configure(yscrollcommand=self.text_sb.set)
 
+        self._build_start_card()
+
         self.input_card = ttk.Frame(self.center, style="Card.TFrame", padding=t.pad_small)
         self.input_card.grid(row=2, column=0, sticky="ew", pady=(t.pad_small, 0))
-        self.input_card.columnconfigure(0, weight=1)
+        self.input_card.columnconfigure(0, weight=0)
+        self.input_card.columnconfigure(1, weight=1)
 
-        self.input = tk.Text(self.input_card, height=3, wrap="word", relief="flat",
+        # «+» слева от поля: контекст вложения/знания/набросок (A38). Пока только то, что уже есть: «Прикрепить файл».
+        self.plus_btn = ttk.Button(self.input_card, text="＋", style="Card.Ghost.TButton", width=3,
+                                   padding=t.px(2), command=self._show_plus_menu)
+        self.plus_btn.grid(row=0, column=0, sticky="w", padx=(0, t.px(4)))
+
+        self.input = tk.Text(self.input_card, height=3, width=2, wrap="word", relief="flat",
                              borderwidth=0, background=p.surface, foreground=p.text,
                              insertbackground=p.text, highlightthickness=1,
                              highlightbackground=p.border, highlightcolor=p.accent,
                              padx=t.px(8), pady=t.px(6),
                              font=tkfont.nametofont("TkTextFont"), undo=True)
-        self.input.grid(row=0, column=0, sticky="ew")
+        self.input.grid(row=0, column=1, sticky="ew")
         self.input.bind("<Return>", self._on_return)
         self.input.bind("<Shift-Return>", self._on_shift_return)
         self.input.bind("<KeyPress>", self._on_input_keypress, add="+")
@@ -333,31 +368,19 @@ class AgentWindow(WindowBase):
         # вложения (A17): миниатюры под полем ввода, Ctrl+V с картинкой, перетаскивание
         self.attachments = AttachmentStrip(self, self.input_card)
         self.attachments.on_change = self._update_send_state
-        self.attachments.grid(row=1, column=0, sticky="ew", pady=(t.pad_small, 0))
+        self.attachments.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(t.pad_small, 0))
         self.input.bind("<Control-KeyPress>", self.attachments.on_ctrl_key, add="+")
 
         input_buttons = ttk.Frame(self.input_card, style="CardInner.TFrame")
-        input_buttons.grid(row=2, column=0, sticky="ew", pady=(t.pad_small, 0))
+        input_buttons.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(t.pad_small, 0))
         input_buttons.columnconfigure(0, weight=1)
         self.hint = ttk.Label(input_buttons, text=HINT, style="Card.Small.Muted.TLabel",
                               wraplength=t.px(420))
         self.hint.grid(row=0, column=0, sticky="w")
-        self.attach_btn = ttk.Button(input_buttons, text="Прикрепить", style="Card.Ghost.TButton",
-                                     command=self.attachments.choose)
-        self.attach_btn.grid(row=0, column=1, sticky="e", padx=(0, t.px(6)))
         self.send_btn = ttk.Button(input_buttons, text="Отправить",
                                    style="Card.Primary.TButton", command=self._on_send,
                                    state="disabled")
-        self.send_btn.grid(row=0, column=2, sticky="e")
-
-        self.usage_row = ttk.Frame(self.center)
-        self.usage_row.grid(row=3, column=0, sticky="ew", pady=(t.px(4), 0))
-        self.usage_row.columnconfigure(0, weight=1)
-        self._usage_var = tk.StringVar(value="")
-        self.usage_label = ttk.Label(self.usage_row, textvariable=self._usage_var,
-                                     style="Small.Muted.TLabel", justify="left")
-        self.usage_label.grid(row=0, column=0, sticky="w")
-        self.usage_row.bind("<Configure>", self._on_usage_configure, add="+")
+        self.send_btn.grid(row=0, column=1, sticky="e")
 
         # --- правая панель: расход
         self.info = ttk.Frame(page, style="Card.TFrame", padding=t.pad)
@@ -405,6 +428,91 @@ class AgentWindow(WindowBase):
                                       style="Small.Muted.TLabel", padding=(t.pad, 2))
         self.status_label.grid(row=1, column=0, columnspan=3, sticky="ew")
 
+    def _build_start_card(self) -> None:
+        """Стартовый экран нового диалога (A38): значок мода, «Что построим?», подсказка и примеры-кнопки."""
+        t, p = self.theme, self.theme.palette
+        self.start_card = ttk.Frame(self.center, style="Card.TFrame", padding=t.pad)
+        self.start_card.columnconfigure(0, weight=1)
+        self.start_card.rowconfigure(0, weight=1)
+        self.start_card.rowconfigure(6, weight=1)
+
+        choice = mod_icon.choose_for_context(self.ctx)
+        photo = self.icon_photo(choice, 56)
+        icon = tk.Label(self.start_card, background=p.surface, borderwidth=0)
+        if photo is not None:
+            icon.configure(image=photo)
+        icon.grid(row=1, column=0, pady=(0, t.pad_small))
+        self.start_icon = icon
+
+        tk.Label(self.start_card, text=START_TITLE, background=p.surface, foreground=p.text,
+                 font=t.font_title).grid(row=2, column=0, pady=(0, t.pad_small))
+        ttk.Label(self.start_card, text=START_HINT, style="Card.Muted.TLabel",
+                  wraplength=t.px(380), justify="center").grid(row=3, column=0, pady=(0, t.pad))
+
+        self.examples_frame = ttk.Frame(self.start_card, style="CardInner.TFrame")
+        self.examples_frame.grid(row=4, column=0)
+        for index, example in enumerate(EXAMPLES):
+            ttk.Button(self.examples_frame, text=example, style="Card.TButton",
+                       command=lambda text=example: self._use_example(text)).grid(
+                row=index, column=0, sticky="ew", padx=t.px(4), pady=t.px(2))
+
+        self.start_connect_btn = ttk.Button(self.start_card, text="Подключить ИИ",
+                                            style="Card.Primary.TButton", command=self.open_connect)
+        self.start_connect_btn.grid(row=5, column=0, pady=(0, t.pad))
+
+    def _show_start_screen(self) -> None:
+        """Показать стартовый экран вместо переписки (пустой диалог); примеры или кнопка подключения."""
+        t = self.theme
+        self._show_start = True
+        self.render.clear()
+        if self._ready():
+            self.start_connect_btn.grid_remove()
+            self.examples_frame.grid()
+        else:
+            self.examples_frame.grid_remove()
+            self.start_connect_btn.grid()
+        try:
+            self.transcript_card.grid_remove()
+            self.start_card.grid(row=1, column=0, sticky="nsew", pady=(t.pad_small, 0))
+        except tk.TclError:
+            pass
+
+    def _hide_start_screen(self) -> None:
+        """Скрыть стартовый экран и вернуть переписку (первое сообщение в диалоге)."""
+        t = self.theme
+        self._show_start = False
+        try:
+            self.start_card.grid_remove()
+            self.transcript_card.grid(row=1, column=0, sticky="nsew", pady=(t.pad_small, 0))
+        except tk.TclError:
+            pass
+
+    def _use_example(self, text: str) -> None:
+        """Кнопка-пример: заполняет строку запроса (человек правит и отправляет сам)."""
+        self._fill_input(text)
+        try:
+            self.input.focus_set()
+        except tk.TclError:
+            pass
+
+    def _show_plus_menu(self) -> None:
+        """Меню «+» у строки запроса (A38): только уже существующие способы добавить контекст.
+
+        Точка расширения: сюда добавятся «Знания» (A35), «Набросок» (A37), «Автоматизация» (A34) и
+        «Приложить выделенное» (A27), когда их инструменты будут построены — сейчас пунктов для них нет.
+        """
+        menu = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label="Прикрепить файл", command=self.attachments.choose)
+        try:
+            x = self.plus_btn.winfo_rootx()
+            y = self.plus_btn.winfo_rooty() + self.plus_btn.winfo_height()
+            menu.tk_popup(x, y)
+        finally:
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+
     def _beside_text(self) -> str:
         return "Рядом с КОМПАС" if os.name == "nt" else "Доступно только в Windows"
 
@@ -413,21 +521,6 @@ class AgentWindow(WindowBase):
     def fit_min_size(self) -> None:
         """Не даём широкой раскладке раздуть минимальный размер окна."""
         self.root.minsize(self.theme.px(360), self.theme.px(480))
-
-    def _on_usage_configure(self, event=None) -> None:
-        """Строка расхода переносится по доступной ширине, а не обрезается."""
-        if event is None:
-            return
-        try:
-            width = int(event.width)
-        except (TypeError, ValueError):
-            return
-        if width <= 1:
-            return
-        try:
-            self.usage_label.configure(wraplength=max(1, width - self.theme.px(2)))
-        except tk.TclError:
-            pass
 
     def _on_root_configure(self, event) -> None:
         if event.widget is not self.root:
@@ -482,7 +575,7 @@ class AgentWindow(WindowBase):
         try:
             if selector_below:
                 self.model_box.configure(width=20)
-                self.model_frame.grid(row=1, column=0, columnspan=3, sticky="ew",
+                self.model_frame.grid(row=2, column=0, columnspan=3, sticky="ew",
                                       pady=(t.px(4), 0))
             else:
                 self.model_box.configure(width=30 if wide else 22)
@@ -490,11 +583,6 @@ class AgentWindow(WindowBase):
             self.acp_model_box.configure(width=14 if selector_below else (16 if wide else 12))
         except tk.TclError:
             pass
-
-        if narrow and self._show_usage():
-            self.usage_row.grid(row=3, column=0, sticky="ew", pady=(t.px(4), 0))
-        else:
-            self.usage_row.grid_remove()
 
         self._update_title()
         self._update_usage()
@@ -741,7 +829,7 @@ class AgentWindow(WindowBase):
         self._refresh_models()
         self._update_usage()
         if self.conversation is not None and not self.conversation.messages and not self._running:
-            self._show_welcome()             # пустой диалог: убрать «Подключите ИИ», если уже подключено
+            self._show_start_screen()             # пустой диалог: убрать «Подключите ИИ», если уже подключено
 
     # ------------------------------------------------------------------ разговоры
 
@@ -761,7 +849,7 @@ class AgentWindow(WindowBase):
         self._limits = None
         self._update_title()
         self._update_usage()
-        self._show_welcome()
+        self._show_start_screen()
         try:
             selection = self.tree.selection()
             if selection:
@@ -774,12 +862,8 @@ class AgentWindow(WindowBase):
         return bool(self._acp_spec is not None or self.config.providers)
 
     def _show_welcome(self) -> None:
-        """Пустой диалог: подсказка, а если ИИ ещё не подключён, сразу кнопка «Подключить ИИ» в переписке."""
-        self.render.clear()
-        if self._ready():
-            self.render.show_welcome(WELCOME)
-        else:
-            self.render.add_actions(WELCOME_NO_PROVIDER, [("Подключить ИИ", self.open_connect, True)])
+        """Пустой диалог: стартовый экран (примеры или кнопка «Подключить ИИ»)."""
+        self._show_start_screen()
 
     def open_conversation(self, conv_id: str) -> None:
         if self._running:
@@ -797,9 +881,13 @@ class AgentWindow(WindowBase):
         self._steps = 0
         self._limits = None
         self.render.clear()
-        self.render.render_conversation(conversation.messages)
-        if conversation.plan:
-            self.render.add_plan(conversation.plan)
+        if conversation.messages or conversation.plan:
+            self._hide_start_screen()
+            self.render.render_conversation(conversation.messages)
+            if conversation.plan:
+                self.render.add_plan(conversation.plan)
+        else:
+            self._show_start_screen()
         self._update_title()
         self._update_usage()
 
@@ -1066,9 +1154,11 @@ class AgentWindow(WindowBase):
             return
 
         self._clear_input()
-        self.render.add_user(text, attachments=blocks)
+        message = ai_attachments.user_message(text, blocks)
+        self._hide_start_screen()
+        self.render.add_user(text, attachments=blocks, message=message)
         self.render.scroll_to_end()
-        self.conversation.messages.append(ai_attachments.user_message(text, blocks))
+        self.conversation.messages.append(message)
         self.conversation.provider = provider.name
         self.conversation.model = self._model or provider.model
         self._steps = 0
@@ -1113,12 +1203,12 @@ class AgentWindow(WindowBase):
         if blocks is None:
             return
         self._clear_input()
-        if not self.conversation.messages:
-            self.render.clear()                  # пустой диалог: убрать приветствие и карточку «Подключить ИИ»
-        self.render.add_user(text, attachments=blocks)
+        message = ai_attachments.user_message(text, blocks)
+        self._hide_start_screen()
+        self.render.add_user(text, attachments=blocks, message=message)
         self.render.scroll_to_end()
         history = list(self.conversation.messages)
-        self.conversation.messages.append(ai_attachments.user_message(text, blocks))
+        self.conversation.messages.append(message)
         self.conversation.provider = "acp:" + spec.id
         self.conversation.model = ""
         conv_id = self.conversation.id
@@ -1596,6 +1686,124 @@ class AgentWindow(WindowBase):
         self._account_var.set(f"Баланс: {text}")
 
     # ------------------------------------------------------------------ меню и КОМПАС
+
+    def check_kompas(self) -> None:
+        """Проверить КОМПАС и показать точку связи, версию и активный документ в шапке (не блокируя окно)."""
+        def probe(ctx) -> None:
+            k = ctx.kompas()
+            edition = "учебная" if k.is_study else "домашняя" if k.is_home else "полная"
+            doc = k.active_document
+            version = ".".join(map(str, k.version))
+            self.post("kompas", f"●  КОМПАС-3D v{version} ({edition})", "ok", k.version)
+            self.post("kompas_link", {"connected": True, "version": version, "edition": edition,
+                                      "document": doc.Name if doc else ""})
+            ctx.log(f"Активный документ: {doc.Name}" if doc else "Активного документа нет", tag="muted")
+
+        def failed(ctx) -> None:
+            try:
+                probe(ctx)
+            except Exception:
+                self.post("kompas", "●  КОМПАС не подключён", "error", None)
+                self.post("kompas_link", {"connected": False, "version": "", "edition": "",
+                                          "document": ""})
+                raise
+
+        self.run_in_background(failed, "Проверка КОМПАСа")
+
+    def _on_kompas_link(self, payload: dict) -> None:
+        """Событие «kompas_link» из рабочего потока: точка связи и документ в шапке."""
+        if not isinstance(payload, dict):
+            return
+        connected = bool(payload.get("connected"))
+        self._kompas_connected = connected
+        self._kompas_version = str(payload.get("version") or "")
+        self._kompas_edition = str(payload.get("edition") or "")
+        try:
+            self.kompas_dot.configure(
+                foreground=self.theme.palette.ok if connected else self.theme.palette.muted)
+        except tk.TclError:
+            pass
+        doc = str(payload.get("document") or "")
+        try:
+            self.doc_var.set(doc if doc else ("—" if connected else "КОМПАС не подключён"))
+        except tk.TclError:
+            pass
+
+    def _agent_state_text(self) -> str:
+        if self._acp_spec is not None:
+            return f"Агент: {self._acp_spec.title}"
+        if self._provider is not None:
+            model = self._model or self._provider.model
+            return f"Модель: {self._provider.name}" + (f" · {model}" if model else "")
+        return "ИИ не подключён"
+
+    def _show_kompas_menu(self, _event=None) -> None:
+        """Клик по точке связи: версия КОМПАС, документ, состояние агента и «Переподключить»."""
+        menu = tk.Menu(self.root, tearoff=0)
+        if self._kompas_connected:
+            menu.add_command(label=f"КОМПАС-3D v{self._kompas_version} ({self._kompas_edition})",
+                             state="disabled")
+        else:
+            menu.add_command(label="КОМПАС не подключён", state="disabled")
+        doc = self.doc_var.get()
+        menu.add_command(label=f"Документ: {doc}" if doc and doc != "—" else "Активного документа нет",
+                         state="disabled")
+        menu.add_separator()
+        menu.add_command(label=self._agent_state_text(), state="disabled")
+        menu.add_separator()
+        menu.add_command(label="Переподключить", command=self.check_kompas)
+        try:
+            x = self.kompas_dot.winfo_rootx()
+            y = self.kompas_dot.winfo_rooty() + self.kompas_dot.winfo_height()
+            menu.tk_popup(x, y)
+        finally:
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+
+    def _fill_input(self, text: str) -> None:
+        self._clear_input()
+        try:
+            self.input.insert("1.0", text)
+        except tk.TclError:
+            pass
+        self._update_send_state()
+
+    def _send_text(self, text: str) -> None:
+        """Отправить текст, как если бы его набрали в строке (для «Повторить» и примеров-отправок)."""
+        if self._running:
+            return
+        self._fill_input(text)
+        self._on_send()
+
+    def _last_user_text(self) -> str:
+        for message in reversed(self.conversation.messages if self.conversation else []):
+            if isinstance(message, dict) and message.get("role") == "user":
+                return msg_mod.message_text(message).strip()
+        return ""
+
+    def _message_action(self, message, action: str) -> None:
+        """Действие над сообщением (A38): Копировать / Повторить / Изменить и отправить."""
+        if not isinstance(message, dict):
+            return
+        text = msg_mod.message_text(message).strip()
+        if action == "copy":
+            if text:
+                self.copy_text(text)
+        elif action == "edit":
+            self._fill_input(text)
+            try:
+                self.input.focus_set()
+            except tk.TclError:
+                pass
+        elif action == "repeat":
+            if message.get("role") == "user":
+                self._send_text(text)
+            else:
+                last = self._last_user_text()
+                if last:
+                    self._send_text(last)
 
     def _show_menu(self) -> None:
         menu = tk.Menu(self.root, tearoff=0)
