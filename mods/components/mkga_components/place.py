@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
-from mkga.core import fasten
+from mkga.core import com_iface, fasten
 
 from . import sets
 from .builder import Request, create_part, plan
@@ -78,8 +78,10 @@ def place_many(kompas, session, standards: Mapping[str, Standard], doc, folder, 
 def undo_last(doc, components: Sequence) -> None:
     """Удалить компоненты, вставленные последним вызовом `place_set`/`place_many` (в обратном порядке).
 
-    Вызов КОМПАС `component.Delete()` (IPart7) НЕ проверен на живом КОМПАС: на фейке удаление есть,
-    а настоящий вызов должен проверить владелец (tools/probe_assembly_api.py).
+    Удаление `IFeature7.Delete` (живой v25, 11.12.2026): у IPart7 своего Delete нет, а обращение `raw.Delete` при
+    позднем связывании уже удаляет компонент и отдаёт bool, поэтому только через `com_iface.call`. Сопряжения
+    удалённых компонентов КОМПАС убирает сам.
     """
     for raw in reversed(list(components)):
-        raw.Delete()
+        if not com_iface.call(raw, "IFeature7", "Delete"):
+            raise PlaceError("КОМПАС не удалил компонент")
