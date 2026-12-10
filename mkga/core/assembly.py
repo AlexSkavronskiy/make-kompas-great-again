@@ -99,9 +99,9 @@ VERIFIED_OPS: dict[str, str] = {
     "props": "v25 06.12.2026: наименование и обозначение сборки, tests/test_live_assembly.py",
     "rebuild": "v25 06.12.2026: RebuildModel(True) = True, tests/test_live_assembly.py",
     "save": "v25 06.12.2026: сохранение .a3d и подсборки, tests/test_live_assembly.py",
+    "mate": "v25 10.12.2026: все шесть видов пробой (Update и Valid всегда True, ошибку видно только по положению); "
+            "совпадение и параллельность сонаправленно (Alignment 1), расстояние b->a; tests/test_live_assembly.py",
 }
-# Сопряжения («mate») по пробе на v25 работают (соосность, расстояние), но исполнителем в живом тесте не проверены и
-# не все типы: остаются за запретом.
 #: Все операции исполнителя и их названия для сообщений.
 OPS = {
     "new_assembly": "новая сборка",
@@ -951,15 +951,28 @@ def _ref(top, inserted: Mapping[str, _Inserted], ref: Sequence[str]):
         return obj.DefaultObject(_REF_CODES[element])
 
 
+_COORIENTED = ("coincident", "parallel")
+_ALIGN_COORIENTED = 1       # ksMateConstraintAlignmentEnum: Opposite -1, Closest 0, Cooriented 1
+
+
 def _add_mates(kompas, top, mates: Sequence[Mapping], inserted: list[_Inserted]) -> None:
     by_id = {item.id: item for item in inserted}
     for index, mate in enumerate(mates, 1):
         where = f"сопряжение {index} ({mate['type']})"
         constant = _mate_constant(kompas, MATES[mate["type"]][2])
+        a, b = _ref(top, by_id, mate["a"]), _ref(top, by_id, mate["b"])
         with com_errors(where):
             raw = top.MateConstraints.Add(constant)
-            raw.BaseObject1 = _ref(top, by_id, mate["a"])
-            raw.BaseObject2 = _ref(top, by_id, mate["b"])
+            if mate["type"] == "distance":
+                # v25 (10.12.2026): КОМПАС кладёт BaseObject2 на +value по нормали BaseObject1. В рецепте «a на value
+                # по нормали b», поэтому порядок обратный.
+                raw.BaseObject1, raw.BaseObject2 = b, a
+            else:
+                raw.BaseObject1, raw.BaseObject2 = a, b
+            if mate["type"] in _COORIENTED:
+                # По умолчанию (ksMCAlignmentClosest) совпадение плоскостей даёт встречные нормали и переворачивает
+                # компонент (v25, 10.12.2026); сонаправленно = без переворота, как ждёт автор рецепта.
+                raw.Alignment = _ALIGN_COORIENTED
             if "value" in mate:
                 raw.ParamValue = float(mate["value"])
             built = raw.Update()
@@ -1006,7 +1019,8 @@ def _verify(top, data: dict, parts: Mapping[str, PartInfo], inserted: list[_Inse
         got = _origin(item.raw)
         if max(abs(a - b) for a, b in zip(got, item.position)) > PLACEMENT_TOL_MM:
             raise AssemblyError(f"компонент {item.id}: положение {got} вместо {item.position}: "
-                                "КОМПАС не применил положение (или его сдвинуло сопряжение)")
+                                "КОМПАС не применил положение или его сдвинуло сопряжение (задайте положение так, "
+                                "чтобы сопряжения уже выполнялись: КОМПАС двигает компонент к ближайшему решению)")
     checks.append("положение каждого компонента")
 
     expected_mass = sum(parts[item.part].mass_g for item in inserted)

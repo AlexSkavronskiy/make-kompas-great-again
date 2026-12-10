@@ -372,9 +372,12 @@ class ExecutorTests(unittest.TestCase):
         mates = [{"type": "coincident", "a": ["p1", "XOY"], "b": ["assembly", "XOY"]}]
         data = assembly.evaluate(small_recipe(mates=mates))
         self.assertIn("placement", assembly.VERIFIED_OPS)                       # живой v25, 06.12.2026
-        self.assertNotIn("mate", assembly.VERIFIED_OPS)
+        self.assertIn("mate", assembly.VERIFIED_OPS)                            # живой v25, 10.12.2026
         self.assertEqual(assembly.check_allowed(data, self.kompas), [])          # фейк: логика, не КОМПАС
-        with mock.patch.object(type(self.kompas.app7), "is_fake", False):
+        # логика запрета на будущих непроверенных операциях: делаем вид, что сопряжения ещё не проверены
+        without_mate = {k: v for k, v in assembly.VERIFIED_OPS.items() if k != "mate"}
+        with mock.patch.object(assembly, "VERIFIED_OPS", without_mate), \
+                mock.patch.object(type(self.kompas.app7), "is_fake", False):
             with mock.patch.dict(os.environ, {assembly.UNVERIFIED_ENV: ""}):
                 self.assertEqual(assembly.check_allowed(assembly.evaluate(small_recipe()), self.kompas), [])
                 with self.assertRaises(AssemblyNotVerified) as ctx:
@@ -539,7 +542,9 @@ class McpAssemblyTests(unittest.TestCase):
         with_mates = json.loads(EXAMPLE_TEXT)
         ids = [c["id"] for c in with_mates["components"]]
         with_mates["mates"] = [{"type": "coincident", "a": [ids[0], "XOY"], "b": ["assembly", "XOY"]}]
-        with mock.patch.object(type(self.kompas.app7), "is_fake", False), \
+        without_mate = {k: v for k, v in assembly.VERIFIED_OPS.items() if k != "mate"}
+        with mock.patch.object(assembly, "VERIFIED_OPS", without_mate), \
+                mock.patch.object(type(self.kompas.app7), "is_fake", False), \
                 mock.patch.dict(os.environ, {assembly.UNVERIFIED_ENV: ""}):
             for name in ("assembly_preview", "assembly_create"):
                 result = self.call(name, {"recipe": json.dumps(with_mates, ensure_ascii=False)})

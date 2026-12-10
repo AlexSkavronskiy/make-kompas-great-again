@@ -90,6 +90,31 @@ class LiveAssemblyTests(unittest.TestCase):
         self.assertTrue(self.store.undo(self.store.sessions()[0].id).ok)
         self.assertEqual(list(out.iterdir()), [])
 
+    def test_mates_keep_a_correct_placement(self):
+        """Сопряжения (v25, 10.12.2026): расстояние b->a, сонаправленное совпадение, соосность, параллельность, угол.
+
+        Положения заданы так, что сопряжения уже выполняются: компоненты не должны сдвинуться и перевернуться."""
+        from tests.test_assembly import small_recipe
+        from mkga.core import assembly
+        mates = [
+            {"type": "distance", "a": ["p1", "XOY"], "b": ["b", "XOY"], "value": 10},      # штифт стоит на бруске
+            {"type": "coaxial", "a": ["p1", "OZ"], "b": ["assembly", "OZ"]},
+            {"type": "coincident", "a": ["p2", "XOY"], "b": ["b", "XOY"]},                # второй штифт на z = 0
+            {"type": "parallel", "a": ["p2", "YOZ"], "b": ["assembly", "YOZ"]},
+        ]
+        data = small_recipe(mates=mates)
+        data["components"][1]["position"] = [0, 0, "h"]
+        data["components"][2]["position"] = [-10, 0, 0]
+        data["components"][2].pop("rotate")
+        out = self.work / "mates"
+        out.mkdir()
+        with self.store.begin("live", "сопряжения") as session:
+            result = assembly.build(assembly.parse(assembly.to_text(data)), self.k, out, session, "Сопряжения")
+        self.assertEqual(result.components, 3)
+        for got, want in zip(result.bbox_mm, (-20, -15, 0, 20, 15, 30)):
+            self.assertAlmostEqual(got, want, delta=0.01)
+        self.assertTrue(self.store.undo(self.store.sessions()[-1].id).ok)
+
 
 if __name__ == "__main__":
     unittest.main()
