@@ -1064,6 +1064,8 @@ class SmallScreenTests(unittest.TestCase):
                 for _ in range(10):
                     win.root.update()
                 for card in card_frames(win.page):
+                    if not card.winfo_ismapped():      # свёрнутая карточка (наборы крепежа) не показана
+                        continue
                     self.assertGreaterEqual(card.winfo_height(), card.winfo_reqheight(), f"{screen} {card}")
                     self.assertGreaterEqual(card.winfo_width(), card.winfo_reqwidth(), f"{screen} {card}")
                 from mkga.ui.bench import find_clipped_widgets       # общий детектор обрезания (T05)

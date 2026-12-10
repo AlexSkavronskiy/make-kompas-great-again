@@ -1140,6 +1140,14 @@ class FakeComponent7:
         self.placement = FakePlacement3D()
         self._pending: FakePlacement3D | None = None
         self.placement_updates = 0
+        self._parts: "FakeParts7 | None" = None   # коллекция, куда вставлен компонент (для Delete)
+
+    def _delete(self) -> bool:
+        """Удалить компонент из сборки (M03: отмена расстановки). Живой v25: только `IFeature7.Delete`, у IPart7
+        метода нет (простое обращение raw.Delete при позднем связывании уже удаляет и отдаёт bool)."""
+        if self._parts is not None and self in self._parts.items:
+            self._parts.items.remove(self)
+        return True
 
     @property
     def Placement(self) -> FakePlacement3D:
@@ -1169,6 +1177,8 @@ class FakeComponent7:
         return parts
 
     def _iface_(self, iface: str, kind: str, member: str, args: tuple):
+        if (iface, member) == ("IFeature7", "Delete"):
+            return self._delete()
         # Тела вставки в её собственной системе координат (на живом КОМПАС НЕ проверено); у подсборки тел нет.
         if (iface, member) == ("IFeature7", "ResultBodies"):
             if self.source is None or isinstance(self.source, FakeAssembly7):
@@ -1206,6 +1216,7 @@ class FakeParts7:
         app = self.owner.app
         source = app.saved.get(_key(path)) if app is not None else None
         component = FakeComponent7(str(path), source)
+        component._parts = self
         self.items.append(component)
         return component
 
