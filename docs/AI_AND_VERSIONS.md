@@ -108,6 +108,9 @@
   - `cut_extrude`: `sketch`, `depth` (нет поля = сквозной), `direction` как у `extrude`.
   - `revolve`: `sketch`, `axis` (`OX`, `OY`, `OZ`, по умолчанию `OY`), `angle` (по умолчанию 360), `cut` (булево).
   - `thread`: `radius`, необязательные `length` (нет = на всю длину цилиндра), `start_near` `[x,y,z]`, `face_index`.
+  - `fillet`: `edges` (селектор рёбер, см. ниже), `radius`.
+  - `chamfer`: `edges` (селектор), `distance`, необязательный `distance2`.
+- **Селектор рёбер** (`edges`): `kind` (`line`/`circle`/`arc`), `radius`, `parallel`/`max`/`min` (`x`/`y`/`z`), `at` (`{"z":20}`), `index`.
 - **`props`** (необязательно): `title` (Наименование), `marking`, `material {name, density_g_cm3}`, `spec_section` (25 стандартные, 30 прочие),
   `object_type` (по умолчанию не меняется; проверено значение «Стандартное изделие»), `color [r,g,b]`.
 - **`expect`** (необязательно, но рекомендуется для рецептов от ИИ): `volume_mm3` с допуском `volume_tol` (относительный, по умолчанию 1e-3

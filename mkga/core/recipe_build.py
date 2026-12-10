@@ -35,8 +35,9 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from . import inspect3d
+from .edges import EdgeSelectError, select_edges
 from .expr import RecipeError
-from .model3d import Part
+from .model3d import ModelError, Part
 from .recipe import DEFAULT_VOLUME_TOL, evaluate, fix_hint
 
 #: Допуск габарита по умолчанию, мм (допуск объёма берётся из `mkga.core.recipe`).
@@ -142,12 +143,34 @@ def _op_thread(part: Part, op: Mapping, _sketches: dict[str, Any]) -> None:
     part.thread(op["radius"], op.get("length"), start_near=start_near, face_index=op["face_index"])
 
 
+def _op_fillet(part: Part, op: Mapping, _sketches: dict[str, Any]) -> None:
+    """Скругление выбранных рёбер (селектор уже вычислен `evaluate`)."""
+    try:
+        part.fillet(select_edges(part.edges(), op["edges"]), op["radius"])
+    except EdgeSelectError as exc:
+        raise RecipeError(fix_hint(str(exc), "edge_selection")) from exc
+    except ModelError as exc:
+        raise RecipeError(fix_hint(str(exc), "edge_size", what="радиус")) from exc
+
+
+def _op_chamfer(part: Part, op: Mapping, _sketches: dict[str, Any]) -> None:
+    """Фаска по катетам distance и необязательному distance2 на выбранных рёбрах."""
+    try:
+        part.chamfer(select_edges(part.edges(), op["edges"]), op["distance"], op.get("distance2"))
+    except EdgeSelectError as exc:
+        raise RecipeError(fix_hint(str(exc), "edge_selection")) from exc
+    except ModelError as exc:
+        raise RecipeError(fix_hint(str(exc), "edge_size", what="катет фаски")) from exc
+
+
 _OPERATIONS = {
     "sketch": _op_sketch,
     "extrude": _op_extrude,
     "cut_extrude": _op_cut_extrude,
     "revolve": _op_revolve,
     "thread": _op_thread,
+    "fillet": _op_fillet,
+    "chamfer": _op_chamfer,
 }
 
 

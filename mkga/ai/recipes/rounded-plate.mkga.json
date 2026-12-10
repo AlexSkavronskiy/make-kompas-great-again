@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "name": "Пластина 60x40x10 со скруглёнными рёбрами и фаской",
+  "params": {
+    "W": 60,
+    "H": 40,
+    "T": 10,
+    "r": 5,
+    "d": 1
+  },
+  "ops": [
+    {
+      "op": "sketch",
+      "id": "plate",
+      "plane": "XOY",
+      "shapes": [
+        {
+          "rect": {
+            "x": "-W/2",
+            "y": "-H/2",
+            "w": "W",
+            "h": "H"
+          }
+        }
+      ]
+    },
+    {
+      "op": "extrude",
+      "sketch": "plate",
+      "depth": "T"
+    },
+    {
+      "op": "fillet",
+      "edges": {
+        "parallel": "z"
+      },
+      "radius": "r"
+    },
+    {
+      "op": "chamfer",
+      "edges": {
+        "max": "z"
+      },
+      "distance": "d"
+    }
+  ],
+  "props": {
+    "title": "Пластина 60x40x10 со скруглениями и фаской",
+    "material": {
+      "name": "Сталь 45",
+      "density_g_cm3": 7.85
+    }
+  },
+  "expect": {
+    "volume_mm3": "W*H*T - 4*(1-pi/4)*r**2*T - d**2*(W+H) + 4*d**3/3",
+    "volume_tol": 2e-4,
+    "bbox_mm": ["-W/2", "-H/2", 0, "W/2", "H/2", "T"],
+    "bbox_tol_mm": 0.001
+  }
+}
