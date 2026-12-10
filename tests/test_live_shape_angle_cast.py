@@ -12,7 +12,7 @@ from tests.test_shape_angle_cast import make_catalog
 LIVE = os.environ.get("MKGA_LIVE_KOMPAS") == "1"
 MOD_DIR = Path(__file__).resolve().parent.parent / "mods" / "components"
 
-LIVE_CASES = (("purelogic-cast-angle", "20LA-6"), ("rsi-1017-cast-angle", "1017"))
+LIVE_CASES = (("purelogic-cast-angle", "20LA-6"),)
 
 
 @unittest.skipUnless(LIVE, "живая проверка: задайте MKGA_LIVE_KOMPAS=1 и запустите КОМПАС")

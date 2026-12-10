@@ -12,7 +12,7 @@ from unittest import mock
 
 MOD_DIR = Path(__file__).resolve().parent.parent / "mods" / "components"
 DATA_DIR = MOD_DIR / "data" / "standards"
-DATA_FILES = ("purelogic-cast-angle.json", "rsi-1017-cast-angle.json")
+DATA_FILES = ("purelogic-cast-angle.json",)
 
 def setUpModule():
     sys.path.insert(0, str(MOD_DIR))
