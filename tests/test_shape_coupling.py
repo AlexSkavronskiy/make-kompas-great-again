@@ -191,8 +191,8 @@ class CouplingTests(unittest.TestCase):
             h = (big_l - 2.0 * g - td) / 2.0
             big_r = d["d1"] / 2.0
             rg = max(d["d2"], d["d3"], d["d5"]) / 2.0
-            a = max(0.36 * d["d1"] / 2.0, rg + 0.06 * d["d1"])
-            rib = strip(big_r, a) - math.pi * rg * rg
+            a = 0.34 * d["d1"] / 2.0
+            rib = strip(big_r, a) - strip(rg, a)
             parts = (math.pi / 4.0 * ((d["d1"] ** 2 - d["d2"] ** 2) * h
                                        + (d["d1"] ** 2 - d["d3"] ** 2) * h
                                        + (d["d1"] ** 2 - d["d5"] ** 2) * td)
