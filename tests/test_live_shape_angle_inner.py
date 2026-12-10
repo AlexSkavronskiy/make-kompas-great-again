@@ -12,7 +12,12 @@ from tests.test_shape_angle_inner import make_catalog
 LIVE = os.environ.get("MKGA_LIVE_KOMPAS") == "1"
 MOD_DIR = Path(__file__).resolve().parent.parent / "mods" / "components"
 
-LIVE_CASES = (("profile-inner-slot-angles", "A104 (паз 6)"), ("profile-inner-slot-angles", "2033 (паз 10)"), ("rsi-inner-flat-angle", "325.1200A.01 (паз 8)"))
+LIVE_CASES = (
+    ("profile-inner-slot-angles", "A104 (паз 6)"),
+    ("profile-inner-slot-angles", "2029 (паз 8)"),
+    ("profile-inner-slot-angles", "2033 (паз 10)"),
+    ("rsi-inner-flat-angle", "325.1200A.01 (паз 8)"),
+)
 
 
 @unittest.skipUnless(LIVE, "живая проверка: задайте MKGA_LIVE_KOMPAS=1 и запустите КОМПАС")

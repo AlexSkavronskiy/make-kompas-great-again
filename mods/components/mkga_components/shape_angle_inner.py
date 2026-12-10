@@ -29,21 +29,62 @@ def slot_check(dims, length):
     radius = d / 2
     if not tx + radius < px < L - radius or not tz + radius < pz < H - radius:
         raise ShapeError("Отверстие выходит за свободную часть полки")
+    run = dims.get("flange_run", L)
+    if not (run == L or 0 < run <= L - flange):
+        raise ShapeError("Укороченный буртик должен заканчиваться до вертикального буртика")
+    chamfer = dims.get("heel_chamfer", 0)
+    if not 0 <= chamfer < flange or chamfer > (B - d) / 2:
+        raise ShapeError("Фаска пятки должна помещаться в сечении буртика")
+
+
+def chamfer_volume(slope, y_start, y_end, onset):
+    """Объём двух симметричных срезов X и Z, с учётом их пересечения."""
+    q_start = max(0, y_start - onset)
+    q_end = max(0, y_end - onset)
+    # При координате Y обе внешние грани срезаны на q. Убыль площади равна slope*q - q².
+    return slope * (q_end**2 - q_start**2) - 2 * (q_end**3 - q_start**3) / 3
 
 
 def slot_volume(dims, length):
     """Объём узкой сердцевины, широких поясков и двух отверстий."""
     L, H, B, b, tx, tz, flange, _, _, d = (dims[key] for key in SLOT_KEYS)
     full = tx * H + tz * (L - tx)
-    skirts = flange * (L + H - flange)
-    return b * full + (B - b) * skirts - math.pi * (d / 2)**2 * (tx + tz)
+    run = dims.get("flange_run", L)
+    if run == L:
+        skirts = flange * (L + H - flange)
+        skirt_slope = L + H
+    else:
+        skirts = flange * (H + run)
+        skirt_slope = flange + H + run
+    onset = B / 2 - dims.get("heel_chamfer", 0)
+    bevels = (chamfer_volume(L + H, 0, b / 2, onset)
+              + chamfer_volume(skirt_slope, b / 2, B / 2, onset))
+    return b * full + (B - b) * skirts - bevels - math.pi * (d / 2)**2 * (tx + tz)
 
 
 def slot_build(part, dims, length):
     """Построить направляющие и отверстия поперёк каждой полки."""
     L, H, B, b, tx, tz, flange, px, pz, d = (dims[key] for key in SLOT_KEYS)
     extrude_corner(part, corner(L, H, tx, tz), b)
-    extrude_corner(part, corner(L, H, flange, flange), B)
+    run = dims.get("flange_run", L)
+    if run == L:
+        extrude_corner(part, corner(L, H, flange, flange), B)
+    else:
+        extrude_corner(part, [(0, 0), (flange, 0), (flange, H), (0, H)], B)
+        extrude_corner(part, [(L - run, 0), (L, 0), (L, flange), (L - run, flange)], B)
+    chamfer = dims.get("heel_chamfer", 0)
+    if chamfer:
+        # Продолжить контур за пределы тела для сквозного среза наружных рёбер.
+        half = B / 2
+        for plane, axis in (("XOY", 1), ("YOZ", -1)):
+            for side in (-1, 1):
+                with part.sketch(plane) as bevel:
+                    bevel.polyline([
+                        (-axis, side * (half - chamfer - 1)),
+                        (axis * (chamfer + 1), side * (half + 1)),
+                        (-axis, side * (half + 1)),
+                    ])
+                part.cut_extrude(bevel, direction="both")
     for plane, position in (("XOY", px), ("YOZ", -pz)):
         with part.sketch(plane) as hole:
             hole.circle(position, 0, d / 2)
@@ -57,13 +98,36 @@ def slot_drawing(dims, length=None):
     gap = max(L, H) / 8
     offset = L + 2 * gap
     prims = _poly(corner(L, H, tx, tz))
-    prims += [Line(tx, flange, L, flange, HIDDEN), Line(flange, tz, flange, H, HIDDEN)]
-    prims += _rect(offset, 0, offset + B, H)
-    prims += [Line(offset + x, 0, offset + x, H) for x in ((B-b)/2, (B+b)/2)]
+    run = dims.get("flange_run", L)
+    bevel = dims.get("heel_chamfer", 0)
+    prims += [Line(max(tx, L - run), flange, L, flange, HIDDEN), Line(flange, tz, flange, H, HIDDEN)]
+    if bevel:
+        prims += _poly([(offset + bevel, 0), (offset + B - bevel, 0),
+                        (offset + B, bevel), (offset + B, H), (offset, H), (offset, bevel)])
+    else:
+        prims += _rect(offset, 0, offset + B, H)
+    rib_start = max(0, bevel - (B - b) / 2)
+    prims += [Line(offset + x, rib_start, offset + x, H) for x in ((B-b)/2, (B+b)/2)]
     prims.append(Circle(offset + B/2, pz, d/2))
     dim_h(prims, 0, L, 0, -gap, f"L {num(L)}", gap/3)
     dim_h(prims, offset, offset + B, H, H + gap, f"B {num(B)}", gap/3)
     dim_v(prims, 0, H, 0, -gap, f"H {num(H)}", gap/3)
+    if run < L:
+        # Вид сверху показывает уступ и отсчёт длины буртика от свободного торца.
+        center = -2 * gap - B / 2
+        half = B / 2
+        narrow = b / 2
+        start = L - run
+        edge = [(0, half - bevel)]
+        if bevel:
+            edge.append((bevel, half))
+        edge += [(flange, half), (flange, narrow), (start, narrow), (start, half), (L, half)]
+        contour = [(x, center + y) for x, y in edge] + [(x, center - y) for x, y in reversed(edge)]
+        prims += _poly(contour)
+        prims.append(Circle(px, center, d / 2))
+        bottom = center - half
+        dim_h(prims, start, L, bottom, bottom - gap, f"L₁ {num(run)}", gap/3)
+        return _finish(prims, [(-2*gap, bottom-2*gap, offset+B+gap, H+2*gap)])
     return _finish(prims, [(-2*gap, -2*gap, offset+B+gap, H+2*gap)])
 
 
@@ -122,7 +186,10 @@ LEGENDS = {
     "angle_inner_slot": list(zip(SLOT_KEYS, ("длина нижней полки", "длина стоячей полки",
         "ширина по буртикам", "ширина направляющей", "толщина вертикальной полки",
         "толщина нижней полки", "толщина буртика", "ось отверстия от угла X",
-        "ось отверстия от угла Z", "диаметр отверстия"), SLOT_KEYS)),
+        "ось отверстия от угла Z", "диаметр отверстия"), SLOT_KEYS)) + [
+            ("L₁", "буртик от торца полки", "flange_run"),
+            ("C", "фаска пятки 45°", "heel_chamfer"),
+        ],
     "angle_inner_flat": list(zip(FLAT_KEYS, ("длина полки", "ширина полки", "толщина полосы",
         "ближняя ось от угла", "шаг отверстий", "диаметр отверстия"), FLAT_KEYS)),
 }

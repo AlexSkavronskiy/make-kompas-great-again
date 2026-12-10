@@ -68,12 +68,31 @@ class InnerAngleTests(unittest.TestCase):
     def test_volume_matches_monte_carlo_of_the_recorded_build(self):
         from tests.csg_eval import record
         for std in self.standards():
-            for size in (std.size_labels[0], std.size_labels[-1]):
+            for size in std.size_labels:
                 dims = std.dims(size)
                 with self.subTest(standard=std.id, size=size):
                     expected = std.shape_obj.volume(dims, None)
                     got = record(std.shape_obj, dims).volume(300_000, seed=11)
                     self.assertAlmostEqual(got, expected, delta=expected * 0.012)
+
+    def test_2029_flange_starts_25_5_mm_from_free_end(self):
+        from tests.csg_eval import record
+
+        std = self.standards()[0]
+        dims = std.dims("2029 (паз 8)")
+        self.assertEqual(dims["L"] - dims["flange_run"], 12.5)
+        body = record(std.shape_obj, dims)
+        for side in (-1, 1):
+            with self.subTest(side=side):
+                y = side * 6
+                self.assertFalse(body.inside(12.4, y, 4))
+                self.assertTrue(body.inside(12.6, y, 4))
+                self.assertTrue(body.inside(37.9, y, 4))
+                self.assertTrue(body.inside(5, y, 29.9))
+                self.assertTrue(body.inside(5, y, 9.1))
+                self.assertFalse(body.inside(7, y, 29.9))
+                self.assertFalse(body.inside(1, y, 29.9))
+                self.assertFalse(body.inside(37.9, y, 1))
 
     def test_drawings_and_legends_work_for_every_row(self):
         from mkga_components import drawing
