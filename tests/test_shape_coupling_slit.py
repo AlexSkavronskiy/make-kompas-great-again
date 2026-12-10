@@ -75,6 +75,20 @@ class SlitCouplingTests(unittest.TestCase):
                     got = record(std.shape_obj, dims).volume(300_000, seed=11)
                     self.assertAlmostEqual(got, expected, delta=expected * 0.012)
 
+    def test_middle_bore_uses_misumi_drawing_for_equal_and_unequal_shafts(self):
+        from tests.csg_eval import record
+
+        std = self.standards()[0]
+        for size, diameter in (("16 x 4-4", 4.5), ("32 x 10-14", 14)):
+            dims = std.dims(size)
+            body = record(std.shape_obj, dims)
+            radius = diameter / 2
+            # В средней прорези срезана сторона −X, проверяем стенку на стороне +X.
+            with self.subTest(size=size):
+                self.assertFalse(body.inside(radius - 0.01, -dims["L"] / 2, 0))
+                self.assertTrue(body.inside(radius + 0.01, -dims["L"] / 2, 0))
+                self.assertTrue(body.inside(dims["d1"] / 2 + 0.01, -dims["hub"] + 0.01, 0))
+
     def test_drawings_and_legends_work_for_every_row(self):
         from mkga_components import drawing
         for std in self.standards():
