@@ -222,6 +222,54 @@ def find_tool(tools: list[Tool], name: str) -> Tool | None:
     return next((t for t in tools if t.name == name), None)
 
 
+def _plan_update(env: ToolEnv, arguments: dict) -> ToolResult:
+    """План работы в окне агента: ничего не пишет и не выполняет, только показывает шаги."""
+    steps = arguments.get("steps") or []
+    return text_result(f"План записан: {len(steps)} шагов")
+
+
+PLAN_UPDATE_TOOL = Tool(
+    name="plan_update",
+    description="Сообщи окну агента план работы перед многошаговой задачей. Параметр steps это список шагов "
+                "{content: короткий текст шага, status: pending|in_progress|completed}. Сначала передай все шаги "
+                "со status pending, затем по ходу работы вызывай инструмент снова, отмечая шаги in_progress и "
+                "completed. Инструмент ничего не пишет на диск и не строит деталей: он только показывает план в окне.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "steps": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "content": {"type": "string", "maxLength": 200,
+                                    "description": "короткий текст шага по-русски"},
+                        "status": {"type": "string", "enum": ["pending", "in_progress", "completed"],
+                                   "default": "pending"},
+                    },
+                    "required": ["content"],
+                    "additionalProperties": False,
+                },
+                "description": "шаги плана в порядке выполнения",
+            },
+        },
+        "required": ["steps"],
+        "additionalProperties": False,
+    },
+    handler=_plan_update,
+    writes=False,
+)
+
+
+def window_tools() -> list[Tool]:
+    """Инструменты только для окна агента (свой чат), их нет во внешнем MCP-сервере `mkga mcp`.
+
+    ACP-агент (Claude Code, Codex, Antigravity) присылает свой план событием `plan`, поэтому `plan_update`
+    ему не нужен: внешнему серверу (и самому ACP-агенту) этот инструмент не предлагается.
+    """
+    return [PLAN_UPDATE_TOOL]
+
+
 def args_digest(arguments: Any) -> str:
     raw = json.dumps(arguments, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:16]

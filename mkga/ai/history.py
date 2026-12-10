@@ -55,6 +55,7 @@ class Conversation:
     messages: list[Message] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)          # суммарный расход за разговор
     last_input_tokens: int = 0                            # заполненность контекста последним запросом
+    plan: list[dict] = field(default_factory=list)       # последний план агента (A24): entries [content, status]
 
     def to_dict(self) -> dict:
         return {
@@ -68,6 +69,7 @@ class Conversation:
             "messages": self.messages,
             "usage": self.usage.to_dict(),
             "last_input_tokens": self.last_input_tokens,
+            "plan": self.plan,
         }
 
     @classmethod
@@ -75,6 +77,7 @@ class Conversation:
         if not isinstance(data, dict):
             return cls()
         messages = data.get("messages")
+        plan = data.get("plan")
         return cls(
             id=str(data.get("id") or ""),
             title=str(data.get("title") or ""),
@@ -85,6 +88,7 @@ class Conversation:
             messages=[m for m in messages if isinstance(m, dict)] if isinstance(messages, list) else [],
             usage=Usage.from_dict(data.get("usage")),
             last_input_tokens=_int(data.get("last_input_tokens")),
+            plan=[p for p in plan if isinstance(p, dict)] if isinstance(plan, list) else [],
         )
 
 
