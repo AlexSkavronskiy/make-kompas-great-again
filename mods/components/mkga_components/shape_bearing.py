@@ -19,7 +19,9 @@ from typing import Mapping
 
 from .shapes import Point, Shape, ShapeError, _need, _positive, _revolve_profile, revolved_volume
 
-RECESS = 0.4        # условная глубина выточки под щиток/уплотнение, мм
+def recess(width: float) -> float:
+    """Условная глубина выточки под щиток/уплотнение, мм: 6 % ширины B, от 0,3 до 1,5 мм (чтобы щиток был виден)."""
+    return max(0.3, min(0.06 * width, 1.5))
 CHAMFER_K = 0.075   # условная фаска 45° = CHAMFER_K · B (вместо скругления r_s из ISO 15)
 
 
@@ -27,7 +29,7 @@ def _bearing_params(dims: Mapping[str, float]) -> tuple[float, float, float, flo
     r_i, r_o = dims["d"] / 2.0, dims["D"] / 2.0
     tr = (r_o - r_i) / 3.0                     # радиальная толщина каждого кольца (и ширина зазора между ними)
     c = CHAMFER_K * dims["B"]
-    return r_i, r_i + tr, r_o - tr, r_o, c, RECESS
+    return r_i, r_i + tr, r_o - tr, r_o, c, recess(dims["B"])
 
 
 def _bearing_profile(dims: Mapping[str, float]) -> list[Point]:
@@ -49,8 +51,8 @@ def _bearing_check(dims: Mapping[str, float], length: float | None) -> None:
         raise ShapeError("наружный диаметр D должен быть больше диаметра отверстия d")
     if CHAMFER_K * dims["B"] >= (dims["D"] - dims["d"]) / 6.0:
         raise ShapeError("фаска 45° больше радиальной толщины кольца: размеры D, d, B не согласованы")
-    if 2.0 * RECESS >= dims["B"]:
-        raise ShapeError("ширина B слишком мала для выточек под щиток (нужно B > 0,8 мм)")
+    if 2.0 * recess(dims["B"]) >= dims["B"]:
+        raise ShapeError("ширина B слишком мала для выточек под щиток (нужно B > 0,6 мм)")
 
 
 def _bearing_volume(dims: Mapping[str, float], length: float | None) -> float:

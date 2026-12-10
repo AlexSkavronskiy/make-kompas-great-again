@@ -79,7 +79,7 @@ def independent_volume(dims) -> float:
     r_i, r_o = d / 2.0, big_d / 2.0
     tr = (big_d - d) / 6.0
     r_io, r_oi = r_i + tr, r_o - tr
-    c, h = 0.075 * width, 0.4
+    c, h = 0.075 * width, max(0.3, min(0.06 * width, 1.5))
     ring = math.pi * (r_o ** 2 - r_i ** 2) * width
     grooves = 2.0 * math.pi * (r_oi ** 2 - r_io ** 2) * h
     chamfer = 2.0 * math.pi * c ** 2 * (r_i + c / 3.0) + 2.0 * math.pi * c ** 2 * (r_o - c / 3.0)
@@ -130,7 +130,7 @@ class BearingTests(unittest.TestCase):
         from mkga_components.shapes import SHAPES, ShapeError
         good = dict(d=8, D=22, B=7)
         bad = [dict(good, D=8), dict(good, D=7), dict(good, B=0), dict(good, d=-1), {"d": 8, "D": 22},
-               dict(good, B=0.7),            # ширина меньше двух выточек под щиток
+               dict(good, B=0.5),            # ширина меньше двух выточек под щиток
                dict(d=8, D=10, B=10)]        # фаска 45° больше радиальной толщины кольца
         for dims in bad:
             with self.subTest(dims=dims), self.assertRaises(ShapeError) as ctx:
