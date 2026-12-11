@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
-from .catalog import Standard
+from .catalog import Standard, fmt_number
 
 
 class SetError(ValueError):
@@ -132,6 +132,22 @@ def resolve(standards: Mapping[str, Standard], fastener_set: FastenerSet
             length = None
         out.append((std, size, std.dims(size), length))
     return out
+
+
+def supported(standard: Standard) -> bool:
+    """Можно ли ставить деталь этого стандарта в набор: у формы есть опорная грань (см. _BEARING_KEY)."""
+    return standard.shape in _BEARING_KEY
+
+
+def stack_text(standards: Mapping[str, Standard], fastener_set: FastenerSet) -> str:
+    """Стек набора одной строкой с высотами опорных граней, например
+    «Шайба DIN 125 A M6 (1,6 мм) → Гровер DIN 127 B M6 (1,6 мм) → Винт DIN 912 M6x20 (головка 6 мм)»."""
+    parts = []
+    for std, size, dims, length in resolve(standards, fastener_set):
+        h = bearing_height(std, dims, length)
+        what = f"головка {fmt_number(h)} мм" if std.has_length else f"{fmt_number(h)} мм"
+        parts.append(f"{std.names(size, length).file_stem} ({what})")
+    return " → ".join(parts)
 
 
 def seats(items: Sequence[tuple[Standard, Mapping[str, float], float | None]]) -> list[float]:
