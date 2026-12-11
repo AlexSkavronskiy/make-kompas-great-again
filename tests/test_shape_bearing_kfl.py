@@ -75,6 +75,19 @@ class BearingKFLTests(unittest.TestCase):
                     got = record(std.shape_obj, dims).volume(300_000, seed=11)
                     self.assertAlmostEqual(got, expected, delta=expected * 0.012)
 
+    def test_equal_ear_and_body_radii_form_a_capsule(self):
+        from tests.csg_eval import record
+
+        std = self.standards()[0]
+        dims = std.dims(std.size_labels[0])
+        dims["a"] = dims["e"] + dims["b"]
+        std.shape_obj.check(dims, None)
+        body = record(std.shape_obj, dims)
+        flange_middle = dims["nk"] - dims["Lk"] - dims["g"] / 2
+        self.assertTrue(body.inside(0, flange_middle, dims["b"] / 2 - 0.1))
+        lo, hi = body.bbox()
+        self.assertAlmostEqual(hi[0] - lo[0], dims["a"])
+
     def test_drawings_and_legends_work_for_every_row(self):
         from mkga_components import drawing
         for std in self.standards():

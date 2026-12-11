@@ -23,6 +23,9 @@ def outline(d):
     center = d["e"] / 2
     ear = (d["a"] - d["e"]) / 2
     angle = math.acos((body - ear) / center)
+    if ear == body:
+        # При равных радиусах между ушами остаются две прямые.
+        return ((center, ear, -angle, angle), (-center, ear, math.pi - angle, math.pi + angle))
     return (
         (center, ear, -angle, angle),
         (0, body, angle, math.pi - angle),
