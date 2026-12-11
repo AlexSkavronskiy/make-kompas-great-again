@@ -103,7 +103,8 @@ def build(clean: bool) -> Path:
         "и запущен, когда вы запускаете моды. Мод «Каталог комплектующих» входит в поставку: в хабе откройте\n"
         "«Каталог» и нажмите «Установить».\n"
         "Команды (сборка и проверка модов и т.д.): mkga-cli.exe --help\n"
-        "Моды и их данные хранятся в %APPDATA%\\MKGA. Удалить программу: удалить эту папку.\n"
+        "Моды и их данные хранятся в %APPDATA%\\MKGA. Удалить программу: закройте КОМПАС, в хабе «Настройки» →\n"
+        "«Удалить MKGA…» (уберёт пункт из меню КОМПАС и отправит эту папку в корзину).\n"
         "Исходный код и документация: https://github.com/Plovvv/make-kompas-great-again\n",
         encoding="utf-8")
     return folder
@@ -132,6 +133,10 @@ def smoke(folder: Path) -> None:
     tmp = Path(tempfile.mkdtemp(prefix="mkga-smoke-"))
     env = clean_env()
     env["MKGA_HOME"] = str(tmp / "home")
+    # Хаб при запуске сам меняет меню КОМПАС (переход на один пункт): проверка сборки не должна трогать настоящий
+    # KOMPAS.kit.config, поэтому подставной APPDATA и выключенный переход.
+    env["APPDATA"] = str(tmp / "appdata")
+    env["MKGA_NO_MENU_MIGRATION"] = "1"
     print("\nПроверка собранного (в PATH нет Python):")
 
     def cli_run(*args: str) -> subprocess.CompletedProcess:

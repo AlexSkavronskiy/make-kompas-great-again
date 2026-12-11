@@ -124,7 +124,43 @@ def _kompas_menu(args, mods_dir) -> int:
         if r.session_id:
             print(f"  откат: python -m mkga undo {r.session_id}")
     if args.action == "add" and not args.dry_run:
-        print("Откройте КОМПАС: пункты появятся в меню «Приложения → Утилиты».")
+        print("Откройте КОМПАС: пункт «MKGA» появится в меню «Приложения → Утилиты».")
+    return 0
+
+
+def _uninstall(args) -> int:
+    from . import uninstall as un
+    plan = un.make_plan()
+    print("Будет сделано:")
+    print(un.describe(plan, with_data=args.with_data))
+    if not args.yes:
+        try:
+            answer = input("Продолжить? [да/нет]: ").strip().lower()
+        except EOFError:
+            answer = ""
+        if answer not in ("да", "д", "yes", "y"):
+            print("Ничего не изменено.")
+            return 1
+    cleanup = un.remove_integrations()
+    for line in cleanup.done:
+        print(line)
+    for line in cleanup.errors:
+        print(f"Ошибка: {line}", file=sys.stderr)
+    if not cleanup.ok:
+        print("Удаление остановлено: программа не удалена.", file=sys.stderr)
+        return 1
+    if args.with_data:
+        for line in un.remove_secrets():
+            print(line)
+    if plan.app_dir is None and not args.with_data:
+        print("Запуск из исходников: папку с кодом удалите сами.")
+        return 0
+    try:
+        log = un.schedule_removal(plan.app_dir, plan.data_dirs if args.with_data else [])
+    except un.UninstallError as e:
+        print(f"Ошибка: {e}", file=sys.stderr)
+        return 1
+    print(f"Папки MKGA уйдут в корзину после закрытия программ MKGA (журнал: {log}).")
     return 0
 
 
@@ -215,11 +251,15 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("ui-demo", help="демо окна мода (пишет только во временную папку)")
     s.add_argument("--fake-kompas", action="store_true", help="не подключаться к настоящему КОМПАСу")
     s.add_argument("--dark", action="store_true", help="тёмная тема")
-    s = sub.add_parser("kompas-menu", help="пункты MKGA в меню КОМПАС (Приложения → Утилиты): status | add | remove")
+    s = sub.add_parser("kompas-menu", help="пункт MKGA в меню КОМПАС: status | add | remove")
     s.add_argument("action", choices=["status", "add", "remove"])
     s.add_argument("--exe", help="путь к MKGA.exe (для собранной версии берётся сам, из исходников нужен)")
     s.add_argument("--kompas-version", action="append", help="только эта версия КОМПАС (например 24); можно повторять")
     s.add_argument("--dry-run", action="store_true", help="показать, что изменится, ничего не записывая")
+    s = sub.add_parser("remove-mkga", help="удалить сам MKGA: пункт в меню КОМПАС, записи в ИИ-клиентах, затем папку программы")
+    s.add_argument("--with-data", action="store_true",
+                   help="также моды, настройки, историю отката (в корзину) и ключи в Диспетчере учётных данных")
+    s.add_argument("--yes", action="store_true", help="не спрашивать подтверждения")
     recipe_cli.register(sub)
     inspect_cli.register(sub)
     from .mcp import client_config as mcp_client_config, confirm as mcp_confirm, server as mcp_server
@@ -239,7 +279,7 @@ def build_parser() -> argparse.ArgumentParser:
 def normalize_executable() -> None:
     """Убрать `..` из `sys.executable` собранной версии.
 
-    Пункты модов в меню КОМПАС ведут на `...\\MKGA\\..\\MKGA\\MKGA.exe` (см. `kompas_menu.distinct_path`). Windows
+    Прежние (до 0.3.5) пункты модов в меню КОМПАС вели на `...\\MKGA\\..\\MKGA\\MKGA.exe`. Windows
     запускает тот же файл, но `sys.executable` остаётся с `..`, и раньше этот путь уходил дальше: в настройки ИИ-клиентов,
     помощник git, запуск модов из хаба.
     """
@@ -302,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
             return _verify_registry(args)
         elif args.cmd == "kompas-menu":
             return _kompas_menu(args, mods_dir)
+        elif args.cmd == "remove-mkga":
+            return _uninstall(args)
         elif args.cmd == "check":
             findings = check_path(args.path)
             for f in findings:

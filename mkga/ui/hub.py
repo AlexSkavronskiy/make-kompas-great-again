@@ -126,6 +126,7 @@ class HubWindow(HubUpdateMixin, HubPagesMixin, WindowBase):
         if not self.catalog_loaded:
             self.refresh_catalog()
         self._start_update_logic(state)
+        self._start_menu_migration()
 
     # =========================== построение ===========================================================
     def _build(self) -> None:
@@ -175,7 +176,7 @@ class HubWindow(HubUpdateMixin, HubPagesMixin, WindowBase):
         pill.configure(anchor="center", wraplength=t.px(220))
         pill.grid(row=11, column=0, sticky="ew", pady=(0, t.pad_small))
         check.grid(row=12, column=0, sticky="ew")
-        ttk.Button(side, text="Пункты в меню КОМПАС…", style="Ghost.TButton", command=self._kompas_menu).grid(
+        ttk.Button(side, text="MKGA в меню КОМПАС…", style="Ghost.TButton", command=self._kompas_menu).grid(
             row=13, column=0, sticky="ew", pady=(t.pad_small, 0))
         self._theme_btn = ttk.Button(side, text=f"Тема: {THEME_LABEL[self.theme_name]}", style="Ghost.TButton",
                                      command=self._cycle_theme)

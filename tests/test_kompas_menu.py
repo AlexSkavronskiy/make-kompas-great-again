@@ -68,45 +68,23 @@ class TextEditing(unittest.TestCase):
         with self.assertRaises(km.MenuError):
             km.apply_entries("<Kit_Config></Kit_Config>", ENTRIES)
 
-    def test_default_entries(self):
-        # Абсолютные пути текущей ОС: на Windows это те же C:\..., а на Linux abspath не делает из «C:\» мусор.
-        import os
-        import tempfile
+    def test_default_entries_is_one_hub_item(self):
+        # Хаб 0.3.5 открывает моды вкладками: в меню КОМПАС один пункт (решение Федора 11.12.2026).
         exe = os.path.join(tempfile.gettempdir(), "MKGA", "MKGA.exe")
         mods = os.path.join(tempfile.gettempdir(), "mods")
         e = km.default_entries(exe, [("components", "Каталог комплектующих")], mods)
-        self.assertEqual(e[0].params, "")
-        self.assertEqual(e[1].title, "MKGA: Каталог комплектующих")
-        self.assertEqual(e[1].params, f'--mods-dir "{mods}" open components')
+        self.assertEqual(len(e), 1)
+        self.assertEqual(e[0].title, km.HUB_TITLE)
+        self.assertEqual(e[0].path, exe)
+        self.assertEqual(e[0].params, f'--mods-dir "{mods}"')
+        self.assertEqual(km.default_entries(exe)[0].params, "")
 
-    def test_every_entry_gets_its_own_path_string_for_the_same_exe(self):
-        # КОМПАС v25 прячет пункты с одинаковым путём: у мода пункта не было (30.11.2026).
-        import os
-        import tempfile
+    def test_menu_from_a_menu_launched_exe_points_to_the_plain_path(self):
+        # Регресс 09.12.2026: MKGA.exe, запущенный прежним пунктом мода (`MKGA\\..\\MKGA\\MKGA.exe`), не тащит `..` в меню.
         folder = os.path.join(tempfile.gettempdir(), "Soft", "MKGA")
         exe = os.path.join(folder, "MKGA.exe")
-        e = km.default_entries(exe, [("a", "A"), ("b", "B"), ("c", "C")])
-        paths = [x.path for x in e]
-        self.assertEqual(len(set(p.lower() for p in paths)), 4, paths)                 # все строки разные
-        self.assertEqual(paths[0], exe)                                                # хаб без изменений
-        for p in paths:
-            self.assertEqual(os.path.normpath(p).lower(), os.path.normpath(exe).lower(), p)   # но файл один и тот же
-        self.assertEqual(paths[1], os.path.join(folder, os.pardir, "MKGA", "MKGA.exe"))
-
-    def test_menu_from_a_menu_launched_exe_does_not_grow(self):
-        # Регресс 09.12.2026: MKGA.exe, запущенный пунктом мода (`MKGA\\..\\MKGA\\MKGA.exe`), брал этот путь за основу,
-        # и при каждом обновлении меню к пути добавлялся ещё один заход `..\\MKGA`.
-        import os
-        import tempfile
-        folder = os.path.join(tempfile.gettempdir(), "Soft", "MKGA")
-        exe = os.path.join(folder, "MKGA.exe")
-        mods = [("a", "A"), ("b", "B"), ("c", "C")]
-        first = km.default_entries(exe, mods)
-        for entry in first:                                     # меню обновили из любого уже записанного пункта
-            again = km.default_entries(entry.path, mods)
-            self.assertEqual([x.path for x in again], [x.path for x in first])
-        self.assertEqual(first[3].path, os.path.join(folder, *[os.pardir, "MKGA"] * 3, "MKGA.exe"))
-        self.assertEqual(km.distinct_path(first[2].path, 1), first[1].path)
+        launched = os.path.join(folder, os.pardir, "MKGA", os.pardir, "MKGA", "MKGA.exe")
+        self.assertEqual(km.default_entries(launched)[0].path, exe)
 
     def test_find_exe_drops_dot_dot_of_menu_launch(self):
         from unittest import mock
@@ -135,11 +113,9 @@ class TextEditing(unittest.TestCase):
 
     def test_relative_paths_become_absolute(self):
         # Регресс 30.11.2026: `--exe build/dist/MKGA/MKGA.exe` записался в конфиг относительным путём, КОМПАС его не нашёл.
-        import os
-        e = km.default_entries(os.path.join("build", "dist", "MKGA", "MKGA.exe"), [("c", "C")], "mods")
+        e = km.default_entries(os.path.join("build", "dist", "MKGA", "MKGA.exe"), (), "mods")
         self.assertTrue(os.path.isabs(e[0].path), e[0].path)
-        self.assertEqual(os.path.normpath(e[0].path), os.path.normpath(e[1].path))   # тот же файл (строки пути разные: см. distinct_path)
-        self.assertTrue(os.path.isabs(e[1].params.split('"')[1]), e[1].params)
+        self.assertTrue(os.path.isabs(e[0].params.split('"')[1]), e[0].params)
 
     def test_fresh_install_without_user_config_is_reported(self):
         import tempfile
@@ -277,6 +253,81 @@ class RealFileCopy(unittest.TestCase):
         self.assertGreater(len(added), len(original))
         km.apply([], appdata=appdata, store=store, running=lambda: False)
         self.assertEqual((d / "KOMPAS.kit.config").read_bytes(), original)
+
+
+def old_style_rows(folder: str, mods_dir: str | None = None) -> list:
+    """Пункты, которые писал MKGA до 0.3.5: хаб и по пункту на мод (путь мода с заходами `..`)."""
+    exe = os.path.join(folder, "MKGA.exe")
+    extra = f'--mods-dir "{mods_dir}" ' if mods_dir else ""
+    rows = [km.MenuEntry("MKGA: хаб модов", exe, "", "Каталог модов MKGA: найти, поставить и запустить мод")]
+    for n, mod in enumerate(("components", "versions", "agent"), start=1):
+        path = os.path.join(folder, *[os.pardir, os.path.basename(folder)] * n, "MKGA.exe")
+        rows.append(km.MenuEntry(f"MKGA: {mod}", path, f"{extra}open {mod}", f"Мод {mod}"))
+    return rows
+
+
+class Migration(unittest.TestCase):
+    """Переход с пунктов «хаб + мод» (до 0.3.5) на один пункт хаба при запуске хаба."""
+
+    def setUp(self):
+        self.folder = os.path.join(tempfile.gettempdir(), "Soft", "MKGA")
+        self.exe = os.path.join(self.folder, "MKGA.exe")
+        self.store = BackupStore(tempfile.mkdtemp(), trash=lambda p: None)
+        self.addCleanup(shutil.rmtree, self.store.root, True)
+
+    def _appdata(self, rows):
+        appdata = make_appdata(km.apply_entries(SAMPLE, rows), versions=("24", "25"))
+        self.addCleanup(shutil.rmtree, appdata, True)
+        return appdata
+
+    def _rows(self, appdata, ver="25"):
+        return km.our_rows(km.read_config(appdata / "ASCON" / "KOMPAS-3D" / ver / "KOMPAS.kit.config"))
+
+    def test_old_items_become_one_hub_item_with_the_old_path(self):
+        appdata = self._appdata(old_style_rows(self.folder))
+        result = km.migrate(appdata=appdata, store=self.store, running=lambda: False, exists=lambda p: p == self.exe)
+        self.assertEqual(sorted(r.version for r in result.reports if r.changed), ["24", "25"])
+        rows = self._rows(appdata)
+        self.assertEqual(rows, [km.default_entries(self.exe)[0].xml()])
+        self.assertIn('displayName="MKGA"', rows[0])
+        self.assertEqual(km.remove_entries(km.read_config(appdata / "ASCON" / "KOMPAS-3D" / "25" / "KOMPAS.kit.config")),
+                         SAMPLE)                                     # чужие строки целы
+        again = km.migrate(appdata=appdata, store=self.store, running=lambda: True, exists=lambda p: True)
+        self.assertEqual((again.reports, again.postponed), ([], []))   # второй раз менять нечего, КОМПАС не спрашиваем
+
+    def test_custom_mods_dir_is_kept(self):
+        mods = os.path.join(tempfile.gettempdir(), "my mods")
+        appdata = self._appdata(old_style_rows(self.folder, mods))
+        km.migrate(appdata=appdata, store=self.store, running=lambda: False, exists=lambda p: True)
+        self.assertEqual(self._rows(appdata), [km.default_entries(self.exe, (), mods)[0].xml()])
+
+    def test_kompas_running_postpones_without_writing(self):
+        appdata = self._appdata(old_style_rows(self.folder))
+        before = self._rows(appdata)
+        result = km.migrate(appdata=appdata, store=self.store, running=lambda: True, exists=lambda p: True)
+        self.assertEqual(result.postponed, ["24", "25"])
+        self.assertEqual(self._rows(appdata), before)
+
+    def test_missing_exe_is_left_alone(self):
+        appdata = self._appdata(old_style_rows(self.folder))
+        result = km.migrate(appdata=appdata, store=self.store, running=lambda: False, exists=lambda p: False)
+        self.assertEqual(result.skipped, ["24", "25"])
+        self.assertEqual(len(self._rows(appdata)), 4)
+
+    def test_configs_without_our_items_are_not_touched(self):
+        appdata = make_appdata()
+        self.addCleanup(shutil.rmtree, appdata, True)
+        result = km.migrate(appdata=appdata, store=self.store, running=lambda: True, exists=lambda p: True)
+        self.assertEqual((result.reports, result.postponed), ([], []))
+
+    def test_undo_brings_old_items_back(self):
+        appdata = self._appdata(old_style_rows(self.folder))
+        path = appdata / "ASCON" / "KOMPAS-3D" / "24" / "KOMPAS.kit.config"
+        original = path.read_bytes()
+        result = km.migrate(appdata=appdata, store=self.store, running=lambda: False, exists=lambda p: True)
+        sid = next(r.session_id for r in result.reports if r.version == "24")
+        self.store.undo(sid)
+        self.assertEqual(path.read_bytes(), original)
 
 
 class FindExe(unittest.TestCase):

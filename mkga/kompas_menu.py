@@ -1,9 +1,9 @@
-"""Пункты MKGA в меню самого КОМПАС (раздел «Приложения → Утилиты»).
+"""Пункт MKGA в меню самого КОМПАС (раздел «Приложения → Утилиты»; с 0.3.5 один пункт хаба, см. `migrate`).
 
 Как это устроено. КОМПАС хранит набор подключённых приложений и утилит в файле конфигурации
 `%APPDATA%\\ASCON\\KOMPAS-3D\\<версия>\\KOMPAS.kit.config` (UTF-16 XML). Утилита это строка
 `<Utility path="..." displayName="..." params="..." description="..."/>`: так КОМПАС сам запускает «Калькулятор» и
-редактор библиотек. Мы добавляем такие же строки для хаба и модов MKGA: это штатный механизм «Конфигуратора»
+редактор библиотек. Мы добавляем такую же строку для хаба MKGA (моды открываются в нём вкладками): это штатный механизм «Конфигуратора»
 (Приложения → Конфигуратор → Структура → Утилита), мы лишь вносим те же записи без ручных кликов.
 
 Правила («Не убий»):
@@ -163,40 +163,30 @@ def _check_xml(text: str, path: Path) -> None:
 
 
 # --- состав пунктов ------------------------------------------------------------------------------------------------
+HUB_TITLE = "MKGA"
+MENU_PLACE = "Приложения → Утилиты"      # где КОМПАС показывает пункт
+HUB_DESCRIPTION = "Хаб модов MKGA: каталог, установленные моды и их вкладки"
+
+
 def default_entries(exe: str | Path, mod_ids: Sequence[tuple[str, str]] = (), mods_dir: str | Path | None = None) -> list[MenuEntry]:
-    """Пункт хаба и по пункту на каждый мод (id, название). `exe` это MKGA.exe собранной версии."""
+    """Один пункт: хаб MKGA. `exe` это MKGA.exe собранной версии.
+
+    С хабом 0.3.5 все моды открываются вкладками хаба, поэтому отдельные пункты модов (были до 0.3.5) больше не нужны:
+    `mod_ids` оставлен для совместимости вызовов и не используется. Прежние пункты модов заменяются этим одним при
+    следующей записи (`apply`) или сами при запуске хаба (`migrate`).
+    """
     exe = normalize_exe(exe)           # КОМПАС запускает утилиту из своей папки: относительный путь он не найдёт
-    extra = f'--mods-dir "{os.path.abspath(mods_dir)}" ' if mods_dir else ""
-    entries = [MenuEntry("MKGA: хаб модов", exe, "", "Каталог модов MKGA: найти, поставить и запустить мод")]
-    for number, (mod_id, name) in enumerate(mod_ids, start=1):
-        # `open` открывает вкладку в уже запущенном хабе (или запускает хаб с этой вкладкой),
-        # а не отдельный процесс мода (T10).
-        entries.append(MenuEntry(f"MKGA: {name}", distinct_path(exe, number), f"{extra}open {mod_id}", f"Мод {mod_id}"))
-    return entries
+    params = f'--mods-dir "{os.path.abspath(mods_dir)}"' if mods_dir else ""
+    return [MenuEntry(HUB_TITLE, exe, params, HUB_DESCRIPTION)]
 
 
 def normalize_exe(exe: str | Path) -> str:
     r"""Абсолютный путь без `.` и `..`: `...\MKGA\..\MKGA\MKGA.exe` -> `...\MKGA\MKGA.exe`.
 
-    Если взять за основу уже «размноженный» путь пункта (MKGA.exe, запущенный из меню КОМПАС), `distinct_path` добавил бы
-    свои заходы поверх старых, и пути росли бы при каждом обновлении меню.
+    До 0.3.5 пункты модов вели на `...\MKGA\..\MKGA\MKGA.exe` (КОМПАС v25 показывает один пункт на строку пути), и
+    MKGA.exe, запущенный таким пунктом, не должен переносить `..` в новый пункт.
     """
     return os.path.normpath(os.path.abspath(os.fspath(exe)))
-
-
-def distinct_path(exe: str, number: int) -> str:
-    r"""Путь к тому же exe, записанный по-другому для пункта номер `number` (0 это сам путь).
-
-    КОМПАС v25 показывает в меню только ОДИН пункт на путь к исполняемому файлу: у остальных с тем же путём (хаб и мод
-    запускаются одним `MKGA.exe`, различаются параметрами) пункт пропадает (проверено на v25.0.5.0, 30.11.2026; v24 показывает
-    все). Windows приводит `...\MKGA\..\MKGA\MKGA.exe` к тому же файлу, а КОМПАС сравнивает пути как строки, поэтому каждому
-    следующему пункту добавляется ещё один заход «вверх и обратно». Запуск такого пункта проверен: параметры доходят.
-    """
-    folder, name = os.path.split(normalize_exe(exe))
-    parent = os.path.basename(folder)
-    if number <= 0 or not parent:
-        return exe
-    return os.path.join(folder, *([os.pardir, parent] * number), name)
 
 
 def find_exe(explicit: str | Path | None = None) -> Path | None:
@@ -215,10 +205,8 @@ def find_exe(explicit: str | Path | None = None) -> Path | None:
 
 
 def installed_entries(exe: str | Path, mods_dir: str | Path, custom_mods_dir: bool = False) -> list[MenuEntry]:
-    """Пункты для хаба и всех установленных модов-приложений."""
-    from .installer import list_installed
-    mods = [(m.id, m.name) for m in list_installed(mods_dir) if m.kind == "app"]
-    return default_entries(exe, mods, mods_dir if custom_mods_dir else None)
+    """Пункт меню КОМПАС для этой установки: один хаб (моды открываются в нём вкладками)."""
+    return default_entries(exe, (), mods_dir if custom_mods_dir else None)
 
 
 # --- действия ----------------------------------------------------------------------------------------------------------
@@ -267,3 +255,72 @@ def apply(entries: Sequence[MenuEntry], *, versions: Sequence[str] | None = None
                 sid = session.info.id
         reports.append(Report(ver, path, before, after, changed, None if dry_run else sid))
     return reports
+
+
+# --- переход со старых пунктов (по пункту на мод) на один пункт хаба -------------------------------------------------
+_MODS_DIR = re.compile(r'--mods-dir\s+"([^"]+)"')
+
+
+def _attrs(row: str) -> dict[str, str]:
+    try:
+        return dict(ET.fromstring(row).attrib)
+    except ET.ParseError:
+        return {}
+
+
+def migrated_entries(text: str) -> list[MenuEntry] | None:
+    """Один пункт хаба вместо наших прежних строк или None, если менять нечего.
+
+    Путь берётся из прежнего пункта хаба (а не из запущенной программы): так тестовая сборка, запущенная рядом с основной,
+    не перенаправит меню на себя. Папка модов, если её задавали (`--mods-dir`), сохраняется.
+    """
+    rows = [_attrs(r) for r in our_rows(text)]
+    rows = [r for r in rows if r.get("path")]
+    if not rows:
+        return None
+    hub = next((r for r in rows if not re.search(r"(^|\s)(open|run)\s", r.get("params", ""))), rows[0])
+    mods_dir = None
+    for r in rows:
+        m = _MODS_DIR.search(r.get("params", ""))
+        if m:
+            mods_dir = m.group(1)
+            break
+    entries = default_entries(hub["path"], (), mods_dir)
+    return None if apply_entries(text, entries) == text else entries
+
+
+@dataclass
+class Migration:
+    reports: list[Report]
+    postponed: list[str]               # версии КОМПАС, где пункты устарели, но КОМПАС запущен (повторить позже)
+    skipped: list[str]                 # версии, где прежний пункт ведёт на несуществующий файл (не трогаем)
+
+
+def migrate(*, appdata: str | Path | None = None, store: BackupStore | None = None,
+            running: Callable[[], bool] | None = None, exists: Callable[[str], bool] = os.path.isfile) -> Migration:
+    """Заменить прежние пункты MKGA (хаб и по пункту на мод) одним пунктом хаба. Вызывается хабом при запуске.
+
+    Меняются только файлы, где наши пункты уже есть и отличаются от нужного; файлы без наших пунктов не трогаются (пункт
+    в меню человек добавляет сам). При запущенном КОМПАС ничего не пишется: версия попадает в `postponed`.
+    """
+    result = Migration([], [], [])
+    todo: dict[str, list[MenuEntry]] = {}
+    for ver, path in kit_configs(appdata).items():
+        try:
+            entries = migrated_entries(read_config(path))
+        except (MenuError, OSError):
+            continue
+        if entries is None:
+            continue
+        if not exists(entries[0].path):
+            result.skipped.append(ver)
+            continue
+        todo[ver] = entries
+    if not todo:
+        return result
+    if (running or is_kompas_running)():
+        result.postponed = sorted(todo)
+        return result
+    for ver, entries in todo.items():
+        result.reports += apply(entries, versions=[ver], appdata=appdata, store=store, running=lambda: False)
+    return result

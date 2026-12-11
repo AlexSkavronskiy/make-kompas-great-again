@@ -2,6 +2,7 @@
 
 import gc
 import json
+import os
 import shutil
 import tempfile
 import time
@@ -303,6 +304,96 @@ class HubTests(unittest.TestCase):
             win._kompas_menu()
         settle(win, lambda: "КОМПАС запущен" in self.log())
         self.assertEqual(km.status(appdata=appdata), {"24": 0})
+
+    def test_old_menu_items_become_one_at_start_of_the_built_hub(self):
+        # Обновление на 0.3.5: прежние пункты (хаб + по пункту на мод) заменяются одним пунктом хаба при запуске.
+        from mkga import kompas_menu as km
+        from tests.test_kompas_menu import SAMPLE, make_appdata, old_style_rows
+        folder = self.base / "MKGA"
+        folder.mkdir()
+        (folder / "MKGA.exe").write_bytes(b"x")
+        appdata = make_appdata(km.apply_entries(SAMPLE, old_style_rows(str(folder))))
+        self.addCleanup(shutil.rmtree, appdata, True)
+        with mock.patch.dict("os.environ", {"APPDATA": str(appdata)}), mock.patch("sys.frozen", True, create=True), \
+                mock.patch.object(km, "is_kompas_running", return_value=False):
+            os.environ.pop("MKGA_NO_MENU_MIGRATION", None)
+            win = self._hub()
+            settle(win, lambda: "теперь один «MKGA»" in self.log())
+            self.assertEqual(km.status(), {"24": 1})
+
+    def test_menu_migration_waits_while_kompas_runs(self):
+        from mkga import kompas_menu as km
+        from tests.test_kompas_menu import SAMPLE, make_appdata, old_style_rows
+        folder = self.base / "MKGA"
+        folder.mkdir()
+        (folder / "MKGA.exe").write_bytes(b"x")
+        appdata = make_appdata(km.apply_entries(SAMPLE, old_style_rows(str(folder))))
+        self.addCleanup(shutil.rmtree, appdata, True)
+        with mock.patch.dict("os.environ", {"APPDATA": str(appdata)}), mock.patch("sys.frozen", True, create=True), \
+                mock.patch.object(km, "is_kompas_running", return_value=True):
+            os.environ.pop("MKGA_NO_MENU_MIGRATION", None)
+            win = self._hub()
+            settle(win, lambda: "когда КОМПАС будет закрыт" in self.log())
+            self.assertEqual(km.status(), {"24": 4})
+
+    # --- удаление MKGA ---------------------------------------------------------------------------
+    def test_uninstall_from_sources_cleans_menu_only(self):
+        from mkga import kompas_menu as km
+        from mkga import uninstall as un
+        from tests.test_kompas_menu import SAMPLE, make_appdata, old_style_rows
+        appdata = make_appdata(km.apply_entries(SAMPLE, old_style_rows(str(self.base / "MKGA"))))
+        self.addCleanup(shutil.rmtree, appdata, True)
+        home = self.base / "home"
+        home.mkdir()
+        win = self._hub()
+        env = {"APPDATA": str(appdata), "HOME": str(home), "USERPROFILE": str(home), "MKGA_HOME": str(self.base / "data")}
+        with mock.patch.dict("os.environ", env), mock.patch.object(km, "is_kompas_running", return_value=False), \
+                mock.patch("tkinter.messagebox.askyesno", return_value=True) as ask, \
+                mock.patch.object(un, "schedule_removal") as schedule:
+            win._uninstall()
+            self.assertEqual(km.status(), {"24": 0})
+        self.assertEqual(ask.call_count, 1)             # папок данных нет: второй вопрос не задаётся
+        schedule.assert_not_called()                    # из исходников папку с кодом не удаляем
+        settle(win, lambda: "убрано пунктов MKGA: 4" in self.log())
+
+    def test_uninstall_refuses_while_kompas_runs(self):
+        from mkga import kompas_menu as km
+        from tests.test_kompas_menu import SAMPLE, make_appdata, old_style_rows
+        appdata = make_appdata(km.apply_entries(SAMPLE, old_style_rows(str(self.base / "MKGA"))))
+        self.addCleanup(shutil.rmtree, appdata, True)
+        win = self._hub()
+        with mock.patch.dict("os.environ", {"APPDATA": str(appdata)}), \
+                mock.patch.object(km, "is_kompas_running", return_value=True), \
+                mock.patch("tkinter.messagebox.showwarning") as warn, \
+                mock.patch("tkinter.messagebox.askyesno") as ask:
+            win._uninstall()
+            self.assertEqual(km.status(), {"24": 4})
+        warn.assert_called_once()
+        ask.assert_not_called()
+
+    def test_uninstall_of_built_program_schedules_removal_and_closes(self):
+        from mkga import kompas_menu as km
+        from mkga import uninstall as un
+        from tests.test_kompas_menu import make_appdata
+        appdata = make_appdata()
+        self.addCleanup(shutil.rmtree, appdata, True)
+        home = self.base / "home"
+        home.mkdir()
+        data = self.base / "data"
+        data.mkdir()
+        app_dir = self.base / "MKGA"
+        win = self._hub()
+        env = {"APPDATA": str(appdata), "HOME": str(home), "USERPROFILE": str(home), "MKGA_HOME": str(data)}
+        with mock.patch.dict("os.environ", env), mock.patch.object(km, "is_kompas_running", return_value=False), \
+                mock.patch("mkga.updater.app_dir", return_value=app_dir), \
+                mock.patch("tkinter.messagebox.askyesno", side_effect=[True, True]), \
+                mock.patch.object(un, "remove_secrets", return_value=["ключ ИИ «x» удалён"]) as secrets, \
+                mock.patch.object(un, "schedule_removal", return_value=self.base / "u.log") as schedule, \
+                mock.patch.object(win, "_quit_hub") as quit_hub:
+            win._uninstall()
+        schedule.assert_called_once_with(app_dir, [data])
+        secrets.assert_called_once()
+        quit_hub.assert_called_once()
 
     # --- моды из поставки -----------------------------------------------------------------------
     def test_bundled_mod_is_listed_and_installed_without_the_network(self):

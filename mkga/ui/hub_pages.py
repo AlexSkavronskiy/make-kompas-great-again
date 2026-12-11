@@ -763,30 +763,30 @@ class SettingsPageMixin:
     """Настройки: тема, меню КОМПАС, папки программы."""
 
     def _kompas_menu(self) -> None:
-        """Добавить или убрать пункты MKGA в меню КОМПАС («Приложения → Утилиты»). Работает только при закрытом КОМПАС."""
+        """Добавить или убрать пункт MKGA в меню КОМПАС. Работает только при закрытом КОМПАС."""
         from .. import kompas_menu as km
         entries: list = []
         try:
             state = km.status()
             for ver in km.versions_without_config():
                 self.log(f"КОМПАС {ver}: файла настроек ещё нет (свежая установка). Запустите КОМПАС и закройте его один раз, "
-                         "затем повторите: пункты для этой версии добавятся.", tag="muted")
+                         "затем повторите: пункт для этой версии добавится.", tag="muted")
             if not state:
-                self.log("Файл настроек КОМПАС не найден: пункты меню добавить нельзя.", tag="error")
+                self.log("Файл настроек КОМПАС не найден: пункт меню добавить нельзя.", tag="error")
                 return
             present = sum(state.values())
-            text = ("Пункты MKGA в меню КОМПАС (Приложения → Утилиты) позволят открыть хаб и моды прямо из КОМПАС.\n"
+            text = (f"Пункт «{km.HUB_TITLE}» в меню КОМПАС ({km.MENU_PLACE}) открывает хаб, а в нём все моды вкладками.\n"
                     "Для этого меняется файл настроек КОМПАС: КОМПАС должен быть закрыт, изменение можно откатить "
                     "(страница «История изменений»).\n\n"
                     + (f"Сейчас пунктов MKGA: {present}.\n\n" if present else "")
-                    + "Да: добавить или обновить пункты.\nНет: убрать пункты MKGA.\nОтмена: ничего не менять.")
-            answer = messagebox.askyesnocancel("Пункты в меню КОМПАС", text, parent=self.root)
+                    + "Да: добавить или обновить пункт.\nНет: убрать MKGA из меню КОМПАС.\nОтмена: ничего не менять.")
+            answer = messagebox.askyesnocancel("MKGA в меню КОМПАС", text, parent=self.root)
             if answer is None:
                 return
             if answer:
                 exe = km.find_exe()
                 if exe is None:
-                    self.log("Не нашёл MKGA.exe для пунктов меню (нужна собранная версия: python tools/build_exe.py).",
+                    self.log("Не нашёл MKGA.exe для пункта меню (нужна собранная версия: python tools/build_exe.py).",
                              tag="error")
                     return
                 entries = km.installed_entries(exe, self.mods_dir)
@@ -798,9 +798,99 @@ class SettingsPageMixin:
             self.log(f"КОМПАС {r.version}: пунктов MKGA было {r.before}, стало {r.after}" if r.changed
                      else f"КОМПАС {r.version}: без изменений", tag="ok" if r.changed else "muted")
         if entries and any(r.changed for r in reports):
-            self.log("Откройте КОМПАС: пункты появятся в меню «Приложения → Утилиты».", tag="muted")
+            self.log(f"Откройте КОМПАС: пункт «{km.HUB_TITLE}» появится в меню «{km.MENU_PLACE}».", tag="muted")
         if self._live_widget("history_tree"):
             self.refresh_history()
+
+    # --- переход на один пункт меню (хаб 0.3.5) -----------------------------------------------------------------
+    MENU_RETRY_MS = 120_000
+
+    def _start_menu_migration(self) -> None:
+        """В фоне заменить прежние пункты MKGA в меню КОМПАС (хаб и по пункту на мод) одним пунктом хаба.
+
+        Только у собранной версии (из исходников меню не трогаем). Если КОМПАС запущен, файл менять нельзя: повторяем раз в
+        две минуты, пока хаб открыт, и при следующих запусках.
+        """
+        import sys
+        if not getattr(sys, "frozen", False) or os.environ.get("MKGA_NO_MENU_MIGRATION"):
+            return
+        self.register("menu_migrated", self._on_menu_migrated)
+        from .. import kompas_menu as km
+        store = self.ctx.backups
+
+        def work() -> None:
+            try:
+                self.post("menu_migrated", km.migrate(store=store), "")
+            except Exception as e:  # noqa: BLE001  (переход вспомогательный: хаб работает и без него)
+                self.post("menu_migrated", None, f"{type(e).__name__}: {e}")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_menu_migrated(self, result, error: str) -> None:
+        from .. import kompas_menu as km
+        if error:
+            self.log(f"Меню КОМПАС: не удалось заменить прежние пункты MKGA одним ({error}).", tag="muted")
+            return
+        for r in result.reports:
+            if r.changed:
+                self.log(f"Меню КОМПАС {r.version}: вместо {r.before} пунктов MKGA теперь один «{km.HUB_TITLE}» "
+                         f"(«{km.MENU_PLACE}»); моды открываются в хабе вкладками.", tag="ok")
+        if result.postponed:
+            if not getattr(self, "_menu_postponed_logged", False):
+                self._menu_postponed_logged = True
+                self.log("Меню КОМПАС: прежние пункты MKGA заменятся одним пунктом хаба, когда КОМПАС будет закрыт.",
+                         tag="muted")
+            try:
+                self.root.after(self.MENU_RETRY_MS, self._start_menu_migration)
+            except tk.TclError:
+                pass
+
+    # --- удаление MKGA -------------------------------------------------------------------------------------------
+    def _uninstall(self) -> None:
+        """Удалить MKGA: пункт в меню КОМПАС, записи в ИИ-клиентах, затем (после закрытия хаба) папку программы."""
+        from .. import kompas_menu as km
+        from .. import uninstall as un
+        plan = un.make_plan()
+        if plan.menu_items and km.is_kompas_running():
+            messagebox.showwarning("Удалить MKGA", "КОМПАС запущен. Закройте его (сохранив работу) и повторите: "
+                                   "пункт MKGA в меню КОМПАС можно убрать только при закрытом КОМПАС.", parent=self.root)
+            return
+        if not messagebox.askyesno("Удалить MKGA", "Удалить MKGA с этого компьютера?\n\n" + un.describe(plan, with_data=False),
+                                   icon="warning", parent=self.root):
+            return
+        with_data = bool(plan.data_dirs) and messagebox.askyesno(
+            "Удалить MKGA", "Удалить и ваши данные MKGA: установленные моды, настройки, свои детали каталога, историю "
+            "отката, ключи ИИ и входы GitHub/GitLab?\n\nПапки уйдут в корзину. «Нет»: данные останутся, при новой установке "
+            "MKGA всё будет на месте.", default="no", parent=self.root)
+        cleanup = un.remove_integrations(store=self.ctx.backups)
+        for line in cleanup.done:
+            self.log(line, tag="ok")
+        for line in cleanup.errors:
+            self.log(line, tag="error")
+        if not cleanup.ok:
+            self.log("Удаление остановлено: программа не удалена. Исправьте причину и повторите «Удалить MKGA…».",
+                     tag="error")
+            return
+        if with_data:
+            for line in un.remove_secrets():
+                self.log(line, tag="muted")
+        if plan.app_dir is None and not with_data:
+            self.log("MKGA убран из КОМПАС и ИИ-клиентов. Запуск из исходников: папку с кодом удалите сами.", tag="ok")
+            return
+        try:
+            log_path = un.schedule_removal(plan.app_dir, plan.data_dirs if with_data else [])
+        except un.UninstallError as e:
+            self.log(f"Удаление программы не запущено: {e}", tag="error")
+            return
+        self.log(f"Хаб закрывается, затем папки MKGA уйдут в корзину (журнал: {log_path}).", tag="ok")
+        self._quit_hub()
+
+    def _quit_hub(self) -> None:
+        app = getattr(self, "app", None)
+        if app is not None and hasattr(app, "close"):
+            app.close()
+        else:
+            self.close()
 
     # =========================== обновление хаба ======================================================
 
@@ -824,12 +914,14 @@ class SettingsPageMixin:
         for name in THEME_CYCLE:
             ttk.Button(buttons, text=THEME_LABEL[name], style="Card.TButton",
                        command=lambda n=name: self._set_theme_from_page(n)).pack(side="left", padx=(0, t.pad_small))
-        ttk.Button(card, text="Пункты в меню КОМПАС…", style="Card.TButton",
+        ttk.Button(card, text="MKGA в меню КОМПАС…", style="Card.TButton",
                    command=self._kompas_menu).grid(row=2, column=0, sticky="w", pady=(t.pad_small, 0))
         ttk.Button(card, text="Папка модов", style="Card.Ghost.TButton",
                    command=self._open_mods_dir).grid(row=3, column=0, sticky="w", pady=(t.pad_small, 0))
         ttk.Button(card, text="Папка журналов", style="Card.Ghost.TButton",
                    command=self._open_log_dir).grid(row=4, column=0, sticky="w", pady=(t.pad_small, 0))
+        ttk.Button(card, text="Удалить MKGA…", style="Card.Ghost.TButton",
+                   command=self._uninstall).grid(row=5, column=0, sticky="w", pady=(t.pad, 0))
         if callable(getattr(self, "check_updates_now", None)):
             self._build_update_box(page).grid(row=3, column=0, sticky="ew", pady=(t.pad, 0))
         return page
