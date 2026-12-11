@@ -310,7 +310,7 @@ class TabProbe:
         return {
             "title": title,
             "geometry": window.winfo_geometry(),
-            "wm_geometry": window.wm_geometry(),
+            "wm_geometry": self.root.tk.call("wm", "geometry", str(window)),
             "x": window.winfo_rootx(),
             "y": window.winfo_rooty(),
             "width": window.winfo_width(),

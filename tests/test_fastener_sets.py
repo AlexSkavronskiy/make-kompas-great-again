@@ -310,7 +310,7 @@ class WindowSmokeTests(unittest.TestCase):
     def test_editor_creates_reorders_and_saves_a_set(self):
         w = self.win
         w._open_set_editor(False)
-        # добавляем шайбу, затем винт; меняем порядок (винт наверх)
+        # добавляем шайбу, затем винт; меняем порядок (шайба наверх)
         w._ed_std = w.catalog.standards["din-125-a"]
         w._ed_fill_size()
         w._ed_add_part()
@@ -318,8 +318,11 @@ class WindowSmokeTests(unittest.TestCase):
         w._ed_fill_size()
         w._ed_add_part()
         self.assertEqual([i.standard for i in w._ed_items], ["din-125-a", "din-912"])
-        w._ed_parts_tree.selection_set("1")
-        w._ed_move(-1)
+        # список показан стопкой сверху вниз: первым идёт винт
+        self.assertEqual(w._ed_parts_tree.get_children(), ("1", "0"))
+        # «Вверх» поднимает шайбу над винтом
+        w._ed_parts_tree.selection_set("0")
+        w._ed_move(1)
         self.assertEqual([i.standard for i in w._ed_items], ["din-912", "din-125-a"])
         w._ed_name_var.set("Мой набор")
         w._ed_save()

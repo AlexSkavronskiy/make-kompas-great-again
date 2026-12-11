@@ -127,13 +127,15 @@ class ComponentsWindow(WindowBase):
         body.grid(row=1, column=0, sticky="nsew")
         body.columnconfigure(2, weight=1)
         body.rowconfigure(0, weight=1, minsize=t.px(300))   # на маленьком экране чертёж не должен схлопываться
-        self._build_tree_card(body).grid(row=0, column=0, sticky="ns", padx=(0, t.pad))
-        self._build_params_card(body).grid(row=0, column=1, sticky="ns", padx=(0, t.pad))
-        self._build_drawing_card(body).grid(row=0, column=2, sticky="nsew")
+        self._main_cards = [self._build_tree_card(body), self._build_params_card(body), self._build_drawing_card(body)]
+        self._main_cards[0].grid(row=0, column=0, sticky="ns", padx=(0, t.pad))
+        self._main_cards[1].grid(row=0, column=1, sticky="ns", padx=(0, t.pad))
+        self._main_cards[2].grid(row=0, column=2, sticky="nsew")
         self._build_create_card(body).grid(row=1, column=0, columnspan=3, sticky="ew", pady=(t.pad_small, 0))
-        # Наборы крепежа (M03) свёрнуты: карточка показывается кнопкой внизу, иначе окно не помещается на 1366x768.
+        # Наборы крепежа (M03): режим окна. Кнопка внизу показывает карточку наборов НА МЕСТЕ дерева, параметров и
+        # чертежа (иначе шаги и «Поставить» уходят под журнал, во вкладке хаба окно не растёт); папка остаётся видна.
         self.sets_card = self._build_sets_card(body)
-        self.sets_card.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(t.pad_small, 0))
+        self.sets_card.grid(row=0, column=0, columnspan=3, sticky="nsew")
         self.sets_card.grid_remove()
 
         self.build_log_card(root, height=1).grid(row=2, column=0, sticky="ew", padx=t.pad, pady=(t.pad_small, 0))
@@ -361,12 +363,19 @@ class ComponentsWindow(WindowBase):
     def _toggle_sets(self) -> None:
         self._sets_open = not self._sets_open
         if self._sets_open:
+            for card in self._main_cards:
+                card.grid_remove()
             self.sets_card.grid()
             self._update_sets_steps()
             self._start_selection_poll()
         else:
             self.sets_card.grid_remove()
+            for card in self._main_cards:
+                card.grid()
             self._stop_selection_poll()
+        toggle = getattr(self, "sets_toggle", None)
+        if toggle is not None:
+            toggle.configure(text=self.label("К каталогу" if self._sets_open else "Наборы крепежа", None))
         self.fit_min_size()
 
     # --- живой статус выделения (не блокирует окно) ---------------------------------------------------------
@@ -669,11 +678,13 @@ class ComponentsWindow(WindowBase):
         top.title("Изменить набор" if edit else "Новый набор")
         top.configure(background=t.palette.bg)
         top.transient(self.root)
-        top.resizable(False, False)
+        top.resizable(True, True)
+        top.columnconfigure(0, weight=1)
+        top.rowconfigure(0, weight=1)
         self._ed_top = top
 
         frame = t.card(top)
-        frame.grid(row=0, column=0, padx=t.pad, pady=t.pad)
+        frame.grid(row=0, column=0, padx=t.pad, pady=t.pad, sticky="nsew")
         frame.columnconfigure(0, weight=1)
         wrap = t.px(640)
 
@@ -694,8 +705,16 @@ class ComponentsWindow(WindowBase):
             row=3, column=0, sticky="ew", pady=(0, t.pad_small))
         self._ed_search_var.trace_add("write", lambda *_: self._ed_refresh_stds())
 
-        self._ed_std_tree = ttk.Treeview(frame, show="tree", selectmode="browse", height=7)
-        self._ed_std_tree.grid(row=4, column=0, sticky="ew", pady=(0, t.pad_small))
+        std_box = ttk.Frame(frame, style="CardInner.TFrame", padding=0)
+        std_box.grid(row=4, column=0, sticky="nsew", pady=(0, t.pad_small))
+        std_box.columnconfigure(0, weight=1)
+        std_box.rowconfigure(0, weight=1)
+        frame.rowconfigure(4, weight=1)
+        self._ed_std_tree = ttk.Treeview(std_box, show="tree", selectmode="browse", height=4)
+        self._ed_std_tree.grid(row=0, column=0, sticky="nsew")
+        std_scroll = ttk.Scrollbar(std_box, orient="vertical", command=self._ed_std_tree.yview)
+        std_scroll.grid(row=0, column=1, sticky="ns")
+        self._ed_std_tree.configure(yscrollcommand=std_scroll.set)
         self._ed_std_tree.bind("<<TreeviewSelect>>", self._ed_on_std_select)
 
         pick = ttk.Frame(frame, style="CardInner.TFrame", padding=0)
@@ -710,21 +729,29 @@ class ComponentsWindow(WindowBase):
         self._ed_length_box.grid(row=0, column=3, sticky="w", padx=(0, t.pad_small))
         ttk.Button(pick, text="Добавить", style="Card.TButton", command=self._ed_add_part).grid(row=0, column=4, sticky="w")
 
-        ttk.Label(frame, text="Детали набора (порядок снизу вверх)", style="Card.Muted.TLabel").grid(
-            row=6, column=0, sticky="w")
-        self._ed_parts_tree = ttk.Treeview(frame, show="tree", selectmode="browse", height=5)
-        self._ed_parts_tree.grid(row=7, column=0, sticky="ew", pady=(0, t.pad_small))
+        ttk.Label(frame, text="Детали набора, как в стопке: сверху верхняя деталь (винт), снизу та, что ложится на плоскость",
+                  style="Card.Muted.TLabel", wraplength=wrap, justify="left").grid(row=6, column=0, sticky="w")
+        parts_box = ttk.Frame(frame, style="CardInner.TFrame", padding=0)
+        parts_box.grid(row=7, column=0, sticky="nsew", pady=(0, t.pad_small))
+        parts_box.columnconfigure(0, weight=1)
+        parts_box.rowconfigure(0, weight=1)
+        frame.rowconfigure(7, weight=1)
+        self._ed_parts_tree = ttk.Treeview(parts_box, show="tree", selectmode="browse", height=3)
+        self._ed_parts_tree.grid(row=0, column=0, sticky="nsew")
+        parts_scroll = ttk.Scrollbar(parts_box, orient="vertical", command=self._ed_parts_tree.yview)
+        parts_scroll.grid(row=0, column=1, sticky="ns")
+        self._ed_parts_tree.configure(yscrollcommand=parts_scroll.set)
 
         order = ttk.Frame(frame, style="CardInner.TFrame", padding=0)
         order.grid(row=8, column=0, sticky="w", pady=(0, t.pad_small))
-        ttk.Button(order, text="Вверх", style="Card.TButton", width=8, command=lambda: self._ed_move(-1)).pack(side="left", padx=(0, t.px(4)))
-        ttk.Button(order, text="Вниз", style="Card.TButton", width=8, command=lambda: self._ed_move(1)).pack(side="left", padx=(0, t.px(4)))
+        ttk.Button(order, text="Вверх", style="Card.TButton", width=8, command=lambda: self._ed_move(1)).pack(side="left", padx=(0, t.px(4)))
+        ttk.Button(order, text="Вниз", style="Card.TButton", width=8, command=lambda: self._ed_move(-1)).pack(side="left", padx=(0, t.px(4)))
         ttk.Button(order, text="Удалить", style="Card.TButton", width=8, command=self._ed_remove).pack(side="left")
 
         ttk.Label(frame, text="Получится", style="Card.Muted.TLabel").grid(row=9, column=0, sticky="w", pady=(t.pad_small, 0))
         ttk.Label(frame, textvariable=self._ed_stack_var, style="Card.TLabel", wraplength=wrap, justify="left").grid(
             row=10, column=0, sticky="w")
-        ttk.Label(frame, text="Порядок снизу вверх: первая деталь ложится на выбранную грань, следующая — на неё.",
+        ttk.Label(frame, text="Нижняя деталь списка ложится на выбранную плоскость, каждая следующая выше — на предыдущую. «Вверх» и «Вниз» двигают деталь по стопке.",
                   style="Card.Small.Muted.TLabel", wraplength=wrap, justify="left").grid(
             row=11, column=0, sticky="w", pady=(t.px(4), 0))
         self._ed_error = ttk.Label(frame, textvariable=self._ed_error_var, style="Card.Small.TLabel",
@@ -742,7 +769,11 @@ class ComponentsWindow(WindowBase):
         top.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - top.winfo_width()) // 2
         y = self.root.winfo_rooty() + t.px(40)
-        top.geometry(f"+{max(0, x)}+{max(0, y)}")
+        # окно целиком на экране: снизу кнопка «Сохранить» (на 200% и 1800 px окно не помещалось)
+        screen_h = top.winfo_screenheight()
+        height = min(top.winfo_reqheight(), screen_h - t.px(80))
+        y = min(y, screen_h - height - t.px(60))
+        top.geometry(f"{top.winfo_reqwidth()}x{height}+{max(0, x)}+{max(0, y)}")
         top.focus_set()
 
     def _ed_refresh_stds(self) -> None:
@@ -822,7 +853,9 @@ class ComponentsWindow(WindowBase):
     def _ed_refresh_parts(self) -> None:
         tree = self._ed_parts_tree
         tree.delete(*tree.get_children())
-        for i, it in enumerate(self._ed_items):
+        # показываем стопкой сверху вниз; iid остаётся индексом в _ed_items (0 = нижняя деталь)
+        for i in reversed(range(len(self._ed_items))):
+            it = self._ed_items[i]
             s = self.catalog.standards.get(it.standard)
             text = s.names(it.size, it.length).file_stem if s else f"{it.standard} {it.size}"
             tree.insert("", "end", iid=str(i), text=text)
@@ -839,6 +872,7 @@ class ComponentsWindow(WindowBase):
             self._ed_stack_var.set(str(e))
 
     def _ed_move(self, delta: int) -> None:
+        """Сдвинуть выбранную деталь по стопке: +1 выше (кнопка «Вверх»), -1 ниже."""
         sel = self._ed_parts_tree.selection()
         if not sel:
             return
