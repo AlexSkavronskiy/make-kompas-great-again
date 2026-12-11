@@ -7,6 +7,7 @@
   новее самой новой проверенной или «дырка» в списке    -> WARN, нужно подтверждение пользователя
   список пуст (мод не заявил проверенных версий)        -> WARN
   старше самой старой проверенной                       -> REFUSE, запуск отменяется
+  старше, но ядро MKGA проверено на этой версии (CORE_VERIFIED) -> WARN, нужно подтверждение
 
 Различия между версиями (что в какой версии появилось) собираются в таблице FEATURES. Мод
 не сравнивает номера версий сам, а спрашивает Kompas.supports("имя"). Таблицу пополняем только
@@ -22,6 +23,11 @@ OK, WARN, REFUSE = "ok", "warn", "refuse"
 
 # имя возможности -> первая версия КОМПАСа (major), где она подтверждённо есть.
 FEATURES: dict[str, int] = {"thread_limit_points": 24}  # IThread.GetLimitPoints отсутствует в 23.0.3.0
+
+# Версии КОМПАСа (major), на которых живыми тестами проверено ядро MKGA: подключение, версия, сохранение с откатом,
+# 3D-слой (docs/COMPATIBILITY.md). Мод, проверенный только на более новых версиях, на них не отказывает, а
+# предупреждает «не проверено» и спрашивает подтверждение (иначе GitCAD, ИИ-агент и ведомость отказывали на v23).
+CORE_VERIFIED: frozenset[int] = frozenset({23, 24, 25})
 
 
 @dataclass(frozen=True)
@@ -47,6 +53,12 @@ def check_version(version: Sequence[int], tested: Sequence[int]) -> VersionVerdi
         return VersionVerdict(OK, f"КОМПАС {shown}: версия проверена для этого мода.")
     low, high = min(tested), max(tested)
     listed = ", ".join(f"v{v}" for v in sorted(tested))
+    if major < low and major in CORE_VERIFIED:
+        return VersionVerdict(
+            WARN,
+            f"Мод проверен на КОМПАС {listed}, а у вас КОМПАС {shown}: ядро MKGA на этой версии проверено, "
+            "сам мод нет, поведение не проверено.",
+        )
     if major < low:
         return VersionVerdict(
             REFUSE,

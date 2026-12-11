@@ -26,6 +26,9 @@ class VersionPolicyTests(unittest.TestCase):
         self.assertEqual(v.check_version((23, 0, 0, 0), [22, 24]).level, v.WARN)      # «дырка»
         self.assertEqual(v.check_version((21, 0, 0, 0), [22, 24]).level, v.REFUSE)    # старее
         self.assertEqual(v.check_version((24, 0, 3, 0), []).level, v.WARN)            # не заявлено
+        self.assertEqual(v.check_version((23, 0, 3, 0), [25]).level, v.WARN)          # старее, но ядро проверено
+        self.assertEqual(v.check_version((23, 0, 3, 0), [24, 25]).level, v.WARN)
+        self.assertEqual(v.check_version((22, 0, 0, 0), [24, 25]).level, v.REFUSE)    # старее и ядро не проверено
 
     def test_message_mentions_user_version_and_tested(self):
         msg = versions.check_version((25, 1, 2, 3), [24]).message
