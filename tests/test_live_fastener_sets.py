@@ -100,6 +100,37 @@ class LiveFastenerSetTests(unittest.TestCase):
             doc.Close(0)
         self.assertEqual(self.k.app7.Documents.Count, count)
 
+    def test_t_nut_under_the_wall_and_washer_on_the_plane(self):
+        """Шайба на выбранной плоскости, винт на ней, т-гайка под плитой 10 мм (зазор 10): отрицательное расстояние
+        в сопряжении «на расстоянии» (11.12.2026, впервые)."""
+        from mkga.core import com_iface, selection
+        from mkga.core import constants as C
+        from mkga.core.assembly import _axes, _origin, _rebuild
+        from mkga_components import place, sets
+        std_set = sets.FastenerSet("т-гайка", (sets.FastenerItem("t-nut-profile", "M6 паз 8", None, 10.0),
+                                               sets.FastenerItem("din-125-a", "M6"),
+                                               sets.FastenerItem("din-912", "M6", 25.0)), seat=1)
+        offsets = sets.offsets(self.catalog.standards, std_set)
+        self.assertLess(offsets[0], 0)
+        doc = self.k.app7.Documents.Add(C.ksDocumentAssembly, False)
+        try:
+            top = doc.TopPart
+            plate = top.Parts.AddFromFile(str(self.plate_path), True, False)
+            plate.Fixed = True
+            faces = list(com_iface.get(plate, "IFeature7", "ModelObjects", C.o3d_face))
+            info = [(f, selection.describe(f, top)) for f in faces]
+            hole = next(f for f, d in info if d.get("surface") == "cylinder")
+            topf = next(f for f, d in info if d.get("surface") == "plane" and d["normal"][2] > 0.5)
+            comps = place.place_set(self.k, self.ctx.session, self.catalog.standards, doc, self.parts, std_set,
+                                    hole, topf)
+            _rebuild(top)
+            for raw, off in zip(comps, offsets):
+                with self.subTest(offset=off):
+                    self.assertAlmostEqual(_origin(raw)[2], 10.0 + off, places=4)
+                    self.assertAlmostEqual(_axes(raw)[1][2], 1.0, places=6)
+        finally:
+            doc.Close(0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -53,7 +53,7 @@ def place_set(kompas, session, standards: Mapping[str, Standard], doc, folder, f
     """
     folder = _folder(folder)
     resolved = sets.resolve(standards, fastener_set)
-    cumulative = sets.seats([(std, dims, length) for std, _size, dims, length in resolved])
+    cumulative = sets.offsets(standards, fastener_set)      # начало каждой детали над плоскостью (зазоры, деталь на плоскости)
     build_ctx = _BuildContext(kompas, session)
     components = []
     for (std, size, _dims, length), seat in zip(resolved, cumulative):

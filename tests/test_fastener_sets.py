@@ -78,6 +78,51 @@ class SetsTests(unittest.TestCase):
         self.assertEqual((parts[2]["shank_d"], parts[2]["shank_len"]), (6.0, 20.0))
         self.assertNotIn("shank_len", parts[0])
 
+    def test_washer_on_plane_and_t_nut_under_a_5_mm_wall(self):
+        S = self.sets
+        tnut = self.c.standards["t-nut-profile"]
+        tdims = tnut.dims(tnut.accepts_size("M5 паз 6"))
+        fs = S.FastenerSet("профиль", (S.FastenerItem("t-nut-profile", "M5 паз 6", None, 5.0),     # т-гайка, стенка 5 мм
+                                       S.FastenerItem("din-125-a", "M5"),
+                                       S.FastenerItem("din-912", "M5", 16.0)), seat=1)       # шайба на плоскости
+        pos = S.positions(self.c.standards, fs)
+        washer_h = self.c.standards["din-125-a"].dims("M5")["h"]
+        self.assertEqual(pos[1][0], 0.0)                                   # шайба низом на плоскости
+        self.assertAlmostEqual(pos[2][0], washer_h)                        # головка винта на шайбе
+        self.assertAlmostEqual(pos[0][1], -5.0)                            # верх т-гайки на 5 мм ниже плоскости
+        self.assertAlmostEqual(pos[0][0], -5.0 - tdims["h"])
+        off = S.offsets(self.c.standards, fs)
+        self.assertAlmostEqual(off[0], -5.0 - tdims["h"] / 2.0)           # т-гайка выдавлена симметрично XOZ
+        self.assertAlmostEqual(off[1], washer_h)                           # у шайбы начало на верхней грани
+        self.assertAlmostEqual(off[2], washer_h + self.c.standards["din-912"].dims("M5")["k"])   # начало винта на верху головки
+        round_trip = S.FastenerSet.from_dict(fs.to_dict())
+        self.assertEqual(round_trip, fs)
+        m6 = S.with_diameter(self.c.standards, fs, "M6")                  # «паз» сохраняется, зазор и деталь тоже
+        self.assertEqual([i.size for i in m6.items], ["M6 паз 8", "M6", "M6"])
+        self.assertEqual((m6.items[0].gap, m6.seat), (5.0, 1))
+
+    def test_hex_nut_is_symmetric_about_its_origin(self):
+        S = self.sets
+        fs = S.FastenerSet("г", (S.FastenerItem("din-125-a", "M6"), S.FastenerItem("din-934", "M6")))
+        m = self.c.standards["din-934"].dims("M6")["m"]
+        self.assertAlmostEqual(S.offsets(self.c.standards, fs)[1], 1.6 + m / 2.0)
+
+    def test_two_screws_in_one_set_are_refused(self):
+        S = self.sets
+        fs = S.FastenerSet("2", (S.FastenerItem("din-912", "M6", 20.0), S.FastenerItem("din-933", "M6", 30.0)))
+        with self.assertRaises(S.SetError) as ctx:
+            S.resolve(self.c.standards, fs)
+        self.assertIn("только один винт", str(ctx.exception))
+
+    def test_short_screw_is_reported(self):
+        S = self.sets
+        fs = S.FastenerSet("к", (S.FastenerItem("din-934", "M6", None, 20.0), S.FastenerItem("din-912", "M6", 10.0)),
+                           seat=1)
+        self.assertIn("Винт короткий", S.screw_warning(self.c.standards, fs))
+        ok = S.FastenerSet("д", (S.FastenerItem("din-934", "M6", None, 5.0), S.FastenerItem("din-912", "M6", 16.0)),
+                           seat=1)
+        self.assertEqual(S.screw_warning(self.c.standards, ok), "")
+
     def test_countersunk_screws_are_refused_with_a_clear_reason(self):
         for std_id in ("din-7991", "din-963", "din-965"):
             std = self.c.standards[std_id]
@@ -353,6 +398,20 @@ class WindowSmokeTests(unittest.TestCase):
         w._ed_parts_tree.selection_set("0")
         w._ed_move(1)
         self.assertEqual([i.standard for i in w._ed_items], ["din-912", "din-125-a"])
+        # второй винт не добавляется
+        w._ed_std = w.catalog.standards["din-933"]
+        w._ed_fill_size()
+        w._ed_add_part()
+        self.assertEqual(len(w._ed_items), 2)
+        self.assertIn("второй", w._ed_error_var.get())
+        # шайба (теперь наверху, индекс 1) на плоскость, зазор над винтом 3 мм
+        w._ed_parts_tree.selection_set("1")
+        w._ed_set_seat()
+        self.assertEqual(w._ed_seat, 1)
+        w._ed_parts_tree.selection_set("0")
+        w._ed_gap_var.set("3")
+        w._ed_apply_gap()
+        self.assertEqual(w._ed_items[0].gap, 3.0)
         w._ed_name_var.set("Мой набор")
         w._ed_save()
         self.assertIn("Мой набор", [s.name for s in w._fastener_sets])
