@@ -66,6 +66,18 @@ class SetsTests(unittest.TestCase):
             with self.subTest(standard=std_id):
                 self.assertEqual(self.sets.bearing_height(std, dims, 20.0 if std.has_length else None), want)
 
+    def test_stack_outline_stacks_parts_from_the_plane_up(self):
+        fs = self.sets.FastenerSet("t", (self.sets.FastenerItem("din-125-a", "M6"),
+                                         self.sets.FastenerItem("din-127-b", "M6"),
+                                         self.sets.FastenerItem("din-912", "M6", 20.0)))
+        parts = self.sets.stack_outline(self.c.standards, fs)
+        self.assertEqual([p["bottom"] for p in parts], [0.0, 1.6, 3.2])
+        self.assertEqual([p["height"] for p in parts], [1.6, 1.6, 6.0])
+        self.assertEqual(parts[0]["width"], 12.0)                 # шайба DIN 125 по d2
+        self.assertEqual(parts[2]["width"], 10.0)                 # винт по головке dk
+        self.assertEqual((parts[2]["shank_d"], parts[2]["shank_len"]), (6.0, 20.0))
+        self.assertNotIn("shank_len", parts[0])
+
     def test_countersunk_screws_are_refused_with_a_clear_reason(self):
         for std_id in ("din-7991", "din-963", "din-965"):
             std = self.c.standards[std_id]
