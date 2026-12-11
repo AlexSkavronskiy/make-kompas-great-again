@@ -169,7 +169,9 @@ def default_entries(exe: str | Path, mod_ids: Sequence[tuple[str, str]] = (), mo
     extra = f'--mods-dir "{os.path.abspath(mods_dir)}" ' if mods_dir else ""
     entries = [MenuEntry("MKGA: хаб модов", exe, "", "Каталог модов MKGA: найти, поставить и запустить мод")]
     for number, (mod_id, name) in enumerate(mod_ids, start=1):
-        entries.append(MenuEntry(f"MKGA: {name}", distinct_path(exe, number), f"{extra}run {mod_id}", f"Мод {mod_id}"))
+        # `open` открывает вкладку в уже запущенном хабе (или запускает хаб с этой вкладкой),
+        # а не отдельный процесс мода (T10).
+        entries.append(MenuEntry(f"MKGA: {name}", distinct_path(exe, number), f"{extra}open {mod_id}", f"Мод {mod_id}"))
     return entries
 
 

@@ -41,9 +41,10 @@ def default_folder() -> Path:
 
 class ComponentsWindow(WindowBase):
     def __init__(self, ctx, catalog: Catalog, *, version: str = "", palette: Palette = LIGHT,
-                 user_dir: Path | None = None, builtin_dir: Path | None = None, names_file: Path | None = None):
+                 user_dir: Path | None = None, builtin_dir: Path | None = None, names_file: Path | None = None,
+                 parent=None):
         super().__init__(ctx, "Каталог комплектующих: MKGA", size=(1260, 800), min_size=(1020, 640),
-                         palette=palette)
+                         palette=palette, parent=parent)
         self.catalog = catalog
         self.user_dir = user_dir
         self.builtin_dir = builtin_dir

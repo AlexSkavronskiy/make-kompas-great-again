@@ -230,7 +230,9 @@ def build_parser() -> argparse.ArgumentParser:
     vcs_cli.register(sub)
     s = sub.add_parser("gui", help="окно хаба")
     s.add_argument("--tabs", action="store_true",
-                   help="хаб с вкладками модов: MKGA_HUB_TABS=1 (T10)")
+                   help="хаб с вкладками модов (теперь по умолчанию; оставлен для совместимости)")
+    s.add_argument("--classic", action="store_true",
+                   help="прежний хаб с боковым меню (MKGA_HUB_CLASSIC=1)")
     return p
 
 
@@ -333,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.tabs:
                 os.environ["MKGA_HUB_TABS"] = "1"
             from .gui import launch
-            launch(registry_source(args.registry), mods_dir)
+            launch(registry_source(args.registry), mods_dir, classic=args.classic)
     except (ManifestError, RegistryError, InstallError, SafeIOError) as e:
         print(f"Ошибка: {e}", file=sys.stderr)
         return 1
