@@ -68,7 +68,7 @@ class ComponentsWindow(WindowBase):
 
         self._fastener_sets = sets.load_sets(ctx.settings)
         self._selected_set: sets.FastenerSet | None = None
-        self._last_components: list = []
+        self._last_components: dict = {}   # запись place.make_record, не COM-объекты
         self._selection_valid = False
         self._sets_poll_job: str | None = None
 
@@ -253,7 +253,8 @@ class ComponentsWindow(WindowBase):
         card = t.card(parent, padding=t.pad_small + t.px(4))
         card.columnconfigure(1, weight=3)
         card.columnconfigure(4, weight=2)
-        ttk.Label(card, text="Файл", style="Card.Muted.TLabel").grid(row=0, column=0, sticky="w", padx=(0, t.pad))
+        file_label = ttk.Label(card, text="Файл", style="Card.Muted.TLabel")
+        file_label.grid(row=0, column=0, sticky="w", padx=(0, t.pad))
         file_row = ttk.Frame(card, style="CardInner.TFrame", padding=0)
         file_row.grid(row=0, column=1, sticky="ew")
         file_row.columnconfigure(0, weight=1)
@@ -261,8 +262,8 @@ class ComponentsWindow(WindowBase):
         self.file_entry.grid(row=0, column=0, sticky="ew")
         ttk.Label(file_row, textvariable=self.file_note_var, style="Card.Small.Muted.TLabel").grid(
             row=0, column=1, sticky="w", padx=(t.px(4), 0))
-        ttk.Label(card, text="Наименование", style="Card.Muted.TLabel").grid(
-            row=1, column=0, sticky="w", padx=(0, t.pad), pady=(t.px(4), 0))
+        title_label = ttk.Label(card, text="Наименование", style="Card.Muted.TLabel")
+        title_label.grid(row=1, column=0, sticky="w", padx=(0, t.pad), pady=(t.px(4), 0))
         title_row = ttk.Frame(card, style="CardInner.TFrame", padding=0)
         title_row.grid(row=1, column=1, sticky="ew", pady=(t.px(4), 0))
         title_row.columnconfigure(0, weight=1)
@@ -273,7 +274,8 @@ class ComponentsWindow(WindowBase):
         self._buttons.append(reset)
         for entry in (self.file_entry, self.title_entry):
             entry.bind("<KeyRelease>", lambda e: self._on_name_edited())
-        ttk.Separator(card, orient="vertical").grid(row=0, column=2, rowspan=2, sticky="ns", padx=t.pad)
+        separator = ttk.Separator(card, orient="vertical")
+        separator.grid(row=0, column=2, rowspan=2, sticky="ns", padx=t.pad)
         right = ttk.Frame(card, style="CardInner.TFrame", padding=0)
         right.grid(row=0, column=3, rowspan=2, columnspan=2, sticky="nsew")
         right.columnconfigure(0, weight=1)
@@ -283,12 +285,16 @@ class ComponentsWindow(WindowBase):
         browse = ttk.Button(right, text="Папка…", style="Card.TButton", command=self._browse)
         browse.grid(row=0, column=1, padx=(t.pad_small, 0))
         self._buttons.append(browse)
-        ttk.Checkbutton(right, text="Открыть деталь в новой вкладке КОМПАС", variable=self.open_var,
-                        style="Card.TCheckbutton").grid(row=1, column=0, columnspan=2, sticky="w", pady=(t.px(4), 0))
+        open_check = ttk.Checkbutton(right, text="Открыть деталь в новой вкладке КОМПАС", variable=self.open_var,
+                                     style="Card.TCheckbutton")
+        open_check.grid(row=1, column=0, columnspan=2, sticky="w", pady=(t.px(4), 0))
         section_row = ttk.Frame(right, style="CardInner.TFrame", padding=0)      # строка в правом блоке, а не третья строка полей
         section_row.grid(row=2, column=0, columnspan=2, sticky="w", pady=(t.px(2), 0))
         ttk.Label(section_row, text="Раздел спецификации:", style="Card.Muted.TLabel").pack(side="left", padx=(0, t.pad_small))
         ttk.Label(section_row, textvariable=self.section_var, style="Card.TLabel").pack(side="left")
+        # в режиме наборов остаётся только папка: имя и наименование одной детали там не нужны,
+        # а место нужно кнопкам «Поставить» и «Отменить» (окно 2308x1200 на 200%)
+        self._create_only = [file_label, file_row, title_label, title_row, separator, open_check, section_row]
         return card
 
     # --- наборы крепежа (M03) ----------------------------------------------------------------------------------
@@ -365,6 +371,8 @@ class ComponentsWindow(WindowBase):
         if self._sets_open:
             for card in self._main_cards:
                 card.grid_remove()
+            for widget in getattr(self, "_create_only", ()):
+                widget.grid_remove()
             self.sets_card.grid()
             self._update_sets_steps()
             self._start_selection_poll()
@@ -372,6 +380,8 @@ class ComponentsWindow(WindowBase):
             self.sets_card.grid_remove()
             for card in self._main_cards:
                 card.grid()
+            for widget in getattr(self, "_create_only", ()):
+                widget.grid()
             self._stop_selection_poll()
         toggle = getattr(self, "sets_toggle", None)
         if toggle is not None:
@@ -407,8 +417,9 @@ class ComponentsWindow(WindowBase):
                 kompas = self.ctx.kompas()
                 status, valid = self._describe_selection(kompas)
                 self.ctx.reset_kompas()
-        except Exception:
-            status, valid = "КОМПАС не подключён", False
+        except Exception as e:  # noqa: BLE001 - показываем настоящую причину, а не только «не подключён»
+            text = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+            status, valid = f"Не удалось прочитать выделение: {text}"[:160], False
         finally:
             self._sel_reading = False
         self.post("sets_status", status, valid)
@@ -522,7 +533,8 @@ class ComponentsWindow(WindowBase):
                 lines.append(f"{std.names(size, length).file_stem} ({what})")
             except sets.SetError:
                 lines.append(std.names(item.size, item.length).file_stem)
-        return "\n".join(lines)
+        # стопкой, как в редакторе: верхняя деталь первой, нижняя (на плоскости) последней
+        return "\n".join(reversed(lines))
 
     def _on_set_selected(self) -> None:
         name = self.set_name_var.get()
@@ -595,8 +607,10 @@ class ComponentsWindow(WindowBase):
                 self.log("Выделите одну или несколько цилиндрических граней отверстий и одну плоскую опорную грань.", tag="error")
                 return
             ctx.log(f"{selection.summary([selection.describe(o, top) for o in raw])}: ставлю набор «{std_set.name}»…")
+            start = place.part_count(doc)
             components = place.place_many(kompas, ctx.session, self.catalog.standards, doc, folder, std_set, holes, planes[0])
-            self._last_components = components
+            # не COM-объекты: они принадлежат этому потоку и после него недоступны (0x8001010E)
+            self._last_components = place.make_record(doc, start)
             n_holes = len(holes)
             n_parts = len(components)
             ctx.log(f"Поставлено {n_parts} {_plural(n_parts, 'деталь', 'детали', 'деталей')} в "
@@ -618,9 +632,13 @@ class ComponentsWindow(WindowBase):
             if doc is None:
                 self.log("Нет активного документа.", tag="error")
                 return
-            components = self._last_components
+            try:
+                components = place.components_from_record(doc, self._last_components)
+            except place.PlaceError as e:
+                self.log(str(e), tag="error")
+                return
             place.undo_last(doc, components)
-            self._last_components = []
+            self._last_components = {}
             ctx.log(f"Отменено: удалено компонентов {len(components)}.", tag="ok")
 
         self.run_in_background(work, "Отмена расстановки")
@@ -867,7 +885,7 @@ class ComponentsWindow(WindowBase):
             return
         try:
             tmp = sets.FastenerSet(self._ed_name_var.get() or "набор", tuple(self._ed_items))
-            self._ed_stack_var.set(sets.stack_text(self.catalog.standards, tmp))
+            self._ed_stack_var.set(sets.stack_text(self.catalog.standards, tmp, top_down=True))
         except sets.SetError as e:
             self._ed_stack_var.set(str(e))
 

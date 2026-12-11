@@ -12,7 +12,6 @@ import importlib.util
 import sys
 import threading
 import traceback
-import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -46,8 +45,13 @@ class ModContext:
     confirm: Callable[[str], bool] | None = None
     # Вкладка хаба (T10); у мода, запущенного отдельным окном, None.
     tab: TabHandle | None = None
-    _kompas: Any = field(default=None, init=False, repr=False)
+    # Подключение по потокам: COM-объект принадлежит потоку, который его получил (в другом потоке
+    # 0x8001010E), а окно ходит в КОМПАС из нескольких потоков сразу (действие и опрос выделения).
+    _kompas_by_thread: dict = field(default_factory=dict, init=False, repr=False)
     _settings: Settings | None = field(default=None, init=False, repr=False)
+    # Версия, уже сверенная и записанная в журнал: окно переподключается в каждом рабочем потоке
+    # (опрос выделения раз в 1,5 с), и сообщение о версии не должно повторяться.
+    _checked_version: Any = field(default=None, init=False, repr=False)
 
     @property
     def settings(self) -> Settings:
@@ -81,30 +85,36 @@ class ModContext:
         return self.store().begin(self.mod_id or self.mod_dir.name, title, dry_run=dry_run)
 
     def kompas(self):
-        """Подключение к КОМПАСу (при первом вызове) со сверкой версии с манифестом мода."""
-        if self._kompas is None:
+        """Подключение к КОМПАСу (при первом вызове в этом потоке) со сверкой версии с манифестом мода."""
+        key = threading.get_ident()
+        k = self._kompas_by_thread.get(key)
+        if k is None:
             connect = self.connect
             if connect is None:
                 from .core.kompas import connect as default_connect
                 connect = default_connect
             k = connect()
             self._check_version(k)
-            self._kompas = k
-        return self._kompas
+            self._kompas_by_thread[key] = k
+        return k
 
     def reset_kompas(self) -> None:
-        """Забыть подключение (следующий ctx.kompas() подключится заново, в текущем потоке)."""
-        self._kompas = None
+        """Забыть подключение текущего потока (следующий ctx.kompas() в нём подключится заново)."""
+        self._kompas_by_thread.pop(threading.get_ident(), None)
 
     def _check_version(self, k) -> None:
         if self.tested_versions is None:
             return
-        verdict = check_version(k.version, self.tested_versions)
-        self.log(verdict.message)  # версия всегда попадает в журнал
+        version = tuple(k.version)
+        if version == self._checked_version:
+            return
+        verdict = check_version(version, self.tested_versions)
+        self.log(verdict.message)  # версия попадает в журнал (один раз на версию)
         if verdict.level == REFUSE:
             raise KompasVersionError(verdict.message)
         if verdict.level == WARN and not (self.confirm and self.confirm(verdict.message)):
             raise KompasVersionError(verdict.message + " Подтверждения не получено, запуск отменён.")
+        self._checked_version = version
 
 
 def _make_context(
@@ -313,17 +323,20 @@ def open_in_tab(
     if not callable(build_tab):
         return None
 
-    owner = f"{manifest.id}:{uuid.uuid4().hex[:12]}"
     if fake_kompas:
         from .core.fake import FakeDocument, make_fake_kompas
 
         def connect() -> Any:
             return make_fake_kompas(documents=[FakeDocument("Фейковый документ.m3d")])
     else:
-        from .com_thread import ComProxy, get_com_thread
+        # Обычное подключение в потоке вызова: окна модов работают с КОМПАС в своих рабочих потоках
+        # (`run_in_background`: `com_thread()` и `ctx.reset_kompas()`), как в отдельном процессе.
+        # Посредник `com_thread.ComProxy` здесь не годится: ядро (`com_iface`, `model3d`) берёт у объектов
+        # `_oleobj_`, которого у посредника нет (AttributeError на живом v25, 11.12.2026).
+        from .core.kompas import connect as default_connect
 
         def connect() -> Any:
-            return ComProxy(get_com_thread().kompas, owner=owner)
+            return default_connect()
 
     root = Path(data_root) if data_root is not None else mod_dir.parent.parent / "data"
     try:

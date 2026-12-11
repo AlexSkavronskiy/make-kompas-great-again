@@ -1371,6 +1371,9 @@ class AgentWindow(WindowBase):
                 message = result_card_mod.open_in_kompas(self.ctx.kompas(), path)
             except Exception as exc:  # noqa: BLE001 - сообщение показывается в переписке
                 message = f"Не удалось открыть в КОМПАС: {exc}"
+            finally:
+                # подключение принадлежит потоку ComWorker: не оставлять его в ctx для других потоков окна
+                self.ctx.reset_kompas()
             self.post("acp_note", message)
 
         self._worker().submit(work)

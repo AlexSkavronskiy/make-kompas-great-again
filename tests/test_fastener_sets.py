@@ -287,11 +287,28 @@ class WindowSmokeTests(unittest.TestCase):
         w._place_selected()
         w.wait_idle(10)
         self.assertEqual(self.doc.TopPart.Parts.Count, 2)
-        self.assertEqual(len(w._last_components), 2)
+        # для отмены хранятся номера и файлы, не COM-объекты рабочего потока
+        self.assertEqual(w._last_components["start"], 0)
+        self.assertEqual(len(w._last_components["files"]), 2)
         w._undo_place()
         w.wait_idle(10)
         self.assertEqual(self.doc.TopPart.Parts.Count, 0)
-        self.assertEqual(w._last_components, [])
+        self.assertEqual(w._last_components, {})
+
+    def test_undo_refuses_when_the_assembly_changed(self):
+        from mkga.core.fake import FakeSelectedFace
+        w = self.win
+        hole = FakeSelectedFace("cylinder", point=(8.0, 5.0, -40.0), radius=3.3, hole=True)
+        plane = FakeSelectedFace("plane", point=(0.0, 0.0, 10.0), normal=(0.0, 0.0, 1.0))
+        self.doc.select_objects(hole, plane)
+        w._place_selected()
+        w.wait_idle(10)
+        parts = self.doc.TopPart.Parts
+        parts.AddFromFile(parts.Part(0).FileName)          # человек добавил компонент после расстановки
+        w._undo_place()
+        w.wait_idle(10)
+        self.assertEqual(parts.Count, 3)
+        self.assertIn("Состав сборки изменился", w.log_text.get("1.0", "end"))
 
     def test_place_into_a_part_document_is_explained(self):
         from mkga.core.fake import FakeDocument, FakeSelectedFace

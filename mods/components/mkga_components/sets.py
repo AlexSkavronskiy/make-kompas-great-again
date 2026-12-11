@@ -139,14 +139,18 @@ def supported(standard: Standard) -> bool:
     return standard.shape in _BEARING_KEY
 
 
-def stack_text(standards: Mapping[str, Standard], fastener_set: FastenerSet) -> str:
+def stack_text(standards: Mapping[str, Standard], fastener_set: FastenerSet, top_down: bool = False) -> str:
     """Стек набора одной строкой с высотами опорных граней, например
-    «Шайба DIN 125 A M6 (1,6 мм) → Гровер DIN 127 B M6 (1,6 мм) → Винт DIN 912 M6x20 (головка 6 мм)»."""
+    «Шайба DIN 125 A M6 (1,6 мм) → Гровер DIN 127 B M6 (1,6 мм) → Винт DIN 912 M6x20 (головка 6 мм)».
+
+    top_down=True: сверху вниз, как стопка выглядит в жизни («Винт … ↓ Гровер … ↓ Шайба …»)."""
     parts = []
     for std, size, dims, length in resolve(standards, fastener_set):
         h = bearing_height(std, dims, length)
         what = f"головка {fmt_number(h)} мм" if std.has_length else f"{fmt_number(h)} мм"
         parts.append(f"{std.names(size, length).file_stem} ({what})")
+    if top_down:
+        return " ↓ ".join(reversed(parts))
     return " → ".join(parts)
 
 

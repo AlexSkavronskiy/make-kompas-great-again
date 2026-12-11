@@ -86,6 +86,30 @@ class ModTabsTests(unittest.TestCase):
         self.write_mod("raise RuntimeError('этот файл даже не должен загрузиться')\n", process="separate")
         self.assertIsNone(self.open())
 
+    def test_real_kompas_tab_connects_directly_and_logs_version_once(self) -> None:
+        # Вкладка подключается обычным connect() в потоке вызова: ядро (com_iface, model3d) берёт у
+        # объектов _oleobj_, которого нет у посредника com_thread.ComProxy (живой v25, 11.12.2026).
+        from unittest import mock
+        from mkga.core.fake import make_fake_kompas
+        self.write_mod("import tkinter\n"
+                       "def build_tab(ctx, parent):\n"
+                       "    import builtins; builtins._mkga_tab_ctx = ctx\n"
+                       "    return object()\n")
+        fake = make_fake_kompas()
+        with mock.patch("mkga.core.kompas.connect", return_value=fake) as connect:
+            try:
+                self.open()
+            except Exception:
+                pass
+            import builtins
+            ctx = builtins._mkga_tab_ctx
+            del builtins._mkga_tab_ctx
+            self.assertIs(ctx.kompas(), fake)
+            ctx.reset_kompas()                     # окно переподключается в каждом рабочем потоке
+            self.assertIs(ctx.kompas(), fake)
+        self.assertEqual(connect.call_count, 2)
+        self.assertEqual(sum("24.0.3" in line for line in self.log_lines), 1, self.log_lines)
+
     def test_entry_without_build_tab_returns_none(self) -> None:
         self.write_mod("def run(ctx):\n    return 'окно'\n")
         self.assertIsNone(self.open())
