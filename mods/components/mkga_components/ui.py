@@ -140,8 +140,9 @@ class ComponentsWindow(WindowBase):
 
         self.build_log_card(root, height=1).grid(row=2, column=0, sticky="ew", padx=t.pad, pady=(t.pad_small, 0))
         self.build_footer(root).grid(row=3, column=0, sticky="ew")
-        self.add_action("Создать деталь", self._create, primary=True, icon="play")
-        self.add_action("Свои детали…", self._custom, icon="info")
+        # в режиме наборов эти две кнопки прячутся: там действие «Поставить в выделенное»
+        self._catalog_actions = [self.add_action("Создать деталь", self._create, primary=True, icon="play"),
+                                 self.add_action("Свои детали…", self._custom, icon="info")]
         self.sets_toggle = self.add_action("Наборы крепежа", self._toggle_sets)
 
     def add_action(self, text: str, handler, *, primary: bool = False, icon: str | None = None) -> ttk.Button:
@@ -308,7 +309,7 @@ class ComponentsWindow(WindowBase):
         body = ttk.Frame(card, style="CardInner.TFrame", padding=0)
         body.grid(row=0, column=0, sticky="ew")
         body.columnconfigure(1, weight=1)
-        wrap = t.px(860)
+        wrap = t.px(1080)
         # строка 1: набор + кнопки
         ttk.Label(body, text="Набор", style="Card.Muted.TLabel").grid(row=0, column=0, sticky="w", padx=(0, t.pad_small))
         self.set_box = ttk.Combobox(body, textvariable=self.set_name_var, state="readonly", style="Card.TCombobox", width=28)
@@ -358,13 +359,12 @@ class ComponentsWindow(WindowBase):
         return card
 
     def _update_sets_steps(self) -> None:
-        folder = self.folder_var.get().strip() or str(default_folder())
+        # папка для деталей набора видна в поле ниже, отдельной строкой в шагах её не повторяем
         self.sets_steps_var.set(
             "1. Откройте сборку в КОМПАС (деталь с отверстиями уже вставлена).\n"
             "2. Выделите в КОМПАС отверстие (цилиндрическую грань) и, удерживая Ctrl, плоскую грань, на которую лягут детали. "
             "Для нескольких отверстий выделите их все и одну плоскость.\n"
-            "3. Нажмите «Поставить в выделенное». Отмена: «Отменить последнюю расстановку».\n"
-            f"Детали набора сохраняются в папку: {folder}")
+            "3. Нажмите «Поставить в выделенное». Отмена: «Отменить последнюю расстановку».")
 
     def _toggle_sets(self) -> None:
         self._sets_open = not self._sets_open
@@ -373,6 +373,8 @@ class ComponentsWindow(WindowBase):
                 card.grid_remove()
             for widget in getattr(self, "_create_only", ()):
                 widget.grid_remove()
+            for button in getattr(self, "_catalog_actions", ()):
+                button.pack_forget()
             self.sets_card.grid()
             self._update_sets_steps()
             self._start_selection_poll()
@@ -382,6 +384,8 @@ class ComponentsWindow(WindowBase):
                 card.grid()
             for widget in getattr(self, "_create_only", ()):
                 widget.grid()
+            for button in getattr(self, "_catalog_actions", ()):
+                button.pack(side="left", padx=(self.theme.pad_small, 0), before=self.sets_toggle)
             self._stop_selection_poll()
         toggle = getattr(self, "sets_toggle", None)
         if toggle is not None:
@@ -414,9 +418,11 @@ class ComponentsWindow(WindowBase):
         status, valid = "КОМПАС не подключён", False
         try:
             with com_thread():
-                kompas = self.ctx.kompas()
-                status, valid = self._describe_selection(kompas)
-                self.ctx.reset_kompas()
+                try:
+                    kompas = self.ctx.kompas()
+                    status, valid = self._describe_selection(kompas)
+                finally:
+                    self.ctx.reset_kompas()     # и при ошибке: номер потока Windows может выдать снова
         except Exception as e:  # noqa: BLE001 - показываем настоящую причину, а не только «не подключён»
             text = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
             status, valid = f"Не удалось прочитать выделение: {text}"[:160], False
