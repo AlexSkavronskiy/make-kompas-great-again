@@ -808,7 +808,7 @@ class SettingsPageMixin:
     def _build_settings_page(self, parent: tk.Misc) -> ttk.Frame:
         """Служебная страница «Настройки» для окна-браузера."""
         t = self.theme
-        page = ttk.Frame(parent, padding=(0, t.pad, t.pad, 0))
+        page = ttk.Frame(parent, padding=(t.pad, t.pad, t.pad, 0))
         page.columnconfigure(0, weight=1)
         ttk.Label(page, text="Настройки", style="Title.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(page, text="Тема, пункты меню КОМПАС и папки MKGA.", style="Small.Muted.TLabel").grid(
@@ -830,7 +830,45 @@ class SettingsPageMixin:
                    command=self._open_mods_dir).grid(row=3, column=0, sticky="w", pady=(t.pad_small, 0))
         ttk.Button(card, text="Папка журналов", style="Card.Ghost.TButton",
                    command=self._open_log_dir).grid(row=4, column=0, sticky="w", pady=(t.pad_small, 0))
+        if callable(getattr(self, "check_updates_now", None)):
+            self._build_update_box(page).grid(row=3, column=0, sticky="ew", pady=(t.pad, 0))
         return page
+
+    def _build_update_box(self, parent: tk.Misc) -> ttk.Frame:
+        """Карточка «Обновления»: версия хаба, «Проверить обновления», «Обновить до …», если версия найдена."""
+        t = self.theme
+        card = t.card(parent)
+        card.columnconfigure(0, weight=1)
+        ttk.Label(card, text="Обновления", style="Card.Heading.TLabel").grid(row=0, column=0, sticky="w")
+        self._upd_settings_var = tk.StringVar(master=card)
+        ttk.Label(card, textvariable=self._upd_settings_var, style="Card.Muted.TLabel", wraplength=t.px(520),
+                  justify="left").grid(row=1, column=0, sticky="w", pady=(t.pad_small // 2, 0))
+        row = ttk.Frame(card, style="CardInner.TFrame")
+        row.grid(row=2, column=0, sticky="w", pady=(t.pad_small, 0))
+        ttk.Button(row, text="Проверить обновления", style="Card.TButton",
+                   command=self.check_updates_now).pack(side="left", padx=(0, t.pad_small))
+        self._upd_settings_btn = ttk.Button(row, text="Обновить", style="Primary.TButton",
+                                            command=self._update_clicked)
+        self._refresh_update_box()
+        return card
+
+    def _refresh_update_box(self) -> None:
+        var = getattr(self, "_upd_settings_var", None)
+        button = getattr(self, "_upd_settings_btn", None)
+        if var is None or button is None or not self._live_widget("_upd_settings_btn"):
+            return
+        from .. import __version__
+        release = getattr(self, "_update_release", None)
+        text = f"Установлена версия {stage_label(__version__)}."
+        if getattr(self, "_update_ops", None) is None:
+            text += " Проверка обновлений выключена в этом запуске."
+        if release is not None:
+            text += f" Доступна версия {stage_label(release.version)}."
+            button.configure(text=f"Обновить до {stage_label(release.version)}")
+            button.pack(side="left")
+        else:
+            button.pack_forget()
+        var.set(text)
 
     def _set_theme_from_page(self, name: str) -> None:
         """Сохранить тему; окно применит её при следующем запуске или перезапуске."""

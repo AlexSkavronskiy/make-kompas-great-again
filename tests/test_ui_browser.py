@@ -161,6 +161,9 @@ class BrowserLogicTests(unittest.TestCase):
         self.assertIn("COM", text)
         app._on_stall(None)
         self.assertIn("свободен", app.log.call_args[0][0])
+        # стек главного потока: здесь это сам тест (из потока сторожа это место зависания)
+        self.assertIn("Главный поток сейчас здесь", app.log.call_args[0][0])
+        self.assertIn("test_ui_browser", app.log.call_args[0][0])
 
 
 @unittest.skipUnless(display_available(), "нет дисплея для tkinter")

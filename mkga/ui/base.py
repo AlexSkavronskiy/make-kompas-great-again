@@ -391,8 +391,11 @@ class WindowBase:
     def _set_busy(self, busy: bool) -> None:
         self._busy += 1 if busy else -1
         active = self._busy > 0
-        for b in self._buttons:
-            b.state(["disabled"] if active else ["!disabled"])
+        for b in list(self._buttons):
+            try:
+                b.state(["disabled"] if active else ["!disabled"])
+            except tk.TclError:             # кнопка уже уничтожена (вкладку мода закрыли, пока шёл отложенный вызов)
+                self._buttons.remove(b)
         if self._progress is not None:
             if active:
                 self._progress.grid()

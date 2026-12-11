@@ -269,6 +269,9 @@ def base64_png(choice: IconChoice, size: int) -> str:
 # --- установка значка окну Tk --------------------------------------------------------------------------------
 
 _WM_SETICON, _ICON_SMALL, _ICON_BIG = 0x0080, 0, 1
+# HICON значков на весь процесс: окно хаба пересоздаётся при смене темы, и новый значок на каждое окно
+# оставлял бы в процессе объекты GDI (по нескольку на каждую смену темы, замер 11.12.2026).
+_PROCESS_HICONS: dict[tuple, int] = {}
 _SM_CXICON, _SM_CXSMICON = 11, 49
 
 
@@ -362,7 +365,7 @@ class WindowIcon:
             hwnd = int(self.root.tk.call("wm", "frame", path), 16)
             for which, metric, fallback in ((_ICON_BIG, _SM_CXICON, 32), (_ICON_SMALL, _SM_CXSMICON, 16)):
                 size = max(16, min(256, int(user32.GetSystemMetrics(metric)) or fallback))
-                hicon = self._hicons.get(size)
+                hicon = self._hicons.get(size) or _PROCESS_HICONS.get((self.choice.key, size))
                 if hicon is None:
                     data = png_bytes(self.choice, size)
                     buf = ctypes.create_string_buffer(data, len(data))
@@ -370,7 +373,8 @@ class WindowIcon:
                     if not hicon:
                         self._problem(f"Windows не создал значок {size}x{size} (ошибка {ctypes.get_last_error()})")
                         continue
-                    self._hicons[size] = hicon           # значок живёт, пока живёт процесс
+                    _PROCESS_HICONS[(self.choice.key, size)] = hicon   # значок живёт, пока живёт процесс
+                self._hicons[size] = hicon
                 user32.SendMessageW(hwnd, _WM_SETICON, which, hicon)
         except Exception as e:  # noqa: BLE001  значок не должен ронять окно, но и молча пропадать не должен
             self._problem(f"значок для панели задач Windows не поставлен: {type(e).__name__}: {e}")
