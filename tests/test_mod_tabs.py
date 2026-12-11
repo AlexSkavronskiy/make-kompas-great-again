@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -238,6 +239,45 @@ class OpenCommandTests(unittest.TestCase):
         self.assertNotEqual(os.environ.get("MKGA_HUB_TABS"), "1")  # patch.dict вернул окружение
         fake.launch.assert_called_once()
 
+    def test_gui_default_is_tabs_and_classic_is_old_hub(self) -> None:
+        from mkga import gui
+        mods = Path(self.tmp / "mods")
+        with mock.patch("mkga.ui.browser.run_browser") as run_browser, \
+                mock.patch.object(gui, "run_hub") as run_hub:
+            gui.launch("reg", mods)
+            run_browser.assert_called_once_with("reg", mods)
+            run_hub.assert_not_called()
+            run_browser.reset_mock()
+            gui.launch("reg", mods, classic=True)
+            run_hub.assert_called_once_with("reg", mods)
+            run_browser.assert_not_called()
+
+    def test_gui_classic_env_uses_old_hub(self) -> None:
+        from mkga import gui
+        mods = Path(self.tmp / "mods")
+        with mock.patch.dict(os.environ, {"MKGA_HUB_CLASSIC": "1"}), \
+                mock.patch("mkga.ui.browser.run_browser") as run_browser, \
+                mock.patch.object(gui, "run_hub") as run_hub:
+            gui.launch("reg", mods)
+            run_hub.assert_called_once_with("reg", mods)
+            run_browser.assert_not_called()
+
+    def test_gui_classic_flag_passed_from_cli(self) -> None:
+        fake = types.ModuleType("mkga.gui")
+        fake.launch = mock.Mock()
+        with mock.patch.dict(sys.modules, {"mkga.gui": fake}):
+            self.assertEqual(main(["gui", "--classic"]), 0)
+        fake.launch.assert_called_once()
+        self.assertIs(fake.launch.call_args.kwargs.get("classic"), True)
+
+    def test_gui_default_flag_is_classic_false(self) -> None:
+        fake = types.ModuleType("mkga.gui")
+        fake.launch = mock.Mock()
+        with mock.patch.dict(sys.modules, {"mkga.gui": fake}):
+            self.assertEqual(main(["gui"]), 0)
+        fake.launch.assert_called_once()
+        self.assertIs(fake.launch.call_args.kwargs.get("classic"), False)
+
 
 try:
     import tkinter as tk
@@ -308,6 +348,77 @@ class TkTabTests(unittest.TestCase):
         self.assertIsNotNone(tab)
         self.assertIsInstance(tab, TabMod)
         self.assertEqual(tab.widget.winfo_class(), "TFrame")
+        self.assertIs(tab.close(), True)
+        self.assertTrue(self.root.winfo_exists())
+
+    def test_components_builds_tab(self) -> None:
+        from mkga.tab_api import TabMod
+
+        tab = open_in_tab(ROOT / "mods" / "components", self.frame, tab=_TabHandle(),
+                          data_root=self.tmp / "data", fake_kompas=True, log=lambda text: None)
+        self.assertIsNotNone(tab)
+        self.assertIsInstance(tab, TabMod)
+        self.assertTrue(tab.widget.winfo_exists())
+        state = tab.state()
+        self.assertIn("standard", state)
+        self.assertIn("size", state)
+        self.assertIs(tab.close(), True)
+        self.assertTrue(self.root.winfo_exists())
+
+    def test_two_components_tabs_are_independent(self) -> None:
+        first = open_in_tab(ROOT / "mods" / "components", self.frame, tab=_TabHandle(),
+                            data_root=self.tmp / "data", fake_kompas=True, log=lambda text: None)
+        second = open_in_tab(ROOT / "mods" / "components", self.frame, tab=_TabHandle(),
+                             data_root=self.tmp / "data", fake_kompas=True, log=lambda text: None)
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertIsNot(first.widget, second.widget)
+        self.assertIsNot(first.win, second.win)
+
+    def test_components_tab_state_roundtrip(self) -> None:
+        first = open_in_tab(ROOT / "mods" / "components", self.frame, tab=_TabHandle(),
+                            data_root=self.tmp / "data", fake_kompas=True, log=lambda text: None)
+        win = first.win
+        std_id = "din-912"
+        if std_id not in win.catalog.standards:
+            self.skipTest("din-912 нет в каталоге")
+        win._select_standard(std_id)
+        values = list(win.size_box.cget("values"))
+        if len(values) < 2:
+            self.skipTest("нет второго типоразмера")
+        size = values[1]
+        win.size_var.set(size)
+        win._on_size_changed()
+        state = first.state()
+        self.assertEqual(state["standard"], std_id)
+        self.assertEqual(state["size"], size)
+
+        second = open_in_tab(ROOT / "mods" / "components", self.frame, tab=_TabHandle(),
+                             data_root=self.tmp / "data", fake_kompas=True, log=lambda text: None)
+        second.restore(state)
+        self.assertEqual(second.win.std.id, std_id)
+        self.assertEqual(second.win.size_var.get(), size)
+
+    def test_versions_builds_tab(self) -> None:
+        from mkga.tab_api import TabMod
+
+        tab = open_in_tab(ROOT / "mods" / "versions", self.frame, tab=_TabHandle(),
+                          data_root=self.tmp / "data", fake_kompas=True, log=lambda text: None)
+        self.assertIsNotNone(tab)
+        self.assertIsInstance(tab, TabMod)
+        self.assertTrue(tab.widget.winfo_exists())
+        self.assertEqual(tab.state(), {})
+        self.assertTrue(self.root.winfo_exists())
+
+    def test_agent_builds_tab(self) -> None:
+        from mkga.tab_api import TabMod
+
+        tab = open_in_tab(ROOT / "mods" / "agent", self.frame, tab=_TabHandle(),
+                          data_root=self.tmp / "data", fake_kompas=True, log=lambda text: None)
+        self.assertIsNotNone(tab)
+        self.assertIsInstance(tab, TabMod)
+        self.assertTrue(tab.widget.winfo_exists())
+        self.assertEqual(tab.state(), {})
         self.assertIs(tab.close(), True)
         self.assertTrue(self.root.winfo_exists())
 

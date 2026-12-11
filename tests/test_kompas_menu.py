@@ -77,7 +77,7 @@ class TextEditing(unittest.TestCase):
         e = km.default_entries(exe, [("components", "Каталог комплектующих")], mods)
         self.assertEqual(e[0].params, "")
         self.assertEqual(e[1].title, "MKGA: Каталог комплектующих")
-        self.assertEqual(e[1].params, f'--mods-dir "{mods}" run components')
+        self.assertEqual(e[1].params, f'--mods-dir "{mods}" open components')
 
     def test_every_entry_gets_its_own_path_string_for_the_same_exe(self):
         # КОМПАС v25 прячет пункты с одинаковым путём: у мода пункта не было (30.11.2026).

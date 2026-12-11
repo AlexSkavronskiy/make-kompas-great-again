@@ -64,7 +64,7 @@ MOD_TITLE = "GitCAD"
 class VersionsWindow(WindowBase):
     def __init__(self, ctx: ModContext, folder: str | Path | None = None, *, palette: Palette = LIGHT,
                  git: str | Path | None = None, folder_label: str | None = None, auto_kompas: bool = True,
-                 ask_folder=None, credentials=None, provider_factory=None, open_url=None):
+                 ask_folder=None, credentials=None, provider_factory=None, open_url=None, parent=None):
         self.folder = Path(folder).expanduser() if folder else None
         self._git = Path(git) if git is not None else None
         self._fixed_label = folder_label                # подпись папки вместо пути (снимки окна)
@@ -81,7 +81,8 @@ class VersionsWindow(WindowBase):
         self.lock_list: list = []                    # A12: занятые файлы по последней проверке сервера
         self.page_name = "changes"
         self.last_refs = None                        # итог последней «Проверить ссылки» (A13)
-        super().__init__(ctx, self._title_text(), size=(1180, 720), min_size=(940, 560), palette=palette)
+        super().__init__(ctx, self._title_text(), size=(1180, 720), min_size=(940, 560), palette=palette,
+                         parent=parent)
         self.state = "loading"                       # loading | nofolder | nogit | norepo | ready | error
         self.items: dict[str, view.FileItem] = {}    # iid дерева -> файл
         self._commit_iids: dict[str, str] = {}       # iid дерева -> id коммита (ещё не раскрытые)
@@ -537,7 +538,8 @@ class VersionsWindow(WindowBase):
         self.ctx.settings.set("folder", "")
         self.sync_state, self.branch_list = None, []
         self.folder_var.set(self._folder_text())
-        self.root.title(self._title_text())
+        if not self.embedded:
+            self.root.title(self._title_text())
         self._cache.clear()
         self.selected = None
         self.message_var.set("")
@@ -562,7 +564,8 @@ class VersionsWindow(WindowBase):
         self._remember(self.folder)
         self.sync_state, self.branch_list = None, []
         self.folder_var.set(self._folder_text())
-        self.root.title(self._title_text())
+        if not self.embedded:
+            self.root.title(self._title_text())
         self._cache.clear()
         self.selected = None
         self.message_var.set("")
@@ -1554,6 +1557,7 @@ class VersionsWindow(WindowBase):
 
         self.run_network(work, "Слияние запроса")
 
+    # =========================== закрытие ========================================================
     def close(self) -> None:
         for dialog in list(self._dialogs):
             dialog.close()
