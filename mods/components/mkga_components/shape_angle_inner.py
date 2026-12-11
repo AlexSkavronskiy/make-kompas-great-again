@@ -35,6 +35,9 @@ def slot_check(dims, length):
     chamfer = dims.get("heel_chamfer", 0)
     if not 0 <= chamfer < flange or chamfer > (B - d) / 2:
         raise ShapeError("Фаска пятки должна помещаться в сечении буртика")
+    root_radius = dims.get("root_radius", 0)
+    if not 0 <= root_radius < min(px - radius - tx, pz - radius - tz):
+        raise ShapeError("Внутреннее скругление не должно пересекать отверстия")
 
 
 def chamfer_volume(slope, y_start, y_end, onset):
@@ -59,13 +62,23 @@ def slot_volume(dims, length):
     onset = B / 2 - dims.get("heel_chamfer", 0)
     bevels = (chamfer_volume(L + H, 0, b / 2, onset)
               + chamfer_volume(skirt_slope, b / 2, B / 2, onset))
-    return b * full + (B - b) * skirts - bevels - math.pi * (d / 2)**2 * (tx + tz)
+    fillet = b * dims.get("root_radius", 0)**2 * (1 - math.pi / 4)
+    return b * full + (B - b) * skirts + fillet - bevels - math.pi * (d / 2)**2 * (tx + tz)
 
 
 def slot_build(part, dims, length):
     """Построить направляющие и отверстия поперёк каждой полки."""
     L, H, B, b, tx, tz, flange, px, pz, d = (dims[key] for key in SLOT_KEYS)
-    extrude_corner(part, corner(L, H, tx, tz), b)
+    root_radius = dims.get("root_radius", 0)
+    if root_radius:
+        # Эскиз XOZ использует -Z в качестве второй координаты.
+        with part.sketch("XOZ") as body:
+            body.polyline([(tx, -tz - root_radius), (tx, -H), (0, -H), (0, 0),
+                           (L, 0), (L, -tz), (tx + root_radius, -tz)], closed=False)
+            body.arc(tx + root_radius, -tz - root_radius, root_radius, 90, 180)
+        part.extrude(body, b, direction="middle")
+    else:
+        extrude_corner(part, corner(L, H, tx, tz), b)
     run = dims.get("flange_run", L)
     if run == L:
         extrude_corner(part, corner(L, H, flange, flange), B)
@@ -93,11 +106,16 @@ def slot_build(part, dims, length):
 
 def slot_drawing(dims, length=None):
     """Боковой вид уголка и вид направляющих монтажной полки."""
-    from .drawing import Circle, HIDDEN, Line, _finish, _poly, _rect, dim_h, dim_v, num
+    from .drawing import Circle, HIDDEN, Line, _arc_points, _finish, _poly, _rect, dim_h, dim_v, num
     L, H, B, b, tx, tz, flange, px, pz, d = (dims[key] for key in SLOT_KEYS)
     gap = max(L, H) / 8
     offset = L + 2 * gap
-    prims = _poly(corner(L, H, tx, tz))
+    root_radius = dims.get("root_radius", 0)
+    profile = corner(L, H, tx, tz)
+    if root_radius:
+        fillet = _arc_points(tx + root_radius, tz + root_radius, root_radius, 1.5 * math.pi, math.pi)
+        profile[3:4] = fillet
+    prims = _poly(profile)
     run = dims.get("flange_run", L)
     bevel = dims.get("heel_chamfer", 0)
     prims += [Line(max(tx, L - run), flange, L, flange, HIDDEN), Line(flange, tz, flange, H, HIDDEN)]
@@ -189,6 +207,7 @@ LEGENDS = {
         "ось отверстия от угла Z", "диаметр отверстия"), SLOT_KEYS)) + [
             ("L₁", "буртик от торца полки", "flange_run"),
             ("C", "фаска пятки 45°", "heel_chamfer"),
+            ("R", "внутреннее скругление", "root_radius"),
         ],
     "angle_inner_flat": list(zip(FLAT_KEYS, ("длина полки", "ширина полки", "толщина полосы",
         "ближняя ось от угла", "шаг отверстий", "диаметр отверстия"), FLAT_KEYS)),
