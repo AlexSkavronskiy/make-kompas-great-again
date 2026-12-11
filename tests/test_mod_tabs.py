@@ -446,20 +446,6 @@ class TkTabTests(unittest.TestCase):
         self.assertIs(tab.close(), True)
         self.assertTrue(self.root.winfo_exists())
 
-    def test_bom_builds_tab_and_restores_its_fields(self) -> None:
-        from mkga.tab_api import TabMod
-
-        tab = open_in_tab(ROOT / "mods" / "bom", self.frame, tab=_TabHandle(),
-                          data_root=self.tmp / "data", fake_kompas=True, log=lambda text: None)
-        self.assertIsNotNone(tab)
-        self.assertIsInstance(tab, TabMod)
-        self.assertTrue(tab.widget.winfo_exists())
-        tab.restore({"assembly": "C:/проект/рама.a3d", "bar": "3000", "kerf": "2"})
-        state = tab.state()
-        self.assertEqual((state["assembly"], state["bar"], state["kerf"]), ("C:/проект/рама.a3d", "3000", "2"))
-        self.assertIs(tab.close(), True)
-        self.assertTrue(self.root.winfo_exists())
-
 
 if __name__ == "__main__":
     unittest.main()

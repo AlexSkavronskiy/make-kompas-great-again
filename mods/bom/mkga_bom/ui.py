@@ -52,15 +52,14 @@ def parse_stock(text: str) -> tuple[float, ...]:
 
 
 class BomWindow(ModWindow):
-    def __init__(self, ctx, *, version: str = "0.1.0", palette: Palette = LIGHT, parent=None):
+    def __init__(self, ctx, *, version: str = "0.1.0", palette: Palette = LIGHT):
         self.bom: Bom | None = None
         self.plans: dict = {}
         self.section_settings: dict[str, dict] = {}
         self._settings_section = ""
         self.marks = ProfileMarks(ctx.data_dir)
         self._profile_items: dict[str, tuple] = {}
-        super().__init__(ctx, "Ведомость и раскрой", version=version, size=(1220, 780), palette=palette,
-                         parent=parent)
+        super().__init__(ctx, "Ведомость и раскрой", version=version, size=(1220, 780), palette=palette)
 
         self.assembly_var = tk.StringVar()
         self.bar_var = tk.StringVar(value="6000")
@@ -460,50 +459,5 @@ class BomWindow(ModWindow):
             ctx.log(f"Не удалось сохранить файл: {exc}", tag="error")
 
 
-def _version(ctx) -> str:
-    try:
-        from mkga.manifest import load_manifest
-        return load_manifest(ctx.mod_dir).version
-    except Exception:  # noqa: BLE001 - версия только для шапки окна
-        return ""
-
-
 def run_app(ctx) -> None:
-    BomWindow(ctx, version=_version(ctx)).mainloop()
-
-
-class BomTab:
-    """Вкладка хаба (контракт `mkga.tab_api.TabMod`): окно мода внутри рамки; помнит путь сборки и хлыст."""
-
-    def __init__(self, win: BomWindow):
-        self.win = win
-
-    @property
-    def widget(self):
-        return self.win.page
-
-    def state(self) -> dict:
-        w = self.win
-        return {"assembly": w.assembly_var.get(), "bar": w.bar_var.get(), "kerf": w.kerf_var.get(),
-                "trim": w.trim_var.get(), "stock": w.stock_var.get()}
-
-    def restore(self, state: dict) -> None:
-        if not isinstance(state, dict):
-            return
-        w = self.win
-        for key, var in (("assembly", w.assembly_var), ("bar", w.bar_var), ("kerf", w.kerf_var),
-                         ("trim", w.trim_var), ("stock", w.stock_var)):
-            value = state.get(key)
-            if isinstance(value, str):
-                var.set(value)
-
-    def close(self) -> bool:
-        if self.win._busy:
-            return False                     # идёт сбор или выгрузка: вкладку не закрываем
-        self.win.close()
-        return True
-
-
-def build_tab(ctx, parent) -> BomTab:
-    """Открыть мод вкладкой хаба (T10)."""
-    return BomTab(BomWindow(ctx, version=_version(ctx), parent=parent))
+    BomWindow(ctx).mainloop()
