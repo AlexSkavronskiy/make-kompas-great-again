@@ -207,3 +207,32 @@ def load_sets(settings) -> list[FastenerSet]:
 def save_sets(settings, sets: Sequence[FastenerSet]) -> None:
     """Сохранить наборы в настройки мода (JSON в папке данных, переживает обновление мода)."""
     settings.set(SETS_KEY, [s.to_dict() for s in sets])
+
+
+#: Наружный диаметр (ширина на схеме) по форме: шайба по d2, пружинная по d1 + 2b, винт по головке,
+#: болт и гайка по размеру под ключ (на схеме сбоку виден размер «по граням»).
+def _outer_width(shape: str, dims: Mapping[str, float]) -> float:
+    if shape == "washer_flat":
+        return float(dims.get("d2", 2 * dims.get("d1", 5)))
+    if shape == "washer_spring":
+        return float(dims.get("d1", 5) + 2 * dims.get("b", 1))
+    if shape in ("cap_screw", "button_screw", "flange_button_screw"):
+        return float(dims.get("dk", dims.get("dc", 2 * dims.get("d", 5))))
+    return float(dims.get("s", 2 * dims.get("d", 5)))
+
+
+def stack_outline(standards: Mapping[str, Standard], fastener_set: FastenerSet) -> list[dict]:
+    """Схема стопки снизу вверх для рисунка в окне: у каждой детали ширина, высота над опорой, низ над
+    плоскостью (мм) и у винтов диаметр и длина стержня. Только размеры таблиц, без КОМПАС."""
+    out = []
+    bottom = 0.0
+    for std, size, dims, length in resolve(standards, fastener_set):
+        h = bearing_height(std, dims, length)
+        part = {"label": std.names(size, length).file_stem, "width": _outer_width(std.shape, dims),
+                "height": h, "bottom": bottom, "kind": std.shape}
+        if std.has_length and length is not None:
+            part["shank_d"] = float(dims.get("d", part["width"] / 2))
+            part["shank_len"] = float(length)
+        out.append(part)
+        bottom += h
+    return out

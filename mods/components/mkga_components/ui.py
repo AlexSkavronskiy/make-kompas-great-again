@@ -296,23 +296,39 @@ class ComponentsWindow(WindowBase):
         # в режиме наборов остаётся только папка: имя и наименование одной детали там не нужны,
         # а место нужно кнопкам «Поставить» и «Отменить» (окно 2308x1200 на 200%)
         self._create_only = [file_label, file_row, title_label, title_row, separator, open_check, section_row]
+        # в режиме наборов поле папки встаёт на место имени файла и получает подпись
+        self._create_right = right
+        self._sets_folder_label = ttk.Label(card, text="Папка для деталей набора", style="Card.Muted.TLabel")
+        self._sets_folder_label.grid(row=0, column=0, sticky="w", padx=(0, t.pad))
+        self._sets_folder_label.grid_remove()
         return card
 
     # --- наборы крепежа (M03) ----------------------------------------------------------------------------------
     def _build_sets_card(self, parent) -> ttk.Frame:
         t = self.theme
         card = t.card(parent)
-        card.columnconfigure(0, weight=1)
+        card.columnconfigure(0, weight=3)
+        card.columnconfigure(1, weight=2)
+        card.rowconfigure(1, weight=1)
         self._sets_open = False
         self.sets_steps_var = tk.StringVar()
         self.sets_status_var = tk.StringVar(value="КОМПАС не подключён")
+        ttk.Label(card, text="Наборы крепежа", style="Card.Heading.TLabel").grid(row=0, column=0, sticky="w",
+                                                                                pady=(0, t.pad_small))
+        ttk.Label(card, text="Как ляжет набор", style="Card.Heading.TLabel").grid(row=0, column=1, sticky="w",
+                                                                                 padx=(t.pad, 0), pady=(0, t.pad_small))
         body = ttk.Frame(card, style="CardInner.TFrame", padding=0)
-        body.grid(row=0, column=0, sticky="ew")
+        body.grid(row=1, column=0, sticky="nsew")
         body.columnconfigure(1, weight=1)
-        wrap = t.px(1080)
+        # справа схема стопки (размеры из таблиц): видно, какая деталь ложится на плоскость, а какая сверху
+        self.stack_canvas = tk.Canvas(card, background=t.palette.surface, highlightthickness=0, borderwidth=0,
+                                      width=t.px(360), height=t.px(260))
+        self.stack_canvas.grid(row=1, column=1, sticky="nsew", padx=(t.pad, 0))
+        self.stack_canvas.bind("<Configure>", lambda e: self._draw_stack())
+        wrap = t.px(720)
         # строка 1: набор + кнопки
         ttk.Label(body, text="Набор", style="Card.Muted.TLabel").grid(row=0, column=0, sticky="w", padx=(0, t.pad_small))
-        self.set_box = ttk.Combobox(body, textvariable=self.set_name_var, state="readonly", style="Card.TCombobox", width=28)
+        self.set_box = ttk.Combobox(body, textvariable=self.set_name_var, state="readonly", style="Card.TCombobox", width=40)
         self.set_box.grid(row=0, column=1, sticky="w", padx=(0, t.pad_small))
         self.set_box.bind("<<ComboboxSelected>>", lambda e: self._on_set_selected())
         self.new_set_btn = ttk.Button(body, text="Новый набор…", style="Card.TButton", command=lambda: self._open_set_editor(False))
@@ -339,14 +355,15 @@ class ComponentsWindow(WindowBase):
         self.sets_status = ttk.Label(body, textvariable=self.sets_status_var, style="Card.TLabel",
                                      justify="left", anchor="nw", wraplength=wrap)
         self.sets_status.grid(row=3, column=0, columnspan=5, sticky="w", pady=(t.px(4), 0))
-        # строка 5: стек набора с высотами
+        # строка 6 (под кнопками): стек набора с высотами
         self.set_items = ttk.Label(body, textvariable=self.set_items_var, style="Card.TLabel",
                                    justify="left", anchor="nw", wraplength=wrap)
-        self.set_items.grid(row=4, column=0, columnspan=5, sticky="w", pady=(t.px(4), 0))
-        # строка 6: кнопки действий
+        self.set_items.grid(row=5, column=0, columnspan=5, sticky="w", pady=(t.px(4), 0))
+        # строка 5: кнопки действий (над составом)
         row = ttk.Frame(body, style="CardInner.TFrame", padding=0)
-        row.grid(row=5, column=0, columnspan=5, sticky="w", pady=(t.pad_small, 0))
-        self.place_btn = ttk.Button(row, text="Поставить в выделенное", style="Card.TButton", command=self._place_selected)
+        # кнопки выше состава набора: в минимальном окне (200%) низ карточки обрезается, а состав виден на схеме
+        row.grid(row=4, column=0, columnspan=5, sticky="w", pady=(t.pad_small, 0))
+        self.place_btn = ttk.Button(row, text="Поставить в выделенное", style="Primary.TButton", command=self._place_selected)
         self.place_btn.pack(side="left", padx=(0, t.px(4)))
         self.undo_btn = ttk.Button(row, text="Отменить последнюю расстановку", style="Card.TButton", command=self._undo_place)
         self.undo_btn.pack(side="left")
@@ -373,6 +390,9 @@ class ComponentsWindow(WindowBase):
                 card.grid_remove()
             for widget in getattr(self, "_create_only", ()):
                 widget.grid_remove()
+            if hasattr(self, "_create_right"):
+                self._sets_folder_label.grid()
+                self._create_right.grid_configure(column=1, columnspan=4, rowspan=1)
             for button in getattr(self, "_catalog_actions", ()):
                 button.pack_forget()
             self.sets_card.grid()
@@ -384,6 +404,9 @@ class ComponentsWindow(WindowBase):
                 card.grid()
             for widget in getattr(self, "_create_only", ()):
                 widget.grid()
+            if hasattr(self, "_create_right"):
+                self._sets_folder_label.grid_remove()
+                self._create_right.grid_configure(column=3, columnspan=2, rowspan=2)
             for button in getattr(self, "_catalog_actions", ()):
                 button.pack(side="left", padx=(self.theme.pad_small, 0), before=self.sets_toggle)
             self._stop_selection_poll()
@@ -504,6 +527,7 @@ class ComponentsWindow(WindowBase):
             self.set_length_label.grid_remove()
             self.set_length_box.grid_remove()
         self.set_items_var.set(self._describe_items(std_set))
+        self._draw_stack()
         self._update_place_button()
 
     def _common_diameters(self, std_set) -> list[str]:
@@ -522,6 +546,62 @@ class ComponentsWindow(WindowBase):
             if std is not None and std.has_length:
                 return std, item
         return None, None
+
+    def _draw_stack(self) -> None:
+        """Схема стопки сбоку: плита с отверстием, детали набора снизу вверх в масштабе, подписи справа."""
+        canvas = getattr(self, "stack_canvas", None)
+        if canvas is None:
+            return
+        canvas.delete("all")
+        p, t = self.theme.palette, self.theme
+        w, h = max(canvas.winfo_width(), t.px(200)), max(canvas.winfo_height(), t.px(160))
+        std_set = self._selected_set
+        if std_set is None or not std_set.items:
+            canvas.create_text(w // 2, h // 2, text="Выберите или создайте набор", fill=p.muted, font=t.font_small)
+            return
+        try:
+            parts = sets.stack_outline(self.catalog.standards, std_set)
+        except sets.SetError as e:
+            canvas.create_text(w // 2, h // 2, text=str(e), fill=p.error, width=w - t.px(20), font=t.font_small)
+            return
+        top_mm = sum(x["height"] for x in parts)
+        depth = max((x.get("shank_len", 0.0) - x["bottom"] for x in parts), default=0.0)   # стержень под плоскостью
+        plate_mm = max(depth * 1.15, top_mm * 0.5, 4.0)
+        widest = max(x["width"] for x in parts)
+        draw_w = w * 0.45                                         # левая часть под рисунок, правая под подписи
+        scale = min(draw_w / (widest * 1.6), (h - t.px(24)) / (top_mm + plate_mm))
+        cx = t.px(12) + draw_w / 2
+        base = t.px(12) + top_mm * scale                          # y плоскости
+        # плита и отверстие (стержень винта уходит в отверстие)
+        # у набора без винта (гайка + шайба) стержня нет: отверстие по половине самой широкой детали
+        hole = (max((x.get("shank_d", 0.0) for x in parts), default=0.0) or widest / 2) * 1.1 * scale
+        canvas.create_rectangle(cx - widest * 0.8 * scale, base, cx + widest * 0.8 * scale, base + plate_mm * scale,
+                                fill=p.disabled_bg, outline=p.border_strong)
+        canvas.create_rectangle(cx - hole / 2, base, cx + hole / 2, base + plate_mm * scale, fill=p.surface,
+                                outline=p.border_strong)
+        canvas.create_text(cx + widest * 0.8 * scale + t.px(6), base + plate_mm * scale / 2, anchor="w",
+                           text="плоскость, которую вы выделили", fill=p.muted, font=t.font_small,
+                           width=max(t.px(60), int(w - cx - widest * 0.8 * scale - t.px(10))))
+        label_x = cx + widest * 0.8 * scale + t.px(16)
+        line_h = t.font_small.metrics("linespace") + t.px(2)
+        label_y = base - line_h                                    # подписи не налезают друг на друга
+        fills = [p.accent_soft if i % 2 == 0 else p.ok_soft for i in range(len(parts))]
+        for i, part in enumerate(parts):                           # сначала стержни: шайбы рисуются поверх
+            if "shank_len" in part:
+                sd = part["shank_d"] * scale / 2
+                y2 = base - part["bottom"] * scale
+                canvas.create_rectangle(cx - sd, y2, cx + sd, y2 + part["shank_len"] * scale, fill=fills[i],
+                                        outline=p.accent)
+        for i, part in enumerate(parts):
+            y1 = base - (part["bottom"] + part["height"]) * scale
+            y2 = base - part["bottom"] * scale
+            half = part["width"] * scale / 2
+            fill = fills[i]
+            canvas.create_rectangle(cx - half, y1, cx + half, y2, fill=fill, outline=p.accent)
+            label_y = min((y1 + y2) / 2, label_y)
+            canvas.create_line(cx + half, (y1 + y2) / 2, label_x - t.px(4), label_y, fill=p.border_strong)
+            canvas.create_text(label_x, label_y, anchor="w", text=part["label"], fill=p.text, font=t.font_small)
+            label_y -= line_h
 
     def _describe_items(self, std_set) -> str:
         lines = []
