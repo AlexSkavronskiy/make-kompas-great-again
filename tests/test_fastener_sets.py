@@ -287,11 +287,28 @@ class WindowSmokeTests(unittest.TestCase):
         w._place_selected()
         w.wait_idle(10)
         self.assertEqual(self.doc.TopPart.Parts.Count, 2)
-        self.assertEqual(len(w._last_components), 2)
+        # для отмены хранятся номера и файлы, не COM-объекты рабочего потока
+        self.assertEqual(w._last_components["start"], 0)
+        self.assertEqual(len(w._last_components["files"]), 2)
         w._undo_place()
         w.wait_idle(10)
         self.assertEqual(self.doc.TopPart.Parts.Count, 0)
-        self.assertEqual(w._last_components, [])
+        self.assertEqual(w._last_components, {})
+
+    def test_undo_refuses_when_the_assembly_changed(self):
+        from mkga.core.fake import FakeSelectedFace
+        w = self.win
+        hole = FakeSelectedFace("cylinder", point=(8.0, 5.0, -40.0), radius=3.3, hole=True)
+        plane = FakeSelectedFace("plane", point=(0.0, 0.0, 10.0), normal=(0.0, 0.0, 1.0))
+        self.doc.select_objects(hole, plane)
+        w._place_selected()
+        w.wait_idle(10)
+        parts = self.doc.TopPart.Parts
+        parts.AddFromFile(parts.Part(0).FileName)          # человек добавил компонент после расстановки
+        w._undo_place()
+        w.wait_idle(10)
+        self.assertEqual(parts.Count, 3)
+        self.assertIn("Состав сборки изменился", w.log_text.get("1.0", "end"))
 
     def test_place_into_a_part_document_is_explained(self):
         from mkga.core.fake import FakeDocument, FakeSelectedFace
@@ -306,6 +323,102 @@ class WindowSmokeTests(unittest.TestCase):
         w._place_selected()
         w.wait_idle(10)
         self.assertIn("не сборка", w.log_text.get("1.0", "end"))
+
+    def test_editor_creates_reorders_and_saves_a_set(self):
+        w = self.win
+        w._open_set_editor(False)
+        # добавляем шайбу, затем винт; меняем порядок (шайба наверх)
+        w._ed_std = w.catalog.standards["din-125-a"]
+        w._ed_fill_size()
+        w._ed_add_part()
+        w._ed_std = w.catalog.standards["din-912"]
+        w._ed_fill_size()
+        w._ed_add_part()
+        self.assertEqual([i.standard for i in w._ed_items], ["din-125-a", "din-912"])
+        # список показан стопкой сверху вниз: первым идёт винт
+        self.assertEqual(w._ed_parts_tree.get_children(), ("1", "0"))
+        # «Вверх» поднимает шайбу над винтом
+        w._ed_parts_tree.selection_set("0")
+        w._ed_move(1)
+        self.assertEqual([i.standard for i in w._ed_items], ["din-912", "din-125-a"])
+        w._ed_name_var.set("Мой набор")
+        w._ed_save()
+        self.assertIn("Мой набор", [s.name for s in w._fastener_sets])
+        saved = next(s for s in w._fastener_sets if s.name == "Мой набор")
+        self.assertEqual([i.standard for i in saved.items], ["din-912", "din-125-a"])
+        # набор сохранён в настройках (переживает перезагрузку)
+        from mkga_components import sets as S
+        reloaded = S.load_sets(self.ctx.settings)
+        self.assertIn("Мой набор", [s.name for s in reloaded])
+
+    def test_editor_save_edits_and_reports_validation_errors(self):
+        from mkga_components import sets as S
+        w = self.win
+        washer = S.FastenerItem("din-125-a", "M6")
+        screw = S.FastenerItem("din-912", "M6", 20.0)
+        self.assertEqual(w._save_set("Мой набор", [washer, screw], None), "")
+        mine = next(s for s in w._fastener_sets if s.name == "Мой набор")
+        # изменение: переставить и переименовать
+        self.assertEqual(w._save_set("Мой набор 2", [screw, washer], mine), "")
+        self.assertNotIn("Мой набор", [s.name for s in w._fastener_sets])
+        edited = next(s for s in w._fastener_sets if s.name == "Мой набор 2")
+        self.assertEqual([i.standard for i in edited.items], ["din-912", "din-125-a"])
+        # ошибки валидации (понятный русский текст)
+        self.assertEqual(w._save_set("", [washer], None), "Введите название набора.")
+        self.assertEqual(w._save_set("Пусто", [], None), "Добавьте хотя бы одну деталь в набор.")
+        self.assertEqual(w._save_set("Мой набор 2", [washer], None), "Набор с таким названием уже есть.")
+        self.assertEqual(w._save_set("Плохой", [S.FastenerItem("нет-такого", "M6")], None),
+                         "в наборе есть стандарт «нет-такого», которого нет в каталоге")
+        self.assertEqual(w._save_set("Без длины", [S.FastenerItem("din-912", "M6")], None),
+                         "для DIN 912 M6 нужна длина винта")
+
+    def test_delete_set_removes_it(self):
+        w = self.win
+        first = w._fastener_sets[0].name
+        n = len(w._fastener_sets)
+        with mock.patch("mkga_components.ui.messagebox.askyesno", return_value=True):
+            w._delete_set()
+        self.assertEqual(len(w._fastener_sets), n - 1)
+        self.assertNotIn(first, [s.name for s in w._fastener_sets])
+
+    def test_selection_status_texts(self):
+        from mkga.core.fake import FakeDocument, FakeSelectedFace
+        from mkga.core import constants as C
+        w = self.win
+        hole = FakeSelectedFace("cylinder", point=(8.0, 5.0, -40.0), radius=3.3, hole=True)
+        plane = FakeSelectedFace("plane", point=(0.0, 0.0, 10.0), normal=(0.0, 0.0, 1.0))
+        # ничего не выделено
+        self.doc.select_objects()
+        status, valid = w._describe_selection(self.kompas)
+        self.assertIn("Ничего не выделено", status)
+        self.assertFalse(valid)
+        # только отверстие
+        self.doc.select_objects(hole)
+        status, valid = w._describe_selection(self.kompas)
+        self.assertIn("Не хватает плоской грани", status)
+        self.assertFalse(valid)
+        # отверстие + плоскость
+        self.doc.select_objects(hole, plane)
+        status, valid = w._describe_selection(self.kompas)
+        self.assertIn("можно ставить", status)
+        self.assertTrue(valid)
+        # активный документ не сборка
+        part_doc = FakeDocument("Деталь1.m3d")
+        part_doc.DocumentType = C.ksDocumentPart
+        self.kompas.app7.active = part_doc
+        status, valid = w._describe_selection(self.kompas)
+        self.assertEqual(status, "Активный документ не сборка")
+        self.assertFalse(valid)
+
+    def test_place_button_enabled_only_for_a_valid_selection(self):
+        w = self.win
+        w._selection_valid = False
+        w._update_place_button()
+        self.assertTrue(w.place_btn.instate(["disabled"]))
+        w._on_sets_status("Сейчас выделено: 1 отверстие ✓, плоскость ✓ — можно ставить", True)
+        self.assertFalse(w.place_btn.instate(["disabled"]))
+        w._on_sets_status("Не хватает плоской грани: выделите ровно одну опорную плоскость", False)
+        self.assertTrue(w.place_btn.instate(["disabled"]))
 
 
 if __name__ == "__main__":

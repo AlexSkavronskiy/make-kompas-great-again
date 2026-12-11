@@ -130,9 +130,9 @@ class AgentWindow(WindowBase):
     TITLE = "ИИ-агент: MKGA"
 
     def __init__(self, ctx, *, palette: Palette = LIGHT, config=None, history=None, keys=None,
-                 client_factory=None, tools=None, auto_kompas: bool = True):
+                 client_factory=None, tools=None, auto_kompas: bool = True, parent=None):
         super().__init__(ctx, self.TITLE, size=(DEFAULT_W, DEFAULT_H), min_size=(360, 480),
-                         palette=palette)
+                         palette=palette, parent=parent)
         t = self.theme
         self._config_error = ""
         if config is not None:
@@ -203,7 +203,8 @@ class AgentWindow(WindowBase):
         self.new_conversation()
         if self._config_error:
             self.render.add_system(f"Настройки провайдеров: {self._config_error}")
-        self.root.bind("<Configure>", self._on_root_configure, add="+")
+        if not self.embedded:
+            self.root.bind("<Configure>", self._on_root_configure, add="+")
         self.attachments.enable_drop()          # перетаскивание файлов в окно (Windows)
         self._apply_layout(t.px(DEFAULT_W))
         self.root.after(60, self._show_placeholder)
@@ -561,6 +562,8 @@ class AgentWindow(WindowBase):
 
     def fit_min_size(self) -> None:
         """Не даём широкой раскладке раздуть минимальный размер окна."""
+        if self.embedded:
+            return
         self.root.minsize(self.theme.px(360), self.theme.px(480))
 
     def _on_root_configure(self, event) -> None:
@@ -1368,6 +1371,9 @@ class AgentWindow(WindowBase):
                 message = result_card_mod.open_in_kompas(self.ctx.kompas(), path)
             except Exception as exc:  # noqa: BLE001 - сообщение показывается в переписке
                 message = f"Не удалось открыть в КОМПАС: {exc}"
+            finally:
+                # подключение принадлежит потоку ComWorker: не оставлять его в ctx для других потоков окна
+                self.ctx.reset_kompas()
             self.post("acp_note", message)
 
         self._worker().submit(work)
@@ -1967,7 +1973,20 @@ class AgentWindow(WindowBase):
             self._cancel.set()
         self.close()
 
-    def close(self) -> None:
+    # ------------------------------------------------------------------ контракт вкладки (TabMod)
+    @property
+    def widget(self):
+        return self.page
+
+    def state(self) -> dict:
+        return {}
+
+    def restore(self, state: dict) -> None:
+        pass
+
+    def close(self) -> bool:
+        if self.embedded and (self._running or self._busy):      # вкладку не закрываем посреди ответа
+            return False
         try:
             self._cancel.set()
         except Exception:  # noqa: BLE001
@@ -1982,6 +2001,7 @@ class AgentWindow(WindowBase):
         except Exception:  # noqa: BLE001 - уведомления могли быть не созданы
             pass
         super().close()
+        return True
 
 
 def run_app(ctx) -> None:

@@ -1091,6 +1091,21 @@ class SmallScreenTests(unittest.TestCase):
                 self.assertGreaterEqual(region[3], win.page.winfo_reqheight(), std_id)
         win.close()
 
+    def test_open_sets_card_fits_the_small_screen(self):
+        # M03: раскрытая карточка «Наборы крепежа» (шаги, статус, кнопки) не обрезается на 1366x768
+        win = self.open_window("1366x768@100")
+        win._toggle_sets()
+        win.fit_min_size()
+        for _ in range(5):
+            win.root.update()
+        from mkga.ui.bench import find_clipped_widgets
+        if not win.scrolling:
+            self.assertEqual(find_clipped_widgets(win.root), [])
+        else:
+            region = [int(float(x)) for x in str(win._scroll["canvas"].cget("scrollregion")).split()]
+            self.assertGreaterEqual(region[3], win.page.winfo_reqheight())
+        win.close()
+
     def test_scrolls_instead_of_clipping_when_the_screen_is_too_small(self):
         win = self.open_window("1024x768@100")
         self.assertTrue(win.scrolling)                       # содержимое шире экрана: прокрутка, а не молчаливое обрезание
