@@ -23,7 +23,7 @@ from tests.helpers import good_manifest, make_zip
 from tests.test_ui import display_available
 
 ROOT = Path(__file__).resolve().parent.parent
-BUNDLED = ("components", "versions", "agent")
+BUNDLED = ("components", "versions", "agent", "bom")
 
 
 def icon_png(size: int = 32, color: str = "#2563EB") -> bytes:

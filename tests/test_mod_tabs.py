@@ -446,6 +446,19 @@ class TkTabTests(unittest.TestCase):
         self.assertIs(tab.close(), True)
         self.assertTrue(self.root.winfo_exists())
 
+    def test_bom_builds_tab(self) -> None:
+        from mkga.tab_api import TabMod
+
+        tab = open_in_tab(ROOT / "mods" / "bom", self.frame, tab=_TabHandle(),
+                          data_root=self.tmp / "data", fake_kompas=True, log=lambda text: None)
+        self.assertIsNotNone(tab)
+        self.assertIsInstance(tab, TabMod)
+        self.assertTrue(tab.widget.winfo_exists())
+        self.assertIs(tab.root, self.root)                    # своё окно Tk не создано
+        self.assertEqual(tab.state(), {})
+        self.assertIs(tab.close(), True)
+        self.assertTrue(self.root.winfo_exists())
+
 
 if __name__ == "__main__":
     unittest.main()

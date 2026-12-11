@@ -52,14 +52,15 @@ def parse_stock(text: str) -> tuple[float, ...]:
 
 
 class BomWindow(ModWindow):
-    def __init__(self, ctx, *, version: str = "0.1.0", palette: Palette = LIGHT):
+    def __init__(self, ctx, *, version: str = "", palette: Palette = LIGHT, parent=None):
         self.bom: Bom | None = None
         self.plans: dict = {}
         self.section_settings: dict[str, dict] = {}
         self._settings_section = ""
         self.marks = ProfileMarks(ctx.data_dir)
         self._profile_items: dict[str, tuple] = {}
-        super().__init__(ctx, "Ведомость и раскрой", version=version, size=(1220, 780), palette=palette)
+        super().__init__(ctx, "Ведомость и раскрой", version=version or _manifest_version(ctx),
+                         size=(1220, 780), palette=palette, parent=parent)
 
         self.assembly_var = tk.StringVar()
         self.bar_var = tk.StringVar(value="6000")
@@ -221,7 +222,7 @@ class BomWindow(ModWindow):
         profiles = {file_key(row.file): row for row in self.bom.profiles}
         shown = set()
         for row in self.bom.rows:
-            if row.kind == "assembly":
+            if row.kind in ("assembly", "standard", "purchased"):     # крепёж и покупные на своей вкладке
                 continue
             profile = profiles.get(file_key(row.file))
             iid = tree.insert("", "end", values=self._profile_values(row, profile))
@@ -457,6 +458,19 @@ class BomWindow(ModWindow):
             ctx.log(f"Файл сохранён: {path}", tag="ok")
         except Exception as exc:  # noqa: BLE001 - ошибка записи показывается, окно живёт
             ctx.log(f"Не удалось сохранить файл: {exc}", tag="error")
+
+
+def _manifest_version(ctx) -> str:
+    """Версия из манифеста мода (окно и вкладка показывают ту же версию, что хаб)."""
+    manifest = getattr(ctx, "manifest", None)
+    version = getattr(manifest, "version", "") if manifest is not None else ""
+    if version:
+        return str(version)
+    try:
+        import json
+        return str(json.loads((Path(ctx.mod_dir) / "mkga-mod.json").read_text(encoding="utf-8"))["version"])
+    except Exception:  # noqa: BLE001 - версия в шапке не обязательна
+        return ""
 
 
 def run_app(ctx) -> None:

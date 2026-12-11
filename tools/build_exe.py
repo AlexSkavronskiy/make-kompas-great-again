@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 VENV = BUILD / "venv"
 DIST = BUILD / "dist"
-BUNDLED_MODS = ("components", "versions", "agent")      # моды из папки mods/, которые кладутся в поставку (bundled/) и ставятся без сети
+BUNDLED_MODS = ("components", "versions", "agent", "bom")      # моды из папки mods/, которые кладутся в поставку (bundled/) и ставятся без сети
 sys.path.insert(0, str(ROOT))
 
 from mkga import __version__  # noqa: E402

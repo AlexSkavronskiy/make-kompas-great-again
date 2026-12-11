@@ -338,8 +338,11 @@ class ApplyScriptTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"MKGA_HOME": str(self.root / "home")}):
             log = updater.apply(prepared, self.target, restart=False)
         for _ in range(100):
-            if (self.target / "MKGA.exe").read_bytes() == b"new":
-                break
+            try:                                   # скрипт переименовывает папку: файла может на миг не быть
+                if (self.target / "MKGA.exe").read_bytes() == b"new":
+                    break
+            except OSError:
+                pass
             time.sleep(0.3)
         self.assertEqual((self.target / "MKGA.exe").read_bytes(), b"new", log.read_text("utf-8-sig") if log.exists() else "нет журнала")
         self.assertEqual((self.root / "MKGA.old" / "MKGA.exe").read_bytes(), b"old")

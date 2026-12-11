@@ -230,5 +230,74 @@ class BomTestCase(unittest.TestCase):
         self.assertTrue(all(piece.label for bar in plan.bars for piece in bar.pieces))
 
 
+class ForeignPartsTests(unittest.TestCase):
+    """Модели из чужих библиотек (живой v25, 11.12.2026): раздела в детали нет, он в спецификации сборки."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        tmp = Path(self._tmp.name)
+        folder = tmp / "Модуль"
+        folder.mkdir()
+        self.k = make_fake_kompas((25, 0, 5, 0))
+        self.washer = save_part(self.k, folder, "- Шайба\xa06 DIN\xa0125.m3d", title="", length=1.6, mass_g=1)
+        self.nut = save_part(self.k, folder, "Сухарь пазовый М6.m3d", title="Сухарь пазовый М6", length=10)
+        self.profile = save_part(self.k, folder, "Профиль конструкционный.m3d", title="Профиль конструкционный",
+                                 marking="ИТМО.425045.746612.001", material="Д16", length=240)
+        self.execution = save_part(self.k, folder, "ИТМО.425045.746612.001-01.m3d", title="",
+                                   marking="ИТМО.425045.746612.001-01", material="Д16", length=520)
+        self.bracket = save_part(self.k, folder, "Кронштейн.m3d", title="Кронштейн", marking="ИТМО.001", length=50)
+        self.assembly = save_assembly(self.k, folder, "Модуль каркаса.a3d", "Модуль каркаса",
+                                      [(self.washer, 4), (self.nut, 4), (self.profile, 2), (self.execution, 1),
+                                       (self.bracket, 1)])
+        sections = {collect.file_key(self.nut): 30, collect.file_key(self.profile): 20,
+                    collect.file_key(self.execution): 20, collect.file_key(self.bracket): 20}
+        with mock.patch.object(collect.inspect3d, "_spec_section", return_value=None), \
+                mock.patch.object(collect, "spec_sections", return_value=sections) as spec:
+            self.bom = collect_assembly(self.k, self.assembly, data_dir=tmp / "data")
+        self.spec_calls = spec.call_count
+
+    def test_sections_from_assembly_spec_and_fastener_names(self):
+        self.assertEqual(self.bom.errors, [])
+        washer = row_for(self.bom.rows, self.washer.name)
+        nut = row_for(self.bom.rows, self.nut.name)
+        self.assertEqual((washer.kind, washer.section, washer.quantity), ("standard", "Стандартные изделия", 4))
+        self.assertEqual((nut.kind, nut.section, nut.quantity), ("purchased", "Прочие изделия", 4))
+        self.assertEqual(row_for(self.bom.rows, self.bracket.name).kind, "part")
+        self.assertEqual(self.spec_calls, 1)          # спецификация верхней сборки читается один раз
+
+    def test_profile_family_by_designation_is_one_section(self):
+        base = profile_for(self.bom.profiles, self.profile.name)
+        execution = profile_for(self.bom.profiles, self.execution.name)
+        self.assertEqual(base.section_key, "ИТМО.425045.746612.001")
+        self.assertEqual(execution.section_key, base.section_key)
+        self.assertEqual((base.length_mm, base.length_source, base.needs_check), (240.0, "bbox", True))
+        self.assertEqual((execution.length_mm, execution.quantity), (520.0, 1))
+        plans = collect.cut_groups(self.bom.profiles)
+        self.assertEqual(list(plans), ["ИТМО.425045.746612.001"])
+
+    def test_spec_sections_reads_base_objects(self):
+        from types import SimpleNamespace as NS
+
+        class Coll:
+            def __init__(self, items): self.items = items
+            @property
+            def Count(self): return len(self.items)
+            def Item(self, i): return self.items[i]
+
+        part = NS(FileName=str(self.nut))
+        broken = NS(Geometry=None)                       # без Section: пропускается
+        doc = NS(SpecificationDescriptions=Coll([NS(BaseObjects=(NS(Section=30, Geometry=part), broken,
+                                                                NS(Section=25, Geometry=(NS(FileName=""),))))]))
+        self.assertEqual(collect.spec_sections(doc), {collect.file_key(self.nut): 30})
+        self.assertEqual(collect.spec_sections(NS()), {})
+
+    def test_helpers(self):
+        self.assertTrue(collect.looks_standard("- Винт ISO\xa07380-1 М6x20"))
+        self.assertFalse(collect.looks_standard("Сухарь пазовый М6"))
+        self.assertEqual(collect.base_designation("АБВ.001-05"), "АБВ.001")
+        self.assertEqual(collect.base_designation("АБВ.001"), "АБВ.001")
+
+
 if __name__ == "__main__":
     unittest.main()

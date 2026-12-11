@@ -62,6 +62,85 @@ _CUT_NOTE_CLAUSE = re.compile(
     r"\s*\bиз\s+" + _CUT_LABEL + r"(?:\s*,\s*укоротить\s+до\s+\d+(?:[.,]\d+)?)?", re.IGNORECASE)
 
 
+# Крепёж без раздела спецификации в детали (модели из чужих библиотек): узнаём по наименованию со стандартом.
+# Имена файлов бывают вида «- Шайба 6 DIN 125», с неразрывными пробелами и кириллической «М» (живой v25).
+_STANDARD_NAME = re.compile(
+    r"^[\s\-–]*(?:Винт|Болт|Гайка|Шайба|Шпилька|Штифт|Шплинт|Заклёпка|Заклепка|Кольцо|Шуруп|Саморез)\b"
+    r".*\b(?:DIN|ISO|ГОСТ|GOST|ОСТ)\b", re.IGNORECASE)
+_PROFILE_NAME = re.compile(r"^[\s\-–]*(?:Профиль|Конструкционный\s+профиль|Труба\s+профильная)\b",
+                           re.IGNORECASE)
+_EXECUTION = re.compile(r"-\d{1,3}$")
+
+
+def clean_text(text: Any) -> str:
+    """Неразрывные и прочие пробелы -> обычный пробел, лишние пробелы убраны."""
+    return " ".join(str(text or "").replace("\xa0", " ").split())
+
+
+def base_designation(designation: str | None) -> str:
+    """Обозначение без номера исполнения: «АБВ.001-05» -> «АБВ.001»."""
+    return _EXECUTION.sub("", clean_text(designation))
+
+
+def looks_standard(*texts: Any) -> bool:
+    """Похоже на стандартный крепёж по наименованию или имени файла (DIN, ISO, ГОСТ)."""
+    return any(_STANDARD_NAME.search(clean_text(text)) for text in texts if text)
+
+
+def looks_profile(*texts: Any) -> bool:
+    """Наименование начинается с «Профиль» / «Конструкционный профиль»: длина потом по габариту с проверкой."""
+    return any(_PROFILE_NAME.search(clean_text(text)) for text in texts if text)
+
+
+def _items(value: Any) -> list:
+    """Коллекция COM (Count/Item), кортеж, одиночный объект или None -> список."""
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    count = getattr(value, "Count", None)
+    if count is not None and hasattr(value, "Item"):
+        try:
+            return [value.Item(i) for i in range(int(count))]
+        except Exception:  # noqa: BLE001
+            return []
+    return [value]
+
+
+def spec_sections(doc) -> dict[str, int]:
+    """Разделы объектов спецификации сборки: ключ файла детали -> номер раздела.
+
+    Живой v25 (11.12.2026): у моделей из чужих библиотек раздела в свойствах детали нет, он записан в
+    объектах спецификации СБОРКИ: ``doc.SpecificationDescriptions.Item(i).BaseObjects``, у объекта ``Section``
+    и ``Geometry`` (``IPart7`` с ``FileName``). Вложенные детали подсборок там тоже есть. Графы не читаются:
+    так 800 объектов читаются за секунды, а не за полминуты.
+    """
+    found: dict[str, int] = {}
+    try:
+        descriptions = doc.SpecificationDescriptions
+    except Exception:  # noqa: BLE001 - нет спецификации: раздел останется неизвестным
+        return found
+    for description in _items(descriptions):
+        try:
+            objects = description.BaseObjects
+        except Exception:  # noqa: BLE001
+            continue
+        for obj in _items(objects):
+            try:
+                section = int(obj.Section)
+                geometry = obj.Geometry
+            except Exception:  # noqa: BLE001 - объект без раздела или без геометрии (документ, материал)
+                continue
+            for part in _items(geometry):
+                try:
+                    name = part.FileName
+                except Exception:  # noqa: BLE001
+                    continue
+                if name:
+                    found.setdefault(file_key(str(name)), section)
+    return found
+
+
 def parse_cut_from(text: Any) -> str | None:
     """«... (из M8 x 45)» или «Из M8 x 45, укоротить до 41» -> «M8 x 45»; иначе None."""
     value = str(text or "")
@@ -221,7 +300,7 @@ def profile_section_key(name: str | None, title: str | None = None, file: str | 
         m = re.match(r"^(.*?)\s+x\s+\d+(?:[.,]\d+)?(?:\s+-.*)?$", text, re.IGNORECASE)
         if m:
             return m.group(1).strip()
-    return (designation or "").strip() or (name or "").strip() or stem
+    return base_designation(designation) or clean_text(name) or stem
 
 
 def _number(value: Any) -> float | None:
@@ -354,6 +433,10 @@ class _Collector:
         self.rows: dict[tuple[str, str], BomRow] = {}
         self.leaves: dict[str, _Leaf] = {}
         self.errors: list[str] = []
+        self.parents: dict[str, list[str]] = {}          # ключ детали -> сборки, где она стоит (сначала верхняя)
+        self.spec_maps: dict[str, dict[str, int]] = {}
+        self.top: str | None = None
+        self.profile_bases: set[str] = set()
 
     def error(self, text: str) -> None:
         if text not in self.errors:
@@ -374,6 +457,41 @@ class _Collector:
         summary = summarize_assembly(self.kompas, src)
         self.assemblies[key] = summary
         return summary
+
+    def spec_map(self, path: str | Path) -> dict[str, int]:
+        """Разделы объектов спецификации сборки (кэш на файл). Открытый пользователем документ не закрывается."""
+        src = Path(path).expanduser()
+        key = file_key(src)
+        if key in self.spec_maps:
+            return self.spec_maps[key]
+        found: dict[str, int] = {}
+        try:
+            if inspect3d.is_open(self.kompas, src):
+                doc = _open_document(self.kompas, src)
+                found = spec_sections(doc) if doc is not None else {}
+            elif src.is_file():
+                active = inspect3d._active_document(self.kompas)
+                doc = inspect3d._open_owned(self.kompas, src)
+                try:
+                    found = spec_sections(doc)
+                finally:
+                    with contextlib.suppress(Exception):
+                        inspect3d._close_hidden(doc, src)
+                inspect3d._check_active(self.kompas, active, src)
+        except Exception as exc:  # noqa: BLE001 - без разделов сборки останутся разделы деталей и имена
+            self.error(f"{src.name}: не удалось прочитать спецификацию сборки ({exc})")
+        self.spec_maps[key] = found
+        return found
+
+    def assembly_section(self, leaf_file: str) -> int | None:
+        """Раздел детали по объектам спецификации: сначала верхняя сборка, затем сборка, где деталь стоит."""
+        key = file_key(leaf_file)
+        owners = ([self.top] if self.top else []) + self.parents.get(key, [])
+        for owner in dict.fromkeys(owners):
+            section = self.spec_map(owner).get(key)
+            if section is not None:
+                return section
+        return None
 
     def part(self, path: str | Path) -> dict | None:
         src = Path(path).expanduser()
@@ -464,10 +582,24 @@ class _Collector:
                 leaf = _Leaf(file=file, name=name, mass_g=float(mass) if isinstance(mass, (int, float)) else None)
                 self.leaves[key] = leaf
             leaf.quantity += multiplier
+            if file:
+                owners = self.parents.setdefault(file_key(file), [])
+                if str(src) not in owners:
+                    owners.append(str(src))
             if leaf.mass_g is None and isinstance(mass, (int, float)):
                 leaf.mass_g = float(mass)
 
     def finish(self) -> None:
+        # Исполнения профиля (АБВ.001-01 ...) часто без наименования: профилем считается всё семейство
+        # обозначения, если хотя бы одна деталь в нём названа «Профиль ...».
+        for leaf in self.leaves.values():
+            summary = self.part(leaf.file) if self.inspect_parts and leaf.file else None
+            props = (summary or {}).get("props") or {}
+            name = props.get("title") or leaf.name
+            if looks_profile(name, Path(leaf.file).stem if leaf.file else ""):
+                base = base_designation(props.get("marking"))
+                if base:
+                    self.profile_bases.add(base)
         for leaf in self.leaves.values():
             self._add_leaf(leaf)
 
@@ -482,13 +614,22 @@ class _Collector:
             spec_number = int(spec) if spec is not None and not isinstance(spec, bool) else None
         except (TypeError, ValueError):
             spec_number = None
+        if spec_number is None and leaf.file and self.inspect_parts:
+            spec_number = self.assembly_section(leaf.file)
+            if spec_number is not None:
+                spec = spec_number
+        stem = Path(leaf.file).stem if leaf.file else ""
+        if spec_number is None and looks_standard(name, stem):
+            spec_number = spec = 25
         mass = (summary or {}).get("mass_g")
         if not isinstance(mass, (int, float)):
             mass = leaf.mass_g
         mass_kg = float(mass) / 1000.0 if isinstance(mass, (int, float)) else None
         auto = is_catalog_profile(name, file=leaf.file)
+        generic = not auto and spec_number not in (25, 30) and (
+            looks_profile(name, stem) or (bool(designation) and base_designation(designation) in self.profile_bases))
         marked = self.marks.get(leaf.file) if leaf.file else None
-        profile = auto if marked is None else marked
+        profile = (auto or generic) if marked is None else marked
         if profile:
             kind = "profile"
         elif spec_number == 25:
@@ -548,6 +689,7 @@ def collect_assembly(kompas, path, *, data_dir: str | Path | None = None,
         marks = ProfileMarks(data_dir if data_dir is not None else default_data_dir())
     collector = _Collector(kompas, marks=marks, max_depth=max_depth, inspect_parts=inspect_parts)
     src = Path(path).expanduser()
+    collector.top = str(src)
     collector.walk(src, 1, frozenset({file_key(src)}), 0)
     collector.finish()
     return Bom(str(src), list(collector.rows.values()),
