@@ -355,13 +355,14 @@ class ComponentsWindow(WindowBase):
         self.sets_status = ttk.Label(body, textvariable=self.sets_status_var, style="Card.TLabel",
                                      justify="left", anchor="nw", wraplength=wrap)
         self.sets_status.grid(row=3, column=0, columnspan=5, sticky="w", pady=(t.px(4), 0))
-        # строка 5: стек набора с высотами
+        # строка 6 (под кнопками): стек набора с высотами
         self.set_items = ttk.Label(body, textvariable=self.set_items_var, style="Card.TLabel",
                                    justify="left", anchor="nw", wraplength=wrap)
-        self.set_items.grid(row=4, column=0, columnspan=5, sticky="w", pady=(t.px(4), 0))
-        # строка 6: кнопки действий
+        self.set_items.grid(row=5, column=0, columnspan=5, sticky="w", pady=(t.px(4), 0))
+        # строка 5: кнопки действий (над составом)
         row = ttk.Frame(body, style="CardInner.TFrame", padding=0)
-        row.grid(row=5, column=0, columnspan=5, sticky="w", pady=(t.pad_small, 0))
+        # кнопки выше состава набора: в минимальном окне (200%) низ карточки обрезается, а состав виден на схеме
+        row.grid(row=4, column=0, columnspan=5, sticky="w", pady=(t.pad_small, 0))
         self.place_btn = ttk.Button(row, text="Поставить в выделенное", style="Primary.TButton", command=self._place_selected)
         self.place_btn.pack(side="left", padx=(0, t.px(4)))
         self.undo_btn = ttk.Button(row, text="Отменить последнюю расстановку", style="Card.TButton", command=self._undo_place)
@@ -572,13 +573,15 @@ class ComponentsWindow(WindowBase):
         cx = t.px(12) + draw_w / 2
         base = t.px(12) + top_mm * scale                          # y плоскости
         # плита и отверстие (стержень винта уходит в отверстие)
-        hole = max((x.get("shank_d", 0.0) for x in parts), default=widest / 2) * 1.1 * scale
+        # у набора без винта (гайка + шайба) стержня нет: отверстие по половине самой широкой детали
+        hole = (max((x.get("shank_d", 0.0) for x in parts), default=0.0) or widest / 2) * 1.1 * scale
         canvas.create_rectangle(cx - widest * 0.8 * scale, base, cx + widest * 0.8 * scale, base + plate_mm * scale,
                                 fill=p.disabled_bg, outline=p.border_strong)
         canvas.create_rectangle(cx - hole / 2, base, cx + hole / 2, base + plate_mm * scale, fill=p.surface,
                                 outline=p.border_strong)
         canvas.create_text(cx + widest * 0.8 * scale + t.px(6), base + plate_mm * scale / 2, anchor="w",
-                           text="плоскость, которую вы выделили", fill=p.muted, font=t.font_small)
+                           text="плоскость, которую вы выделили", fill=p.muted, font=t.font_small,
+                           width=max(t.px(60), int(w - cx - widest * 0.8 * scale - t.px(10))))
         label_x = cx + widest * 0.8 * scale + t.px(16)
         line_h = t.font_small.metrics("linespace") + t.px(2)
         label_y = base - line_h                                    # подписи не налезают друг на друга
