@@ -481,6 +481,34 @@ class WindowSmokeTests(unittest.TestCase):
         self.assertEqual(status, "Активный документ не сборка")
         self.assertFalse(valid)
 
+    def test_selection_status_for_edges_planes_and_tree(self):
+        from types import SimpleNamespace
+
+        from mkga.core import constants as C
+        from mkga.core.fake import FakeSelectedEdge, FakeSelectedPlane
+
+        self.doc.select_objects(FakeSelectedEdge("line"), FakeSelectedEdge("line"))
+        status, valid = self.win._describe_selection(self.kompas)
+        self.assertIn("2 ребра", status)
+        self.assertIn("круглую кромку", status)
+        self.assertFalse(valid)
+
+        self.doc.select_objects(SimpleNamespace(ModelObjectType=C.o3d_holeOperation))
+        status, valid = self.win._describe_selection(self.kompas)
+        self.assertIn("операция в дереве", status)
+        self.assertFalse(valid)
+
+        edge = FakeSelectedEdge("circle", radius=3.3, center=(8.0, 5.0, 10.0))
+        self.doc.select_objects(edge, FakeSelectedPlane(point=(0.0, 0.0, 10.0)))
+        status, valid = self.win._describe_selection(self.kompas)
+        self.assertIn("можно ставить", status)
+        self.assertTrue(valid)
+
+        self.doc.select_objects(edge, FakeSelectedPlane(normal=(1.0, 0.0, 0.0)))
+        status, valid = self.win._describe_selection(self.kompas)
+        self.assertIn("не перпендикулярна", status)
+        self.assertFalse(valid)
+
     def test_place_button_enabled_only_for_a_valid_selection(self):
         w = self.win
         w._selection_valid = False
