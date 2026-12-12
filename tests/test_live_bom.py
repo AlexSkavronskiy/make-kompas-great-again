@@ -214,6 +214,8 @@ class LiveBomTests(unittest.TestCase):
         win = tab
         self.addCleanup(lambda: tab.close())
         win.ask = lambda *args, **kwargs: True
+        win.ctx.confirm = win.ask     # контекст запомнил исходный обработчик при открытии вкладки
+        win.ctx.backups = self.store
 
         doc = self.k.app7.Documents.Open(str(self.assembly), True, True)   # видимая, только чтение
         try:
