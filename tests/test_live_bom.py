@@ -53,8 +53,9 @@ class LiveBomTests(unittest.TestCase):
 
     def setUp(self):
         from mkga_bom.collect import ProfileMarks
+        from mkga.core.inspect3d import _documents
 
-        self.count = self.k.app7.Documents.Count
+        self.open_docs = _documents(self.k)
         self.work = Path(tempfile.mkdtemp(dir=self.root))
         self.marks = ProfileMarks(self.work / "data")
         self.profile_1000 = self.create("profile-20", "20х20", 1000)
@@ -70,7 +71,11 @@ class LiveBomTests(unittest.TestCase):
              (self.profile_bbox, 1), (self.fastener, 4)])
 
     def tearDown(self):
-        self.assertEqual(self.k.app7.Documents.Count, self.count)
+        from mkga.core.inspect3d import _documents, _same_object
+
+        docs = _documents(self.k)
+        self.assertEqual(len(docs), len(self.open_docs))
+        self.assertTrue(all(any(_same_object(doc, old) for old in self.open_docs) for doc in docs))
 
     def create(self, std_id: str, size: str, length: float, variant: str | None = None) -> Path:
         from mkga_components.builder import Request, create_part
@@ -199,6 +204,7 @@ class LiveBomTests(unittest.TestCase):
     def test_tab_collects_active_assembly_cuts_and_exports(self):
         """Как у человека: вкладка хаба, рабочие потоки окна, активная (открытая) сборка, экспорт."""
         import tkinter as tk
+        from mkga.core.versions import check_version
         from mkga.runner import open_in_tab
 
         class Handle:
@@ -243,7 +249,8 @@ class LiveBomTests(unittest.TestCase):
             win.wait_idle(60)
             log = win.log_text.get("1.0", "end")
             self.assertTrue(target.is_file(), log)
-            self.assertEqual(log.count("версия"), 1, log)
+            verdict = check_version(self.k.version, win.ctx.tested_versions)
+            self.assertEqual(log.count(verdict.message), 1, log)
         finally:
             doc.Close(0)
 
