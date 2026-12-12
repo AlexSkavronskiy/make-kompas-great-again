@@ -12,6 +12,8 @@
   центр = точка − r·нормаль. Точку и нормаль брать у `MathSurface` (одни параметры, нормаль цилиндра всегда
   радиально наружу); `face.GetPoint` берёт параметры грани, `face.GetNormal` смотрит по материалу (у отверстия к
   оси): вместе они дают сдвинутую ось. Отверстие: `NormalOrientation` False.
+- у `IFace` в 23.0.3.0 отсутствует `GetNormal`: нормаль плоской грани берётся у `MathSurface` с учётом
+  `NormalOrientation`.
 """
 
 from __future__ import annotations
@@ -25,6 +27,13 @@ from .kompas import Kompas, com_errors
 
 FACE, EDGE = C.o3d_face, C.o3d_edge
 _PLANES = {C.o3d_planeXOY: "XOY", C.o3d_planeXOZ: "XOZ", C.o3d_planeYOZ: "YOZ"}
+_CONSTRUCTION_PLANES = {
+    C.o3d_planeOffset, C.o3d_planeAngle, C.o3d_plane3Points, C.o3d_planeNormal,
+    C.o3d_planeTangent, C.o3d_planeEdgePoint, C.o3d_planeParallel, C.o3d_planePerpendicular,
+    C.o3d_planeLineToEdge, C.o3d_planeLineToPlane, C.o3d_planeMiddle, C.o3d_planeParam,
+    C.o3d_PlaneByPointAndTangentToFace, C.o3d_PlaneByPlaneCurve, C.o3d_PlaneUnhistoried,
+}
+_HOLE_FEATURES = {C.o3d_cutExtrusion, C.o3d_holeOperation, C.o3d_Hole3D}
 _AXES = {C.o3d_axisOX: "OX", C.o3d_axisOY: "OY", C.o3d_axisOZ: "OZ"}
 
 
@@ -64,7 +73,7 @@ class _Frame:
         return tuple(round(sum(self.axes[k][i] * v[k] for k in range(3)), 9) for i in range(3))
 
 
-def _face(face, frame: _Frame) -> dict[str, Any]:
+def _face(face, frame: _Frame, face_get_normal: bool | None) -> dict[str, Any]:
     out: dict[str, Any] = {"kind": "face", "area_mm2": round(float(face.GetArea(C.ksLUnMM)), 6)}
     surface = face.MathSurface
     u0, u1 = float(surface.ParamUMin), float(surface.ParamUMax)
@@ -74,7 +83,15 @@ def _face(face, frame: _Frame) -> dict[str, Any]:
     # по материалу; у surface обе согласованы, нормаль цилиндра всегда радиально наружу (живой v25, 10.12.2026).
     point = _vec(surface, "GetPoint", um, vm)
     if face.IsPlanar:
-        out.update(surface="plane", point=frame.point(point), normal=frame.vector(_vec(face, "GetNormal", um, vm)))
+        if face_get_normal is None:
+            face_get_normal = callable(getattr(face, "GetNormal", None))
+        if face_get_normal:
+            normal = _vec(face, "GetNormal", um, vm)
+        else:
+            normal = _vec(surface, "GetNormal", um, vm)
+            if not face.NormalOrientation:
+                normal = tuple(-c for c in normal)
+        out.update(surface="plane", point=frame.point(point), normal=frame.vector(normal))
     elif face.IsCylinder:
         r = float(face.Radius)
         normal = _vec(surface, "GetNormal", um, vm)
@@ -95,26 +112,39 @@ def _edge(edge, frame: _Frame) -> dict[str, Any]:
                            "start": frame.point(_vec(edge, "GetPoint", True)),
                            "end": frame.point(_vec(edge, "GetPoint", False))}
     if kind in ("circle", "arc"):
-        out["radius"] = round(float(edge.MathCurve.Radius), 9)
+        curve = edge.MathCurve
+        out["radius"] = round(float(curve.Radius), 9)
+        if kind == "circle":
+            out["axis_point"] = frame.point(_vec(curve, "GetCentre"))
+            out["axis_dir"] = frame.vector(_vec(curve.Placement, "GetVector", C.o3d_axisOZ))
     return out
 
 
-def describe(obj, top=None) -> dict[str, Any]:
-    """Один выделенный объект: вид, геометрия в системе координат документа и компонент-владелец."""
+def _plane(obj, frame: _Frame, code: int) -> dict[str, Any]:
+    surface = obj.Surface
+    name = _PLANES[code] if code in _PLANES else str(obj.Name)
+    return {"kind": "plane", "surface": "plane", "name": name,
+            "point": frame.point(_vec(surface, "GetPoint", 0.0, 0.0)),
+            "normal": frame.vector(_vec(surface, "GetNormal", 0.0, 0.0))}
+
+
+def describe(obj, top=None, *, face_get_normal: bool | None = None) -> dict[str, Any]:
+    """Вид, геометрия в координатах документа и владелец. Без флага доступность `IFace.GetNormal` определяется по объекту."""
     code = int(getattr(obj, "ModelObjectType", -1))
     part = getattr(obj, "Part", None)
     in_component = part is not None and top is not None and getattr(part, "Reference", None) != getattr(top, "Reference", None)
     frame = _Frame(part) if in_component else _Frame(None)
     if code == FACE:
-        out = _face(obj, frame)
+        out = _face(obj, frame, face_get_normal)
     elif code == EDGE:
         out = _edge(obj, frame)
-    elif code in _PLANES:
-        out = {"kind": "plane", "name": _PLANES[code]}
+    elif code in _PLANES or code in _CONSTRUCTION_PLANES:
+        out = _plane(obj, frame, code)
     elif code in _AXES:
         out = {"kind": "axis", "name": _AXES[code]}
     else:
-        out = {"kind": "other", "model_object_type": code, "type": int(getattr(obj, "Type", -1))}
+        kind = "feature" if code in _HOLE_FEATURES else "other"
+        out = {"kind": kind, "model_object_type": code, "type": int(getattr(obj, "Type", -1))}
     if in_component:
         out["component"] = {"name": str(getattr(part, "Name", "")), "file": str(getattr(part, "FileName", ""))}
     return out
@@ -139,7 +169,9 @@ def read_selection(kompas: Kompas, doc=None) -> list[dict[str, Any]]:
         if doc is None:
             return []
         top = doc.TopPart
-    return [describe(obj, top) for obj in selected_raw(doc)]
+    raw = selected_raw(doc)
+    face_get_normal = kompas.supports("face_get_normal") if raw else None
+    return [describe(obj, top, face_get_normal=face_get_normal) for obj in raw]
 
 
 def summary(items: list[dict[str, Any]]) -> str:
@@ -148,6 +180,7 @@ def summary(items: list[dict[str, Any]]) -> str:
         return "Ничего не выделено"
     words = {"face": ("грань", "грани", "граней"), "edge": ("ребро", "ребра", "рёбер"),
              "plane": ("плоскость", "плоскости", "плоскостей"), "axis": ("ось", "оси", "осей"),
+             "feature": ("операция", "операции", "операций"),
              "other": ("объект", "объекта", "объектов")}
     counts: dict[str, int] = {}
     for item in items:

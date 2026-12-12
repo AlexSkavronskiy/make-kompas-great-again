@@ -54,12 +54,17 @@ def _unit(v) -> tuple[float, float, float]:
     return tuple(c / n for c in v)  # type: ignore[return-value]
 
 
+def is_hole(item: Mapping[str, Any]) -> bool:
+    """Подходит ли описанная геометрия для задания оси отверстия."""
+    return item.get("surface") == "cylinder" or item.get("curve") == "circle"
+
+
 def seat_from(hole: Mapping[str, Any], plane: Mapping[str, Any]) -> Seat:
     """Посадочное место из описаний `selection.describe`: цилиндрическая грань (или ребро-окружность) и плоскость."""
-    if hole.get("surface") != "cylinder":
-        raise FastenError("первым нужна цилиндрическая грань отверстия")
+    if not is_hole(hole):
+        raise FastenError("выделите цилиндрическую грань отверстия или круглую кромку")
     if plane.get("surface") != "plane":
-        raise FastenError("вторым нужна плоская опорная грань")
+        raise FastenError("выделите опорную грань или конструктивную плоскость")
     a, d = hole["axis_point"], _unit(hole["axis_dir"])
     p, n = plane["point"], _unit(plane["normal"])
     cos = _dot(n, d)
@@ -71,11 +76,11 @@ def seat_from(hole: Mapping[str, Any], plane: Mapping[str, Any]) -> Seat:
 
 
 def seat_from_selection(items: Sequence[Mapping[str, Any]]) -> Seat:
-    """Из выделенного человеком: одна цилиндрическая грань и одна плоская (в любом порядке)."""
-    holes = [i for i in items if i.get("surface") == "cylinder"]
+    """Из выделенного человеком: одно отверстие и одна опорная плоскость (в любом порядке)."""
+    holes = [i for i in items if is_hole(i)]
     planes = [i for i in items if i.get("surface") == "plane"]
     if len(holes) != 1 or len(planes) != 1:
-        raise FastenError("выделите одну цилиндрическую грань отверстия и одну плоскую опорную грань")
+        raise FastenError("выделите одну грань отверстия или круглую кромку и одну опорную плоскость")
     return seat_from(holes[0], planes[0])
 
 
@@ -106,12 +111,16 @@ def place_in_hole(kompas, doc, part_path, hole_raw, plane_raw, seat_mm: float = 
                   mates: bool = True, rebuild: bool = True):
     """Вставить деталь из `part_path` в открытую сборку `doc` в отверстие `hole_raw` к плоскости `plane_raw`.
 
-    `hole_raw`, `plane_raw`: грани КОМПАС (например из `selection.selected_raw(doc)`). Возвращает вставленный
+    `hole_raw`, `plane_raw`: объекты из `selection.selected_raw(doc)` (грани, круглая кромка или плоскость).
+    Возвращает вставленный
     компонент (IPart7). Документ не сохраняется."""
     from .assembly import _mate_constant, _place, _rebuild
     with com_errors("сборка"):
         top = doc.TopPart
-    seat = seat_from(selection.describe(hole_raw, top), selection.describe(plane_raw, top))
+    face_get_normal = kompas.supports("face_get_normal")
+    hole = selection.describe(hole_raw, top, face_get_normal=face_get_normal)
+    plane = selection.describe(plane_raw, top, face_get_normal=face_get_normal)
+    seat = seat_from(hole, plane)
     origin, matrix = placement_for(seat, float(seat_mm))
     where = f"деталь {getattr(part_path, 'name', part_path)}"
     with com_errors(f"{where}: вставка"):

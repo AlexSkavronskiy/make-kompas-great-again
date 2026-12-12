@@ -22,7 +22,10 @@ from typing import Sequence
 OK, WARN, REFUSE = "ok", "warn", "refuse"
 
 # имя возможности -> первая версия КОМПАСа (major), где она подтверждённо есть.
-FEATURES: dict[str, int] = {"thread_limit_points": 24}  # IThread.GetLimitPoints отсутствует в 23.0.3.0
+FEATURES: dict[str, int] = {
+    "thread_limit_points": 24,  # IThread.GetLimitPoints отсутствует в 23.0.3.0
+    "face_get_normal": 25,      # IFace.GetNormal нет в 23.0.3.0, подтверждён в 25.0.5.0
+}
 
 # Версии КОМПАСа (major), на которых живыми тестами проверено ядро MKGA: подключение, версия, сохранение с откатом,
 # 3D-слой (docs/COMPATIBILITY.md). Мод, проверенный только на более новых версиях, на них не отказывает, а

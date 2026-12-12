@@ -152,6 +152,21 @@ class KompasSelectionToolTests(SelectionToolTestCase):
 
 
 class DescribeSelectionTests(unittest.TestCase):
+    def test_surface_normal_is_reversed_for_a_face_with_opposite_orientation(self):
+        face = FakeSelectedFace("plane", normal=(0.0, 0.0, 1.0))
+        face.NormalOrientation = False
+        self.assertEqual(selection.describe(face, face_get_normal=False)["normal"], (0.0, 0.0, -1.0))
+
+    def test_seat_from_circle_and_construction_plane(self):
+        from mkga.core import fasten, selection
+        from mkga.core.fake import FakeSelectedPlane
+
+        rim = FakeSelectedEdge("circle", radius=3.3, center=(8.0, 5.0, 0.0))
+        plane = FakeSelectedPlane(point=(0.0, 0.0, 10.0))
+        items = [selection.describe(plane), selection.describe(rim)]
+        self.assertEqual(items[1]["axis_dir"], (0.0, 0.0, 1.0))
+        self.assertEqual(fasten.seat_from_selection(items), fasten.Seat((8.0, 5.0, 10.0), (0.0, 0.0, 1.0), 3.3))
+
     def test_planar_cylinder_edge_and_component(self):
         items = [
             {"kind": "face", "surface": "plane", "point": (1.0, 2.0, 3.0), "normal": (0.0, 0.0, 1.0),
