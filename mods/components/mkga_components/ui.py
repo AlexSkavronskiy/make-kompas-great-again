@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from mkga.core import constants as C, selection
+from mkga.core import constants as C, fasten, selection
 from mkga.core.kompas import com_thread
 from mkga.release_stage import label as stage_label
 from mkga.ui.base import WindowBase
@@ -36,6 +36,25 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
     """Русское множественное число: _plural(2, «отверстие», «отверстия», «отверстий»)."""
     n10, n100 = n % 10, n % 100
     return one if n10 == 1 and n100 != 11 else few if 2 <= n10 <= 4 and not 12 <= n100 <= 14 else many
+
+
+def _placement_selection(items: list[dict]) -> tuple[list[int], int]:
+    holes = [i for i, item in enumerate(items) if fasten.is_hole(item)]
+    planes = [i for i, item in enumerate(items) if item.get("surface") == "plane"]
+    if not items:
+        raise fasten.FastenError("Ничего не выделено. Выделите отверстие и опорную плоскость.")
+    if not holes:
+        if any(item["kind"] == "feature" for item in items):
+            raise fasten.FastenError("Выделена операция в дереве. Выделите грань отверстия или круглую кромку на модели.")
+        raise fasten.FastenError(f"{selection.summary(items)}. Выделите грань отверстия или круглую кромку.")
+    if not planes:
+        raise fasten.FastenError("Не хватает плоской грани или конструктивной плоскости для опоры.")
+    if len(planes) > 1:
+        raise fasten.FastenError(f"Выделено опорных плоскостей: {len(planes)}. Оставьте одну.")
+    plane = planes[0]
+    for index in holes:
+        fasten.seat_from(items[index], items[plane])
+    return holes, plane
 
 
 def _diameter_of(size: str) -> str:
@@ -386,7 +405,7 @@ class ComponentsWindow(WindowBase):
         # папка для деталей набора видна в поле ниже, отдельной строкой в шагах её не повторяем
         self.sets_steps_var.set(
             "1. Откройте сборку в КОМПАС (деталь с отверстиями уже вставлена).\n"
-            "2. Выделите в КОМПАС отверстие (цилиндрическую грань) и, удерживая Ctrl, плоскую грань, на которую лягут детали. "
+            "2. Выделите в КОМПАС грань отверстия или круглую кромку и, удерживая Ctrl, опорную грань или плоскость. "
             "Для нескольких отверстий выделите их все и одну плоскость.\n"
             "3. Нажмите «Поставить в выделенное». Отмена: «Отменить последнюю расстановку».")
 
@@ -444,6 +463,11 @@ class ComponentsWindow(WindowBase):
                 pass
             self._sets_poll_job = None
 
+    def close(self) -> bool:
+        """Остановить опрос выделения при закрытии окна или вкладки."""
+        self._stop_selection_poll()
+        return super().close()
+
     def _read_selection(self) -> None:
         status, valid = "КОМПАС не подключён", False
         try:
@@ -471,14 +495,10 @@ class ComponentsWindow(WindowBase):
         if getattr(doc, "DocumentType", None) != C.ksDocumentAssembly:
             return "Активный документ не сборка", False
         items = selection.read_selection(kompas, doc)
-        holes = [i for i in items if i.get("surface") == "cylinder"]
-        planes = [i for i in items if i.get("surface") == "plane"]
-        if not holes and not planes:
-            return "Ничего не выделено: выделите отверстие и плоскую грань", False
-        if not holes:
-            return "Не хватает цилиндрической грани отверстия", False
-        if len(planes) != 1:
-            return "Не хватает плоской грани: выделите ровно одну опорную плоскость", False
+        try:
+            holes, _ = _placement_selection(items)
+        except fasten.FastenError as error:
+            return str(error), False
         n = len(holes)
         return f"Сейчас выделено: {n} {_plural(n, 'отверстие', 'отверстия', 'отверстий')} ✓, плоскость ✓ — можно ставить", True
 
@@ -638,19 +658,17 @@ class ComponentsWindow(WindowBase):
                 return
             top = doc.TopPart
             raw = selection.selected_raw(doc)
-            holes, planes = [], []
-            for obj in raw:
-                d = selection.describe(obj, top)
-                if d.get("surface") == "cylinder":
-                    holes.append(obj)
-                elif d.get("surface") == "plane":
-                    planes.append(obj)
-            if not holes or len(planes) != 1:
-                self.log("Выделите одну или несколько цилиндрических граней отверстий и одну плоскую опорную грань.", tag="error")
+            face_get_normal = kompas.supports("face_get_normal") if raw else None
+            items = [selection.describe(obj, top, face_get_normal=face_get_normal) for obj in raw]
+            try:
+                holes, plane = _placement_selection(items)
+            except fasten.FastenError as error:
+                self.log(str(error), tag="error")
                 return
-            ctx.log(f"{selection.summary([selection.describe(o, top) for o in raw])}: ставлю набор «{std_set.name}»…")
+            ctx.log(f"{selection.summary(items)}. Ставлю набор «{std_set.name}»…")
             start = place.part_count(doc)
-            components = place.place_many(kompas, ctx.session, self.catalog.standards, doc, folder, std_set, holes, planes[0])
+            components = place.place_many(kompas, ctx.session, self.catalog.standards, doc, folder, std_set,
+                                         [raw[i] for i in holes], raw[plane])
             # не COM-объекты: они принадлежат этому потоку и после него недоступны (0x8001010E)
             self._last_components = place.make_record(doc, start)
             n_holes = len(holes)
