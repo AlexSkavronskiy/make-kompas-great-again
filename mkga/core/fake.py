@@ -705,13 +705,26 @@ class FakeSelectedFace:
         return True
 
 
+class _FakeSelectedCurve:
+    def __init__(self, radius, center):
+        self.Radius = radius
+        self.Placement = FakePlacement3D(center)
+
+    def _call_with_outs_(self, name: str, *outs):
+        if name != "GetCentre":
+            raise NotImplementedError(name)
+        for out, value in zip(outs, self.Placement.origin):
+            out.value = value
+        return True
+
+
 class FakeSelectedEdge:
     """Выделяемое ребро для `mkga.core.selection.read_selection`: отрезок или окружность/дуга."""
 
     ModelObjectType = C.o3d_edge
 
     def __init__(self, curve: str = "line", *, start=(0.0, 0.0, 0.0), end=(0.0, 0.0, 0.0),
-                 length: float = 0.0, radius: float | None = None, part=None):
+                 length: float = 0.0, radius: float | None = None, center=(0.0, 0.0, 0.0), part=None):
         self.IsCircle = curve == "circle"
         self.IsStraight = curve == "line"
         self.IsArc = curve == "arc"
@@ -719,7 +732,7 @@ class FakeSelectedEdge:
         self._end = tuple(float(v) for v in end)
         self._length = float(length)
         self.Part = part
-        self.MathCurve = type("MathCurve", (), {"Radius": radius})()
+        self.MathCurve = _FakeSelectedCurve(radius, center)
 
     def GetLength(self, units=1) -> float:
         return self._length
@@ -728,6 +741,16 @@ class FakeSelectedEdge:
         for out, value in zip(outs, self._start if start else self._end):
             out.value = value
         return True
+
+
+class FakeSelectedPlane:
+    """Выделяемая конструктивная плоскость с геометрией в системе координат владельца."""
+
+    def __init__(self, code=C.o3d_planeOffset, *, point=(0.0, 0.0, 0.0), normal=(0.0, 0.0, 1.0), part=None):
+        self.ModelObjectType = code
+        self.Name = "Опорная плоскость"
+        self.Part = part
+        self.Surface = FakeSelectedFace("plane", point=point, normal=normal).MathSurface
 
 
 class FakeSelectionManager:

@@ -53,6 +53,10 @@ GROUPS: list[tuple[str, list[str]]] = [
 # операций, направление и окончание выдавливания, тип вращения. Нужны mkga.core.model3d.
 GROUPS_3D: list[tuple[str, list[str]]] = [
     ("3D: плоскости и оси детали по умолчанию", [r"o3d_plane(XOY|XOZ|YOZ)", r"o3d_axis(OX|OY|OZ)"]),
+    ("3D: конструктивные плоскости и операции отверстий", [
+        r"o3d_plane(Offset|Angle|3Points|Normal|Tangent|EdgePoint|Parallel|Perpendicular|LineToEdge|LineToPlane|Middle|Param)",
+        r"o3d_(PlaneByPointAndTangentToFace|PlaneByPlaneCurve|PlaneUnhistoried|holeOperation|Hole3D)",
+    ]),
     ("3D: типы объектов и операций", [
         r"o3d_(sketch|part|baseExtrusion|bossExtrusion|cutExtrusion|baseRotated|bossRotated|cutRotated|cutBySketch|face|edge|thread)",
     ]),

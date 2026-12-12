@@ -225,6 +225,25 @@ o3d_planeXOY = 1
 o3d_planeXOZ = 2
 o3d_planeYOZ = 3
 
+# --- 3D: конструктивные плоскости и операции отверстий (17) -----------
+o3d_Hole3D = 583
+o3d_PlaneByPlaneCurve = 554
+o3d_PlaneByPointAndTangentToFace = 553
+o3d_PlaneUnhistoried = 643
+o3d_holeOperation = 52
+o3d_plane3Points = 16
+o3d_planeAngle = 15
+o3d_planeEdgePoint = 19
+o3d_planeLineToEdge = 22
+o3d_planeLineToPlane = 23
+o3d_planeMiddle = 66
+o3d_planeNormal = 17
+o3d_planeOffset = 14
+o3d_planeParallel = 20
+o3d_planeParam = 137
+o3d_planePerpendicular = 21
+o3d_planeTangent = 18
+
 # --- 3D: типы объектов и операций (12) --------------------------------
 o3d_baseExtrusion = 24
 o3d_baseRotated = 27
@@ -453,6 +472,23 @@ ALL = {
     "o3d_planeXOY": o3d_planeXOY,
     "o3d_planeXOZ": o3d_planeXOZ,
     "o3d_planeYOZ": o3d_planeYOZ,
+    "o3d_Hole3D": o3d_Hole3D,
+    "o3d_PlaneByPlaneCurve": o3d_PlaneByPlaneCurve,
+    "o3d_PlaneByPointAndTangentToFace": o3d_PlaneByPointAndTangentToFace,
+    "o3d_PlaneUnhistoried": o3d_PlaneUnhistoried,
+    "o3d_holeOperation": o3d_holeOperation,
+    "o3d_plane3Points": o3d_plane3Points,
+    "o3d_planeAngle": o3d_planeAngle,
+    "o3d_planeEdgePoint": o3d_planeEdgePoint,
+    "o3d_planeLineToEdge": o3d_planeLineToEdge,
+    "o3d_planeLineToPlane": o3d_planeLineToPlane,
+    "o3d_planeMiddle": o3d_planeMiddle,
+    "o3d_planeNormal": o3d_planeNormal,
+    "o3d_planeOffset": o3d_planeOffset,
+    "o3d_planeParallel": o3d_planeParallel,
+    "o3d_planeParam": o3d_planeParam,
+    "o3d_planePerpendicular": o3d_planePerpendicular,
+    "o3d_planeTangent": o3d_planeTangent,
     "o3d_baseExtrusion": o3d_baseExtrusion,
     "o3d_baseRotated": o3d_baseRotated,
     "o3d_bossExtrusion": o3d_bossExtrusion,

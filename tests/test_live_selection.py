@@ -94,6 +94,20 @@ class LiveSelectionTests(unittest.TestCase):
                 self.assertEqual(items[0]["component"]["file"].lower(), str(path).lower())
                 self.assertAlmostEqual(items[0]["axis_point"][0], 108.0, places=4)
                 self.assertAlmostEqual(items[0]["axis_point"][1], 55.0, places=4)
+
+                edges = com_iface.get(comp, "IFeature7", "ModelObjects", C.o3d_edge)
+                edge = next(e for e in edges if e.IsCircle)
+                plane = comp.DefaultObject(C.o3d_planeXOY)
+                self.select(doc, [edge, plane])
+                rim, support = selection.read_selection(self.k, doc)
+                self.assertEqual(rim["curve"], "circle")
+                self.assertAlmostEqual(rim["radius"], 3.0, places=6)
+                self.assertAlmostEqual(rim["axis_point"][0], 108.0, places=4)
+                self.assertAlmostEqual(rim["axis_point"][1], 55.0, places=4)
+                self.assertAlmostEqual(abs(rim["axis_dir"][2]), 1.0, places=6)
+                self.assertEqual(support["kind"], "plane")
+                self.assertEqual(support["point"], (100.0, 50.0, 0.0))
+                self.assertEqual(support["normal"], (0.0, 0.0, 1.0))
             finally:
                 doc.Close(0)
         finally:

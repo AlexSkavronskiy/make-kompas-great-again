@@ -87,6 +87,33 @@ class LiveFastenTests(unittest.TestCase):
             doc.Close(0)
         self.assertEqual(self.k.app7.Documents.Count, count)
 
+    def test_screw_at_circular_edge_and_offset_plane(self):
+        from mkga.core import com_iface, fasten, selection
+        from mkga.core import constants as C
+        from mkga.core.assembly import _axes, _origin, _rebuild
+
+        doc = self.k.app7.Documents.Add(C.ksDocumentAssembly, False)
+        try:
+            top = doc.TopPart
+            plate = top.Parts.AddFromFile(str(self.plate_path), True, False)
+            plate.Fixed = True
+            edges = com_iface.get(plate, "IFeature7", "ModelObjects", C.o3d_edge)
+            circles = [e for e in edges if e.IsCircle]
+            edge = next(e for e in circles if selection.describe(e, top)["axis_point"] == (8.0, 5.0, 10.0))
+            planes = com_iface.get(top, "IAuxiliaryGeomContainer", "Planes3D")
+            plane = planes.Add(C.o3d_planeOffset)
+            plane.BasePlane = top.DefaultObject(C.o3d_planeXOY)
+            plane.Offset = 10.0
+            self.assertTrue(plane.Update())
+            screw = fasten.place_in_hole(self.k, doc, self.screw_path, edge, plane, 6.0)
+            self.assertEqual(int(top.MateConstraints.Count), 2)
+            _rebuild(top)
+            for measured, expected in zip(_origin(screw), (8.0, 5.0, 16.0)):
+                self.assertAlmostEqual(measured, expected, places=4)
+            self.assertEqual(_axes(screw)[1], (0.0, 0.0, 1.0))
+        finally:
+            doc.Close(0)
+
 
 if __name__ == "__main__":
     unittest.main()
